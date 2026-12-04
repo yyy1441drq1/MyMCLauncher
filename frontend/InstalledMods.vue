@@ -1,0 +1,141 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import type { InstalledFile } from './launcher-types'
+import { bytes } from './tasks'
+import PixelLoader from './PixelLoader.vue'
+import PxIcon from './PxIcon.vue'
+import type { IconName } from './icons'
+
+type ManageableType = 'mod' | 'resourcepack' | 'shader'
+
+const props = defineProps<{
+  instance: string
+  type?: ManageableType
+  files: InstalledFile[]
+  query: string
+  status: string
+  locked: boolean
+}>()
+
+const resourceType = computed<ManageableType>(() => props.type || 'mod')
+const typeLabels: Record<ManageableType, string> = { mod: 'Mod', resourcepack: '资源包', shader: '光影包' }
+const typeIcons: Record<ManageableType, IconName> = { mod: 'puzzle', resourcepack: 'resourcepack', shader: 'shader' }
+const typeLabel = computed(() => typeLabels[resourceType.value])
+const fallbackIcon = computed<IconName>(() => typeIcons[resourceType.value])
+
+const filters = { all: '全部', enabled: '已启用', disabled: '已禁用' } as const
+type Filter = keyof typeof filters
+const filter = ref<Filter>('all')
+const checked = ref(new Set<string>())
+const root = ref<HTMLElement>()
+const fileName = (file: InstalledFile) => file.name.replace(/\.disabled$/i, '')
+const label = (file: InstalledFile) => {
+  if (resourceType.value === 'mod') {
+    return file.mods?.find((entry) => entry.title)?.title || file.name.replace(/\.jar(?:\.disabled)?$/i, '')
+  }
+  return file.name.replace(/\.(?:zip|jar)(?:\.disabled)?$/i, '').replace(/\.disabled$/i, '')
+}
+const version = (file: InstalledFile) => (resourceType.value === 'mod' ? file.mods?.find((entry) => entry.version)?.version : undefined)
+const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+const matched = computed(() => {
+  const words = props.query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  return props.files.filter((file) => {
+    if (!words.length) return true
+    const haystack = [file.name, ...(file.mods || []).flatMap((mod) =>
+      [mod.title, mod.id, mod.version, mod.description])].join(' ').toLowerCase()
+    return words.every((word) => haystack.includes(word))
+  })
+})
+const counts = computed(() => {
+  const enabled = matched.value.filter((file) => file.enabled).length
+  return { all: matched.value.length, enabled, disabled: matched.value.length - enabled }
+})
+const shown = computed(() => matched.value.filter((file) => filter.value === 'all' ||
+  file.enabled === (filter.value === 'enabled')).toSorted((left, right) => collator.compare(label(left), label(right))))
+const picked = computed(() => shown.value.filter((file) => checked.value.has(file.name)))
+const allPicked = computed(() => shown.value.length > 0 && picked.value.length === shown.value.length)
+
+watch([() => props.query, filter, resourceType], () => { checked.value = new Set() })
+watch(shown, () => {
+  root.value?.dispatchEvent(new Event('installed-mod-list-change', { bubbles: true }))
+}, { flush: 'post' })
+function toggleSelected(file: InstalledFile, enabled: boolean) {
+  const { name } = file
+  if (enabled) checked.value.add(name)
+  else checked.value.delete(name)
+}
+function selectAll() {
+  checked.value = allPicked.value ? new Set() : new Set(shown.value.map((file) => file.name))
+}
+const batch = computed(() => JSON.stringify(picked.value.map(({ name }) => name)))
+</script>
+
+<template>
+  <section ref="root" class="card mod-library" :aria-label="'已安装的' + typeLabel">
+    <div class="mod-library-bar">
+      <div class="mod-library-filters" role="group" aria-label="按启用状态筛选">
+        <button v-for="(title, key) in filters" :key="key" type="button" class="ghost"
+          :class="{ active: filter === key }" :aria-pressed="filter === key" @click="filter = key">
+          {{ title }} <span>{{ counts[key] }}</span>
+        </button>
+      </div>
+      <button type="button" class="ghost mod-select-all" :disabled="!shown.length" @click="selectAll">
+        {{ allPicked ? '取消全选' : '全选' }}
+      </button>
+    </div>
+    <div v-if="picked.length" class="mod-selection-bar">
+      <strong>已选 {{ picked.length }} 个</strong>
+      <button type="button" class="secondary" data-action="set-mod-state" :data-type="resourceType" :data-files="batch" data-enabled="true"
+        :disabled="locked || !picked.some((file) => !file.enabled)">启用</button>
+      <button type="button" class="secondary" data-action="set-mod-state" :data-type="resourceType" :data-files="batch" data-enabled="false"
+        :disabled="locked || !picked.some((file) => file.enabled)">禁用</button>
+      <button type="button" class="ghost danger" data-action="remove-mods" :data-type="resourceType" :data-files="batch" :disabled="locked">移除</button>
+    </div>
+    <div v-if="!shown.length" class="empty muted">
+      <PixelLoader v-if="status === '正在读取文件…'" :label="'正在读取' + typeLabel" />
+      <template v-else>{{ status || (query || filter !== 'all' ? '没有匹配的' + typeLabel : '此实例还没有' + typeLabel) }}</template>
+    </div>
+    <ul v-else class="mod-library-list">
+      <li v-for="file in shown" :key="file.name" class="mod-library-row" :data-disabled="!file.enabled || undefined">
+        <input type="checkbox" class="mod-select-checkbox" :aria-label="'选择 ' + label(file)" :checked="checked.has(file.name)"
+          @change="toggleSelected(file, ($event.target as HTMLInputElement).checked)">
+        <span class="library-art" aria-hidden="true" :data-art-id="instance" :data-art-type="resourceType"
+          :data-art-name="file.name" :data-art-version="file.mtimeMs">
+          <PxIcon :name="fallbackIcon" width="20" height="20" />
+        </span>
+        <div class="mod-library-text">
+          <div class="mod-library-title">
+            <button v-if="resourceType === 'mod'" type="button" class="mod-library-name" data-action="mod-details" :data-file="file.name" :title="label(file)">
+              {{ label(file) }}
+            </button>
+            <strong v-else class="mod-library-name is-static" :title="label(file)">{{ label(file) }}</strong>
+            <span v-if="version(file)" class="muted small" :title="version(file)">{{ version(file) }}</span>
+          </div>
+          <p class="mod-library-meta small muted" :title="fileName(file)">
+            <span>{{ file.enabled ? '已启用' : '已禁用' }} · {{ bytes(file.size) }}</span>
+            <span v-if="fileName(file) !== label(file)" class="mod-library-file">{{ fileName(file) }}</span>
+          </p>
+        </div>
+        <div class="mod-library-controls">
+          <input
+            type="checkbox"
+            class="mod-enable-switch"
+            role="switch"
+            :aria-checked="file.enabled"
+            :aria-label="(file.enabled ? '禁用 ' : '启用 ') + label(file)"
+            :title="file.enabled ? '禁用' : '启用'"
+            :data-file-toggle="file.name"
+            :data-type="resourceType"
+            :checked="file.enabled"
+            :disabled="locked"
+          >
+          <button type="button" class="ghost danger" data-action="delete-file" :data-type="resourceType" :data-file="file.name"
+            :disabled="locked" title="移到回收站" :aria-label="'移除 ' + label(file)">
+            <PxIcon name="trash" width="18" height="18" />
+          </button>
+        </div>
+      </li>
+    </ul>
+  </section>
+</template>
+

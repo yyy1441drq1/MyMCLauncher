@@ -1,0 +1,35 @@
+{
+  "appId": "io.github.yyy1441drq1.pizza-launcher",
+  "productName": "PIZZA",
+  "asar": false,
+  "files": [
+    "*.js",
+    "frontend-dist/launcher-ui.js",
+    "frontend-dist/skinview3d.js",
+    "package.json",
+    "index.html",
+    "style.css",
+    "glass.css",
+    "steve.png",
+    "game-blocks/*",
+    "loaders/*",
+    "data/*",
+    "skin-sites/*",
+    "launcher.ico",
+    "inter-latin.woff2",
+    "Inter-OFL.txt",
+    "第三方许可.txt"
+  ],
+  "win": {
+    "target": [
+      { "target": "portable", "arch": ["x64"] }
+    ],
+    "icon": "launcher.ico",
+    "signAndEditExecutable": false
+  },
+  "portable": {
+    "artifactName": "PIZZA-Windows-x64.exe",
+    "requestExecutionLevel": "user",
+    "unpackDirName": true
+  }
+}

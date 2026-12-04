@@ -1,0 +1,50 @@
+name: Build & Release Portable Windows EXE
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-win:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build single-file portable EXE & manifest
+        env:
+          # 未来如购买 PFX 商业代码签名证书，在仓库 Secrets 配置以下两项并把 electron-builder.json 中
+          # win.signAndEditExecutable 改为 true 即可自动签名：
+          # CSC_LINK: ${{ secrets.CSC_LINK }}
+          # CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm run dist:win
+
+      # 未来如通过 SignPath Foundation 开源免费签名审核，可在此处对 dist/PIZZA-Windows-x64.exe 签名后，
+      # 再重新执行 `node scripts/build-portable-manifest.cjs` 生成签名后的 SHA-256 清单。
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/PIZZA-Windows-x64.exe
+            dist/update-portable.json

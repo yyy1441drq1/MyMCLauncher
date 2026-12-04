@@ -1,0 +1,40 @@
+{
+  "name": "mc-launcher",
+  "version": "0.2.0",
+  "description": "Minecraft Java Edition desktop launcher",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yyy1441drq1/MyMCLauncher.git"
+  },
+  "main": "main.js",
+  "scripts": {
+    "typecheck:ui": "vue-tsc --noEmit",
+    "build:ui": "npm run typecheck:ui && vite build",
+    "prestart": "npm run build:ui",
+    "test": "node --test test.cjs",
+    "start": "electron .",
+    "dist:win": "npm run build:ui && electron-builder --config electron-builder.json --win portable --x64 --publish never && node scripts/build-portable-manifest.cjs"
+  },
+  "type": "commonjs",
+  "devDependencies": {
+    "@vitejs/plugin-vue": "6.0.11",
+    "@vitejs/plugin-vue-jsx": "5.1.6",
+    "electron": "45.4.1",
+    "electron-builder": "^26.18.0",
+    "motion-v": "2.13.0",
+    "skinview3d": "3.4.2",
+    "typescript": "5.9.3",
+    "vite": "8.3.8",
+    "vue": "3.5.46",
+    "vue-tsc": "3.3.14"
+  },
+  "dependencies": {
+    "@xmcl/core": "2.15.1",
+    "@xmcl/installer": "6.1.2",
+    "@xmcl/user": "4.4.2",
+    "nbtify": "2.2.0",
+    "node-html-parser": "6.1.13",
+    "yauzl": "3.4.0",
+    "yazl": "3.3.1"
+  }
+}
