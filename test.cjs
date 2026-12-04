@@ -16,6 +16,7 @@ const { LocalPacks } = require('./local-packs')
 const { browserAuthorization } = require('./microsoft-browser')
 const { getPack, importPack, listVersions, findPackUpdates, supplyPackFiles, installProject, recoverResourceInstalls, projectArtwork } = require('./content')
 const { installForgeArchive } = require('./forge-archive')
+const { resolveDataRoot } = require('./data-root')
 const { MinecraftFolder } = require('@xmcl/core')
 const { createHash, verify } = require('node:crypto')
 
@@ -2329,4 +2330,29 @@ test('app-updater downloads via mirror fallback, verifies SHA-256, and self-repl
   } finally {
     await fs.rm(tmpBase, { recursive: true, force: true })
   }
+})
+
+test('data root prefers portable exe directory but keeps legacy AppData for existing users', async (t) => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'mc-data-root-'))
+  t.after(() => fs.rm(folder, { recursive: true, force: true }))
+  const appData = path.join(folder, 'appdata')
+  const exeDir = path.join(folder, 'game')
+  await fs.mkdir(appData, { recursive: true })
+  await fs.mkdir(exeDir, { recursive: true })
+  const legacy = path.join(appData, 'MC Launcher')
+  const candidate = path.join(exeDir, 'MC Launcher')
+  const base = { packaged: true, portableExeFile: path.join(exeDir, 'PIZZA.exe'), execPath: path.join(exeDir, 'PIZZA.exe'), appData }
+
+  assert.equal(resolveDataRoot({ ...base, override: path.join(folder, 'custom') }), path.join(folder, 'custom'))
+  assert.equal(resolveDataRoot({ ...base, packaged: false }), legacy)
+  assert.equal(resolveDataRoot(base), candidate)
+
+  await fs.mkdir(legacy, { recursive: true })
+  await fs.writeFile(path.join(legacy, 'launcher.json'), '{}')
+  assert.equal(resolveDataRoot(base), legacy)
+
+  await fs.mkdir(candidate, { recursive: true })
+  assert.equal(resolveDataRoot(base), candidate)
+
+  assert.equal(resolveDataRoot({ ...base, portableExeFile: path.join(folder, 'missing', 'PIZZA.exe'), execPath: '' }), legacy)
 })

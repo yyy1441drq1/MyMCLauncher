@@ -8,7 +8,7 @@ Windows x64 上的 Minecraft Java 版启动器。界面根据 mc-launcher-design
 2. 进入「下载 → 自动安装」，选择 Minecraft 版本和加载器。
 3. 游戏安装完成后回到「启动」。右上角可切换账号，实例设置可调整 Java、内存和隔离目录。
 
-游戏文件、已配置的账号和日志位于 `%APPDATA%\MC Launcher`。首次安装游戏需要联网，以下载客户端、资源和对应的 Java 运行时。单文件版打包了启动器及其 Electron 运行库，采用未签名的开发构建。
+游戏文件、已配置的账号和日志默认存放在 EXE 同级的 `MC Launcher` 文件夹，整个目录可随 EXE 一起移动。EXE 所在目录不可写时回退到 `%APPDATA%\MC Launcher`；此前版本已在 `%APPDATA%\MC Launcher` 存有数据的用户会继续沿用原目录。浏览器引擎缓存单独放在 `%LOCALAPPDATA%\MC Launcher`，不随便携目录迁移。首次安装游戏需要联网，以下载客户端、资源和对应的 Java 运行时。单文件版打包了启动器及其 Electron 运行库，采用未签名的开发构建。
 
 ## 功能与配置
 

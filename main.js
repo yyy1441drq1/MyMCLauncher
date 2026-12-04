@@ -1,11 +1,11 @@
 const { app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard, nativeImage, nativeTheme, session } = require('electron')
 const fs = require('node:fs/promises')
-const { appendFileSync, writeFileSync, renameSync } = require('node:fs')
+const { appendFileSync, writeFileSync, renameSync, realpathSync } = require('node:fs')
 const { spawn } = require('node:child_process')
 const path = require('node:path')
 const os = require('node:os')
 const net = require('node:net')
-const { pathToFileURL } = require('node:url')
+const { fileURLToPath } = require('node:url')
 const { randomUUID } = require('node:crypto')
 const { exists, atomicWrite, readJson, archive, inside, filename, json, httpsUrl } = require('./files')
 const { archiveArtwork, instanceArtwork, projectIconCache, readModMetadata } = require('./artwork')
@@ -24,11 +24,20 @@ const { latestWorld, worldFile, instanceWorlds } = require('./home-play')
 const { searchPublicServers, publicServerDetails, isPublicServerUrl } = require('./public-servers')
 const { createNewsCache, newsArticleUrl } = require('./news')
 const { createAppUpdater, GITHUB_REPO_URL, GITHUB_RELEASES_PAGE } = require('./app-updater')
+const { resolveDataRoot } = require('./data-root')
 const launcherPage = 'index.html'
 const customWindowControls = process.platform === 'win32'
 
 app.setName('PIZZA')
-app.setPath('userData', process.env.MC_LAUNCHER_DATA || path.join(app.getPath('appData'), 'MC Launcher'))
+app.setPath('userData', resolveDataRoot({
+  override: process.env.MC_LAUNCHER_DATA,
+  packaged: app.isPackaged,
+  portableExeFile: process.env.PORTABLE_EXECUTABLE_FILE,
+  execPath: process.execPath,
+  appData: app.getPath('appData'),
+}))
+// 引擎缓存体积大且只对本机有意义，放 LocalAppData，不随便携目录或漫游配置走
+app.setPath('sessionData', path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'MC Launcher'))
 const root = app.getPath('userData')
 const skins = makeSkinLibrary(root, nativeImage)
 const stateFile = path.join(root, 'launcher.json')
@@ -1538,9 +1547,15 @@ const actions = {
   },
 }
 
+// 便携版解压到 8.3 短路径临时目录，pathToFileURL 会把 ~ 编码成 %7E 而 Chromium 保留原样，故按真实路径比较
+const launcherFile = realpathSync.native(path.join(app.getAppPath(), launcherPage))
+function fromLauncherPage(url) {
+  if (!url?.startsWith('file:')) return false
+  try { return realpathSync.native(fileURLToPath(url)) === launcherFile } catch { return false }
+}
+
 ipcMain.handle('launcher:call', async (event, action, payload) => {
-  const launcherUrl = pathToFileURL(path.join(app.getAppPath(), launcherPage)).href
-  if (event.sender !== win?.webContents || event.senderFrame?.url !== launcherUrl) {
+  if (event.sender !== win?.webContents || !fromLauncherPage(event.senderFrame?.url)) {
     return { ok: false, error: '无法验证操作来源' }
   }
   if (!Object.hasOwn(actions, action)) return { ok: false, error: '未知操作' }
