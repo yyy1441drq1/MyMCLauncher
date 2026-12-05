@@ -4,7 +4,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const os = require('node:os')
 const { setTimeout: sleep } = require('node:timers/promises')
-const { inside, archive, unpack, zipJson, atomicWrite, download, hashFile, withDownloadLimit } = require('./files')
+const { inside, archive, unpack, zipJson, atomicWrite, download, hashFile, withDownloadLimit, moveDir } = require('./files')
 const { archiveArtwork, instanceArtwork, modIds, readModMetadata, projectIconCache } = require('./artwork')
 const { modProjectArtwork } = require('./mod-artwork')
 const { createNewsCache, newsArticleUrl } = require('./news')
@@ -17,6 +17,7 @@ const { browserAuthorization } = require('./microsoft-browser')
 const { getPack, importPack, listVersions, findPackUpdates, supplyPackFiles, installProject, recoverResourceInstalls, projectArtwork } = require('./content')
 const { installForgeArchive } = require('./forge-archive')
 const { resolveDataRoot } = require('./data-root')
+const { detectGameDir, scanRoot, knownGameDirCandidates, countVersions, probeWritable, rootUsesSharedData } = require('./game-dirs')
 const { MinecraftFolder } = require('@xmcl/core')
 const { createHash, verify } = require('node:crypto')
 
@@ -1661,6 +1662,66 @@ test('instances default to separate directories and can share one', () => {
   assert.equal(game.gamePath({ ...a, isolation: false }), game.gamePath({ ...b, isolation: false }))
 })
 
+test('an instance can live in an imported directory with either isolation mode', () => {
+  const game = new Game('root', () => ({}), () => {}, () => {})
+  const dirPath = path.resolve('imported-root')
+  const a = game.newInstance({ name: '装进导入目录', version: '1.21.4', dirPath, dirId: 'dir-1' })
+  assert.equal(a.dirPath, dirPath)
+  assert.equal(a.dirId, 'dir-1')
+  assert.equal(game.baseRoot(a), dirPath)
+  assert.equal(game.gamePath({ ...a, profile: '1.21.4' }), path.join(dirPath, 'versions', '1.21.4'))
+  assert.equal(game.gamePath({ ...a, profile: '1.21.4', isolation: false }), dirPath)
+  const b = game.newInstance({ name: '默认位置', version: '1.21.4' })
+  assert.equal(b.dirPath, undefined)
+  assert.equal(game.gamePath({ ...b, profile: '1.21.4' }), game.instanceRoot(b.id))
+  assert.throws(() => game.newInstance({ name: '相对路径', version: '1.21.4', dirPath: 'relative/dir' }), /绝对路径/)
+  assert.throws(() => game.gamePath({ ...a, profile: '..' }), /版本目录无效/)
+})
+
+test('installing into an imported directory writes there and reuses the launcher runtime cache', async (t) => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'mc-install-target-'))
+  t.after(() => fs.rm(folder, { recursive: true, force: true }))
+  const game = new Game(folder, () => ({ source: 'official', threads: 2 }), () => {}, () => {})
+  const dirPath = path.join(folder, 'imported')
+  const clientBytes = Buffer.from('client jar bytes')
+  const sha1 = (bytes) => createHash('sha1').update(bytes).digest('hex')
+  const indexBytes = Buffer.from(JSON.stringify({ objects: {} }))
+  const versionJson = {
+    id: '1.20.1', mainClass: 'net.minecraft.client.main.Main', arguments: { game: [], jvm: [] }, assets: '1.20',
+    downloads: { client: { url: 'https://piston-data.mojang.com/v1/objects/client/1.20.1.jar',
+      sha1: sha1(clientBytes), size: clientBytes.length } },
+    libraries: [], assetIndex: { id: '1.20', url: 'https://piston-data.mojang.com/v1/objects/index/1.20.json',
+      sha1: sha1(indexBytes), size: indexBytes.length },
+    javaVersion: { majorVersion: 8 },
+  }
+  const versionBytes = Buffer.from(JSON.stringify(versionJson))
+  const manifest = { latest: { release: '1.20.1', snapshot: '1.20.1' },
+    versions: [{ id: '1.20.1', type: 'release', url: 'https://piston-meta.mojang.com/v1/packages/1.20.1.json' }] }
+  // 启动器 runtime 里已有客户端 jar，安装应直接复用而不是重新下载
+  const cachedJar = path.join(game.runtime, 'versions', '1.20.1', '1.20.1.jar')
+  await fs.mkdir(path.dirname(cachedJar), { recursive: true })
+  await fs.writeFile(cachedJar, clientBytes)
+  const urls = []
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const text = String(url)
+    urls.push(text)
+    if (text.endsWith('version_manifest_v2.json')) return new Response(JSON.stringify(manifest))
+    if (text.endsWith('1.20.1.json')) return new Response(versionBytes)
+    if (text.endsWith('1.20.json')) return new Response(indexBytes)
+    throw Error('unexpected fetch ' + text)
+  })
+  t.mock.method(game, 'resolveJava', async () => path.join(folder, 'java', 'javaw.exe'))
+  const job = { transfer: (label, run) => run(new AbortController().signal, () => {}), update: () => {} }
+  const installed = await game.install({ name: 'x', version: '1.20.1', loader: 'vanilla', dirPath }, job)
+  assert.equal(installed.profile, '1.20.1')
+  assert.equal(installed.versionType, 'release')
+  assert.deepEqual(await fs.readFile(path.join(dirPath, 'versions', '1.20.1', '1.20.1.jar')), clientBytes)
+  assert.deepEqual(await fs.readFile(path.join(dirPath, 'versions', '1.20.1', '1.20.1.json')), versionBytes)
+  assert.deepEqual(await fs.readFile(path.join(dirPath, 'assets', 'indexes', '1.20.json')), indexBytes)
+  assert.ok(urls.every((url) => !url.endsWith('client/1.20.1.jar')), 'client jar should come from the runtime cache')
+  assert.deepEqual(job.reuseRuntimes, [game.runtime])
+})
+
 test('parallel pack extraction keeps client overrides when paths also appear in downloads', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mc-pack-overrides-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
@@ -2355,4 +2416,223 @@ test('data root prefers portable exe directory but keeps legacy AppData for exis
   assert.equal(resolveDataRoot(base), candidate)
 
   assert.equal(resolveDataRoot({ ...base, portableExeFile: path.join(folder, 'missing', 'PIZZA.exe'), execPath: '' }), legacy)
+})
+
+test('game directories from other launchers are detected and read without copying files', async (t) => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'mc-game-dirs-'))
+  t.after(() => fs.rm(folder, { recursive: true, force: true }))
+  const pcl = path.join(folder, 'PCL')
+  const root = path.join(pcl, '.minecraft')
+  const versions = path.join(root, 'versions')
+  const isolated = path.join(versions, '1.20.1-Fabric 0.16.9')
+  const shared = path.join(versions, '1.8.9')
+  const broken = path.join(versions, '1.21.4-Forge 54.0.4')
+  for (const dir of [isolated, path.join(isolated, 'mods'), shared, broken]) {
+    await fs.mkdir(dir, { recursive: true })
+  }
+  await fs.writeFile(path.join(root, 'launcher_profiles.json'), '{}')
+  await fs.writeFile(path.join(isolated, '1.20.1-Fabric 0.16.9.json'), JSON.stringify({
+    id: '1.20.1-Fabric 0.16.9', clientVersion: '1.20.1', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient',
+    libraries: [{ name: 'net.fabricmc:fabric-loader:0.16.9' }],
+  }))
+  await fs.writeFile(path.join(shared, '1.8.9.json'), JSON.stringify({ id: '1.8.9', mainClass: 'net.minecraft.client.main.Main' }))
+  await fs.writeFile(path.join(broken, '1.21.4-Forge 54.0.4.json'), JSON.stringify({ id: '1.21.4-Forge 54.0.4' }))
+  await fs.writeFile(path.join(broken, '.pclignore'), '')
+
+  assert.deepEqual(await detectGameDir(root), { kind: 'root', roots: [root] })
+  assert.deepEqual(await detectGameDir(pcl), { kind: 'parent', roots: [root] })
+  await fs.mkdir(path.join(folder, 'notes'), { recursive: true })
+  assert.equal(await detectGameDir(path.join(folder, 'notes')), null)
+
+  const found = await scanRoot(root)
+  assert.deepEqual(found.map((item) => item.versionId), ['1.20.1-Fabric 0.16.9', '1.8.9'])
+  assert.deepEqual(found[0], {
+    versionId: '1.20.1-Fabric 0.16.9', name: '1.20.1-Fabric 0.16.9', version: '1.20.1',
+    loader: 'fabric', loaderVersion: '0.16.9', isolated: true,
+  })
+  assert.equal(found[1].isolated, false)
+  assert.equal(found[1].loader, 'vanilla')
+
+  // 加载器档案继承原版档案时，版本号取被继承的原版
+  const loaderOnly = path.join(versions, 'fabric-loader-0.16.9-1.20.1')
+  await fs.mkdir(loaderOnly, { recursive: true })
+  await fs.writeFile(path.join(loaderOnly, 'fabric-loader-0.16.9-1.20.1.json'), JSON.stringify({
+    id: 'fabric-loader-0.16.9-1.20.1', inheritsFrom: '1.20.1',
+    libraries: [{ name: 'net.fabricmc:fabric-loader:0.16.9' }],
+  }))
+  const vanilla = path.join(versions, '1.20.1')
+  await fs.mkdir(vanilla, { recursive: true })
+  await fs.writeFile(path.join(vanilla, '1.20.1.json'), JSON.stringify({ id: '1.20.1', mainClass: 'net.minecraft.client.main.Main' }))
+  const merged = await scanRoot(root)
+  assert.deepEqual(merged.map((item) => item.versionId), ['1.20.1-Fabric 0.16.9', '1.8.9', 'fabric-loader-0.16.9-1.20.1'])
+  const child = merged.find((item) => item.versionId === 'fabric-loader-0.16.9-1.20.1')
+  assert.equal(child.version, '1.20.1')
+  assert.equal(child.loader, 'fabric')
+  assert.equal(child.loaderVersion, '0.16.9')
+
+  // Prism 风格：instances/<名称>/.minecraft
+  const prism = path.join(folder, 'Prism', 'instances', 'PACK')
+  await fs.mkdir(path.join(prism, '.minecraft', 'versions', '1.20.1'), { recursive: true })
+  await fs.writeFile(path.join(prism, '.minecraft', 'options.txt'), '')
+  await fs.writeFile(path.join(prism, '.minecraft', 'versions', '1.20.1', '1.20.1.json'), JSON.stringify({ id: '1.20.1' }))
+  assert.deepEqual(await detectGameDir(path.join(folder, 'Prism', 'instances')), { kind: 'parent', roots: [path.join(prism, '.minecraft')] })
+
+  // 启动器的元数据缓存长得像游戏目录，不能误认
+  const meta = path.join(folder, 'Modrinth', 'meta')
+  await fs.mkdir(path.join(meta, 'versions', '1.20.1'), { recursive: true })
+  await fs.mkdir(path.join(meta, 'libraries'), { recursive: true })
+  await fs.writeFile(path.join(meta, 'versions', '1.20.1', '1.20.1.json'), JSON.stringify({ id: '1.20.1' }))
+  assert.equal(await detectGameDir(path.join(folder, 'Modrinth')), null)
+})
+
+test('game directory discovery only probes the defaults other launchers use', async (t) => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'mc-dir-hints-'))
+  t.after(() => fs.rm(folder, { recursive: true, force: true }))
+  const desktop = path.join(folder, 'Desktop')
+  const list = knownGameDirCandidates({
+    appData: path.join(folder, 'Roaming'),
+    localAppData: path.join(folder, 'Local'),
+    home: folder,
+    desktop,
+    downloads: path.join(folder, 'Downloads'),
+    shortcuts: [path.join(desktop, 'Plain Craft Launcher 2.exe'), path.join(folder, 'PCL', 'PCL.exe')],
+  })
+  const paths = list.map((item) => item.path)
+  for (const expected of [
+    path.join(folder, 'Roaming', '.minecraft'),
+    path.join(folder, 'Roaming', 'PrismLauncher', 'instances'),
+    path.join(folder, 'Local', 'PrismLauncher', 'instances'),
+    path.join(folder, 'Roaming', 'ModrinthApp', 'projects'),
+    path.join(desktop, '.minecraft'),
+    path.join(folder, 'PCL', '.minecraft'),
+  ]) assert.ok(paths.includes(expected), `missing hint ${expected}`)
+  const keys = paths.map((value) => value.toLowerCase())
+  assert.equal(new Set(keys).size, keys.length)
+  assert.ok(list.every((item) => item.label))
+  assert.equal(await countVersions(path.join(folder, 'empty')), 0)
+  await fs.mkdir(path.join(folder, 'real', 'versions', '1.20.1'), { recursive: true })
+  await fs.mkdir(path.join(folder, 'real', 'versions', '.cache'), { recursive: true })
+  assert.equal(await countVersions(path.join(folder, 'real')), 1)
+})
+
+test('an external directory is topped up without replacing files another launcher owns', async (t) => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'mc-verify-'))
+  t.after(() => fs.rm(folder, { recursive: true, force: true }))
+  const game = new Game(folder, () => ({ source: 'official', threads: 2 }), () => {}, () => {})
+  const dirPath = path.join(folder, 'foreign')
+  const profile = '1.20.1-Fabric 0.16.9'
+  const versionDir = path.join(dirPath, 'versions', profile)
+  const missingLibrary = path.join(dirPath, 'libraries', 'net', 'fabricmc', 'missing', '1', 'missing-1.jar')
+  const keptLibrary = path.join(dirPath, 'libraries', 'net', 'fabricmc', 'kept', '1', 'kept-1.jar')
+  const ownedJar = Buffer.from('merged jar owned by another launcher')
+  const ownedLibrary = Buffer.from('kept!')
+  const zipFile = path.join(folder, 'fixture.zip')
+  await archive(zipFile, {}, { 'fabric.mod.json': '{"id":"missing"}' })
+  const missingBytes = await fs.readFile(zipFile)
+  await fs.mkdir(versionDir, { recursive: true })
+  await fs.mkdir(path.dirname(keptLibrary), { recursive: true })
+  await fs.writeFile(path.join(versionDir, profile + '.jar'), ownedJar)
+  await fs.writeFile(keptLibrary, ownedLibrary)
+  const library = (artifact, version, file, url) => ({
+    name: `net.fabricmc:${artifact}:${version}`,
+    download: { path: `net/fabricmc/${artifact}/${version}/${file}`, url,
+      sha1: createHash('sha1').update(file === 'missing-1.jar' ? missingBytes : ownedLibrary).digest('hex'),
+      size: file === 'missing-1.jar' ? missingBytes.length : ownedLibrary.length },
+  })
+  await fs.writeFile(path.join(versionDir, profile + '.json'), JSON.stringify({
+    id: profile,
+    mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotClient',
+    arguments: { game: [], jvm: [] },
+    downloads: { client: { url: 'https://example.test/client.jar', sha1: '0'.repeat(40), size: ownedJar.length } },
+    libraries: [
+      library('missing', '1', 'missing-1.jar', 'https://libraries.minecraft.net/net/fabricmc/missing/1/missing-1.jar'),
+      library('kept', '1', 'kept-1.jar', 'https://libraries.minecraft.net/net/fabricmc/kept/1/kept-1.jar'),
+    ],
+  }))
+  const urls = []
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    urls.push(String(url))
+    return new Response(String(url).endsWith('missing-1.jar') ? missingBytes : Buffer.from('unexpected bytes'))
+  })
+  const job = { transfer: (label, run) => run(new AbortController().signal, () => {}), update: () => {} }
+  const result = await game.verify({ id: 'ext-1', external: true, dirPath, profile, isolation: true }, job)
+  assert.deepEqual(urls, ['https://libraries.minecraft.net/net/fabricmc/missing/1/missing-1.jar'])
+  assert.deepEqual(result, { repaired: 1, kept: 2 })
+  assert.deepEqual(await fs.readFile(missingLibrary), missingBytes)
+  assert.deepEqual(await fs.readFile(keptLibrary), ownedLibrary)
+  assert.deepEqual(await fs.readFile(path.join(versionDir, profile + '.jar')), ownedJar)
+})
+
+test('write probe reports real directory conditions and shared-root convention follows marker folders', async (t) => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'mc-probe-'))
+  t.after(() => fs.rm(folder, { recursive: true, force: true }))
+  assert.deepEqual(await probeWritable(folder), { writable: true })
+  assert.equal((await probeWritable(path.join(folder, 'missing'))).writable, false)
+  const file = path.join(folder, 'file.txt')
+  await fs.writeFile(file, 'x')
+  assert.equal((await probeWritable(file)).writable, false)
+  assert.equal(await rootUsesSharedData(folder), false)
+  await fs.mkdir(path.join(folder, 'saves'))
+  assert.equal(await rootUsesSharedData(folder), true)
+})
+
+test('moveDir relocates a staged folder and falls back to copy across devices', async (t) => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'mc-move-'))
+  t.after(() => fs.rm(folder, { recursive: true, force: true }))
+  const source = path.join(folder, 'stage')
+  await fs.mkdir(path.join(source, 'mods'), { recursive: true })
+  await fs.writeFile(path.join(source, 'mods', 'a.jar'), 'bytes')
+  const destination = path.join(folder, 'versions', '1.20.1')
+  await fs.mkdir(path.dirname(destination), { recursive: true })
+  await moveDir(source, destination)
+  assert.equal(await fs.readFile(path.join(destination, 'mods', 'a.jar'), 'utf8'), 'bytes')
+  assert.equal(await fs.stat(source).then(() => true, () => false), false)
+  const exdev = Error('cross-device')
+  exdev.code = 'EXDEV'
+  const source2 = path.join(folder, 'stage2')
+  await fs.mkdir(source2)
+  await fs.writeFile(path.join(source2, 'b.txt'), 'copy path')
+  const rename = t.mock.method(fs, 'rename', async () => { throw exdev })
+  const destination2 = path.join(folder, 'elsewhere')
+  await moveDir(source2, destination2)
+  assert.equal(rename.mock.callCount(), 1)
+  assert.equal(await fs.readFile(path.join(destination2, 'b.txt'), 'utf8'), 'copy path')
+  assert.equal(await fs.stat(source2).then(() => true, () => false), false)
+})
+
+test('a modpack installed into an imported directory lands there and refuses same-name targets', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mc-pack-dir-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const input = path.join(root, 'pack.mrpack')
+  await archive(input, {}, {
+    'modrinth.index.json': JSON.stringify({ formatVersion: 1, game: 'minecraft', name: '导入包', versionId: '1',
+      dependencies: { minecraft: '1.20.1' }, files: [] }),
+    'overrides/mods/example.jar': 'mod bytes',
+  })
+  const game = new Game(root, () => ({ source: 'official', threads: 2 }), () => {}, () => {})
+  game.install = async ({ version }) => ({ profile: version, versionType: 'release' })
+  const dirPath = path.join(root, 'imported')
+  const run = (instanceId) => {
+    const queue = new Jobs(() => 2)
+    const done = Promise.withResolvers()
+    queue.onChange = () => {
+      const view = queue.snapshot()[0]
+      if (view.status === 'done') done.resolve(view)
+      if (view.status === 'failed') done.resolve(view)
+    }
+    let instance
+    queue.add('pack', (job) => importPack(game, input, job, (value) => { instance = value; return value.id },
+      { dirPath, dirId: 'dir-1', instanceId }))
+    return done.promise.then((view) => ({ view, instance }))
+  }
+  const ok = await run('pack-own-1')
+  assert.equal(ok.view.status, 'done', ok.view.detail)
+  assert.equal(ok.instance.isolation, true)
+  assert.equal(await fs.readFile(path.join(dirPath, 'versions', '1.20.1', 'mods', 'example.jar'), 'utf8'), 'mod bytes')
+  assert.equal(await fs.stat(path.join(root, 'instances', 'pack-own-1')).then(() => true, () => false), false)
+  const shared = await run('pack-own-shared')
+  assert.equal(shared.view.status, 'failed')
+  assert.match(shared.view.detail, /同名版本文件夹/)
+  assert.equal(await fs.readFile(path.join(dirPath, 'versions', '1.20.1', 'mods', 'example.jar'), 'utf8'), 'mod bytes')
+  assert.equal(await fs.stat(path.join(root, 'instances', 'pack-own-shared')).then(() => true, () => false), false)
 })

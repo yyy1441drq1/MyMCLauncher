@@ -189,4 +189,4 @@ async function packFiles(target, checkpoint, folder = '') {
   return files
 }
 
-module.exports = { inspectPack, curseFile, cursePackFiles, privateFiles, runtimeFiles, overrideKey, packFiles }
+module.exports = { inspectPack, curseFile, cursePackFiles, privateFiles, runtimeFiles, overrideKey, packFiles, profileLoader }

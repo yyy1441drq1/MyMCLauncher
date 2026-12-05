@@ -2060,6 +2060,19 @@ button.home-server-join:enabled:active {
 .subpage-content .card > .list-row + .list-row {
   border-top: 0;
 }
+/* 外部游戏目录卡片：与上方磁贴保持同一 gutter，段落与行之间沿用 12px 节奏 */
+.subpage-content .game-dirs-card {
+  margin-block-start: 16px;
+}
+.subpage-content .game-dirs-card > p {
+  margin-block-end: 8px;
+}
+.subpage-content .game-dirs-card > .row.wrap {
+  margin-block-start: 12px;
+}
+.subpage-content .game-dirs-card .list-row > .row.wrap {
+  flex: none;
+}
 .subpage-content .form-row {
   grid-template-columns: clamp(132px, 13vw, 184px) minmax(0, 1fr);
   align-items: start;
@@ -4512,6 +4525,177 @@ dialog select {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Install directory chooser */
+dialog.install-dir-dialog {
+  width: min(468px, calc(100% - 32px));
+}
+.idf-cards {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.idf-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 9px 12px;
+  min-width: 0;
+  cursor: pointer;
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  background: var(--control);
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+.idf-card:hover {
+  border-color: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+.idf-card.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-wash) 34%, var(--control));
+  box-shadow: 0 0 0 3px var(--accent-wash);
+}
+.idf-card:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.idf-radio {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.idf-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.idf-dot.ok {
+  background: #299357;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #299357 18%, transparent);
+}
+.idf-dot.err {
+  background: var(--error);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--error) 18%, transparent);
+}
+.idf-dot.neutral {
+  background: var(--muted);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--muted) 18%, transparent);
+}
+.idf-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.idf-card-name {
+  font-size: 13.5px;
+  font-weight: 750;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.idf-card-sub {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.idf-card-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.idf-card-count {
+  flex: none;
+}
+.idf-card-right {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+}
+.idf-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 1px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  color: var(--muted);
+}
+.idf-card.is-active .idf-chip {
+  background: var(--accent-wash);
+  border-color: transparent;
+  color: var(--accent-text);
+}
+.idf-chip.is-error {
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+  border-color: transparent;
+  color: var(--error);
+}
+.idf-check {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--line-strong);
+}
+.idf-card.is-active .idf-check {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.idf-card.is-active .idf-check::after {
+  content: "";
+  width: 5px;
+  height: 9px;
+  margin-top: -1px;
+  border: solid var(--accent-ink);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.idf-browse {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  width: 100%;
+  padding: 8px 12px;
+  min-width: 0;
+  cursor: pointer;
+  border: 1.5px dashed var(--line);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+.idf-browse:hover {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--ink) 26%, transparent);
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
+}
+.idf-browse:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* Resource Download Dialog (Project Dialog) */
@@ -7523,6 +7707,50 @@ pre {
   background: var(--cta-bg);
   color: var(--cta-ink);
   border-color: transparent;
+}
+
+/* Step 4: existing game directories */
+.ob-dir-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 196px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 48%, transparent) transparent;
+}
+.ob-dir-item {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 10px;
+  height: 60px;
+  border: 1.5px solid var(--line);
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.ob-dir-item:hover { border-color: color-mix(in srgb, var(--ink) 28%, transparent); }
+.ob-dir-item.is-static { cursor: default; }
+.ob-dir-item.is-static:hover { border-color: var(--line); }
+.ob-dir-item.is-active { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-wash); }
+button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
+.ob-root { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.ob-head + .ob-root { margin-top: 0; }
+.ob-wiz-body { overflow: auto; max-height: calc(100dvh - 280px); scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 48%, transparent) transparent; }
+.ob-root-title { font-size: 14px; font-weight: 750; color: var(--ink); }
+.ob-root-sub { font-size: 12px; color: var(--muted); margin: 0; }
+.ob-wiz-body .ob-dir-list { max-height: none; overflow: visible; }
+.ob-dir-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ob-dir-text strong { font-size: 13px; font-weight: 750; }
+.ob-dir-text small {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Wizard footer */

@@ -200,5 +200,16 @@ async function archive(output, folders, buffers = {}) {
   }
 }
 
+// 跨盘时 rename 会 EXDEV，退化为复制后删除源（源只能是启动器自己的暂存目录）
+async function moveDir(source, destination) {
+  try {
+    await fs.rename(source, destination)
+  } catch (error) {
+    if (error?.code !== 'EXDEV') throw error
+    await fs.cp(source, destination, { recursive: true })
+    await fs.rm(source, { recursive: true, force: true })
+  }
+}
+
 module.exports = { withDownloadLimit, exists, inside, filename, atomicWrite, readJson, httpsUrl, request, checked, json,
-  download, unpack, zipJson, archive, hashFile, openZip }
+  download, unpack, zipJson, archive, hashFile, openZip, moveDir }

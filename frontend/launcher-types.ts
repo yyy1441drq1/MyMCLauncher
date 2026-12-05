@@ -43,6 +43,27 @@ export interface Instance {
   packBackup?: { release?: string; version: string; created: string }
   packUpdate?: { versionId: string; number: string }
   packRecoveryNeeded?: boolean
+  external?: boolean
+  dirId?: string
+  dirLabel?: string
+}
+
+export interface GameDir {
+  id: string
+  path: string
+  label: string
+  error?: string
+  kind?: 'root' | 'parent' | 'empty'
+  shared?: boolean
+  count: number
+  roots: number
+}
+
+export interface GameDirHint {
+  path: string
+  label: string
+  count: number
+  roots: number
 }
 
 export interface RecentPlay {
@@ -108,6 +129,7 @@ export interface LaunchSettings {
   checkUpdates: boolean
   updateFeed: string
   java: string
+  installRoot?: string
   memoryMode: 'auto' | 'manual'
   memory: number
   windowMode: string
@@ -149,6 +171,8 @@ export type UpdateInfo = {
 }
 export interface LauncherState {
   instances: Instance[]
+  gameDirs?: GameDir[]
+  gameDirHints?: GameDirHint[]
   selected: string | null
   accounts: Account[]
   account: string | null
@@ -370,6 +394,14 @@ interface LauncherResults {
   exportPack: boolean
   backup: boolean
   clearCache: { clearedBytes: number }
+  addGameDir: GameDir | null
+  rescanGameDirs: GameDir[]
+  probeGameDir: { writable: boolean; error?: string }
+  pickInstallDir: GameDir | null
+  pickInstallRoot: GameDir | null
+  removeGameDir: GameDir[]
+  detectGameDirs: GameDirHint[]
+  mountGameDirs: GameDir[]
   launcherLog: { log: string; path: string }
   probe: boolean
   crashReport: { finding: string; log: string; hasGameLog?: boolean }

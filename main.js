@@ -6,7 +6,7 @@ const path = require('node:path')
 const os = require('node:os')
 const net = require('node:net')
 const { fileURLToPath } = require('node:url')
-const { randomUUID } = require('node:crypto')
+const { randomUUID, createHash } = require('node:crypto')
 const { exists, atomicWrite, readJson, archive, inside, filename, json, httpsUrl } = require('./files')
 const { archiveArtwork, instanceArtwork, projectIconCache, readModMetadata } = require('./artwork')
 const { modProjectArtwork } = require('./mod-artwork')
@@ -25,6 +25,7 @@ const { searchPublicServers, publicServerDetails, isPublicServerUrl } = require(
 const { createNewsCache, newsArticleUrl } = require('./news')
 const { createAppUpdater, GITHUB_REPO_URL, GITHUB_RELEASES_PAGE } = require('./app-updater')
 const { resolveDataRoot } = require('./data-root')
+const { detectGameDir, scanRoot, knownGameDirCandidates, countVersions, probeWritable, rootUsesSharedData } = require('./game-dirs')
 const launcherPage = 'index.html'
 const customWindowControls = process.platform === 'win32'
 
@@ -49,6 +50,7 @@ const defaults = {
   theme: 'light', background: 'glass', bgMotion: 'drs', navPosition: 'top', accent: 'papaya', homeTitle: '',
   onboardingDone: false,
   source: 'official', threads: 64, checkUpdates: true, updateFeed: '',
+  gameDirs: [], installRoot: '',
   microsoftClientId: process.env.MC_MICROSOFT_CLIENT_ID || 'e88494fa-fb37-48b8-ae66-77f0016a8e7a',
 }
 const links = {
@@ -90,12 +92,205 @@ const localPacks = new LocalPacks(game, () => state.instances.map((item) => ({
   ...item, running: item.id === launchingInstance || removingInstances.has(item.id) || localPacks.blocked.has(item.id) ||
     game.running.has(game.gamePath(item)),
 })), installedMinecraftRoots)
+let gameDirViews = []
+let gameDirHints = []
+let externalInstances = []
+
+function pathKey(value) {
+  return process.platform === 'win32' ? value.toLowerCase().replace(/[\\/]+$/, '') : value.replace(/[\\/]+$/, '')
+}
+
+function dirIdFor(pathValue) {
+  // 由路径推导，保证同一目录重复扫描时外部实例 id 不变
+  return createHash('sha1').update(pathKey(path.resolve(pathValue))).digest('hex').slice(0, 8)
+}
+
+function registeredGameDirs() {
+  const seen = new Set()
+  const list = []
+  for (const item of Array.isArray(state?.settings.gameDirs) ? state.settings.gameDirs : []) {
+    const folder = typeof item?.path === 'string' && path.isAbsolute(item.path) ? path.resolve(item.path) : ''
+    if (!folder || seen.has(pathKey(folder))) continue
+    seen.add(pathKey(folder))
+    list.push({
+      id: typeof item.id === 'string' && item.id ? item.id : dirIdFor(folder),
+      path: folder,
+      label: String(item.label || path.basename(path.dirname(folder)) || path.basename(folder) || folder).slice(0, 40),
+    })
+  }
+  return list
+}
+
+function externalIdSuffix(value) {
+  const clean = String(value).replace(/[^a-zA-Z0-9._+-]/g, '-').slice(0, 60)
+  // 中文名等被替换掉字符时补一段散列，避免不同版本撞同一个 id
+  return clean === String(value) ? clean : clean + '-' + createHash('sha1').update(String(value)).digest('hex').slice(0, 4)
+}
+
+async function scanGameDirs() {
+  const own = pathKey(root)
+  const views = []
+  for (const dir of registeredGameDirs()) {
+    if (pathKey(dir.path) === own) {
+      views.push({ ...dir, error: '这是本启动器的数据目录' })
+      continue
+    }
+    let detected
+    try {
+      detected = await detectGameDir(dir.path)
+    } catch {
+      views.push({ ...dir, error: '无法读取该目录' })
+      continue
+    }
+    if (!detected) {
+      // 空目录也是合法安装目标（安装时才创建 versions），只有读不了才算错误
+      const entries = await fs.readdir(dir.path).catch(() => null)
+      if (!entries) views.push({ ...dir, error: '无法读取该目录' })
+      else views.push({ ...dir, kind: 'empty', shared: false, groups: [] })
+      continue
+    }
+    const groups = []
+    for (const folder of detected.roots) {
+      groups.push({ path: folder, name: path.basename(folder), instances: await scanRoot(folder).catch(() => []) })
+    }
+    const shared = detected.kind === 'root' ? await rootUsesSharedData(dir.path) : undefined
+    views.push({ ...dir, kind: detected.kind, shared, groups })
+  }
+  gameDirViews = views
+  game.knownRuntimeFolders = null
+  refreshExternalInstances()
+  return views
+}
+
+function refreshExternalInstances() {
+  const hidden = new Set(Array.isArray(state?.hiddenExternal) ? state.hiddenExternal : [])
+  const overrides = state?.externalSettings && typeof state.externalSettings === 'object' ? state.externalSettings : {}
+  const used = new Set(state?.instances.map((item) => item.id) || [])
+  const list = []
+  for (const dir of gameDirViews) {
+    for (const group of dir.groups || []) {
+      const shared = group.path === dir.path
+      for (const item of group.instances) {
+        // 实例 id 会用作日志文件名，必须避免出现 Windows 非法字符
+        let id = ['ext', dir.id, shared ? '' : path.basename(group.path), item.versionId]
+          .filter(Boolean).map(externalIdSuffix).join('-')
+        if (used.has(id)) id += '-' + (used.size + 1)
+        used.add(id)
+        if (hidden.has(id)) continue
+        const extra = overrides[id] && typeof overrides[id] === 'object' ? overrides[id] : {}
+        list.push({
+          id, external: true, dirId: dir.id, dirPath: group.path, dirLabel: dir.label, dirShared: shared,
+          profile: item.versionId, name: String(extra.name || item.name).slice(0, 60) || item.name,
+          version: item.version, loader: item.loader, loaderVersion: item.loaderVersion,
+          isolation: typeof extra.isolation === 'boolean' ? extra.isolation : item.isolated,
+          java: typeof extra.java === 'string' ? extra.java : '',
+          jvm: typeof extra.jvm === 'string' ? extra.jvm : '',
+          gameArgs: typeof extra.gameArgs === 'string' ? extra.gameArgs : '',
+          memory: Number(extra.memory) > 0 ? Number(extra.memory) : 0,
+          joinServer: typeof extra.joinServer === 'string' ? extra.joinServer : '',
+          played: extra.played, playtimeMs: Number(extra.playtimeMs) || 0, recentPlay: extra.recentPlay,
+        })
+      }
+    }
+  }
+  externalInstances = list
+}
+
+function gameDirSummary() {
+  return gameDirViews.map(({ id, path: folder, label, error, kind, shared, groups }) => ({
+    id, path: folder, label, error, kind, shared,
+    count: groups?.reduce((total, group) => total + group.instances.length, 0) || 0,
+    roots: groups?.length || 0,
+  }))
+}
+
+function allInstances() {
+  return state.instances.concat(externalInstances)
+}
+
+function gameDirCandidates() {
+  const shortcuts = []
+  for (const shortcut of ['Plain Craft Launcher 2.lnk', 'PCL2.lnk']) {
+    try {
+      shortcuts.push(shell.readShortcutLink(path.join(app.getPath('desktop'), shortcut)).target)
+    } catch {
+      // 本机可能没有安装 PCL
+    }
+  }
+  return knownGameDirCandidates({
+    appData: app.getPath('appData'),
+    localAppData: process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
+    home: os.homedir(),
+    desktop: app.getPath('desktop'),
+    downloads: app.getPath('downloads'),
+    shortcuts,
+  })
+}
+
+async function detectKnownGameDirs() {
+  const registered = new Set(registeredGameDirs().map((item) => pathKey(item.path)))
+  const hints = []
+  for (const item of gameDirCandidates()) {
+    const key = pathKey(item.path)
+    if (registered.has(key) || key === pathKey(root)) continue
+    const detected = await detectGameDir(item.path).catch(() => null)
+    if (!detected) continue
+    let count = 0
+    for (const folder of detected.roots) count += await countVersions(folder)
+    if (!count) continue
+    hints.push({ path: item.path, label: item.label, roots: detected.roots.length, count })
+    if (hints.length >= 8) break
+  }
+  return hints
+}
+
+async function mountGameDirs(items) {
+  const fresh = []
+  for (const item of items) {
+    const folder = path.resolve(String(item?.path || ''))
+    if (!await detectGameDir(folder).catch(() => null)) continue
+    if (registeredGameDirs().some((row) => pathKey(row.path) === pathKey(folder))) continue
+    if (fresh.some((row) => pathKey(row.path) === pathKey(folder))) continue
+    fresh.push({
+      id: dirIdFor(folder), path: folder,
+      label: String(item.label || path.basename(folder) || folder).slice(0, 40),
+      addedAt: new Date().toISOString(),
+    })
+  }
+  if (fresh.length) {
+    await commit((st) => { st.settings.gameDirs = [...registeredGameDirs(), ...fresh] })
+    await scanGameDirs()
+  }
+  gameDirHints = await detectKnownGameDirs().catch(() => gameDirHints)
+  push()
+  return gameDirSummary()
+}
+
+function setExternalOverride(id, mutate) {
+  return commit((st) => { patchInstance(st, id, mutate) })
+}
+
+function patchInstance(data, id, mutate) {
+  const row = data.instances.find((item) => item.id === id)
+  if (row) {
+    mutate(row)
+    return
+  }
+  const records = data.externalSettings && typeof data.externalSettings === 'object' ? data.externalSettings : {}
+  const entry = { ...(records[id] || {}) }
+  mutate(entry)
+  records[id] = entry
+  data.externalSettings = records
+}
 
 function installedMinecraftRoots() {
   const reuseFlag = '--reuse-minecraft='
   const extra = process.argv.filter((value) => value.startsWith(reuseFlag))
     .map((value) => value.slice(reuseFlag.length)).filter((folder) => path.isAbsolute(folder))
   const roots = [path.join(app.getPath('appData'), '.minecraft'), ...extra]
+  for (const dir of gameDirViews) {
+    roots.push(dir.path, ...(dir.groups || []).map((group) => group.path))
+  }
   if (process.platform === 'win32') {
     for (const label of ['Plain Craft Launcher 2.lnk', 'PCL2.lnk']) {
       try {
@@ -123,6 +318,7 @@ function commit(update) {
     update(next)
     await atomicWrite(stateFile, JSON.stringify(next, null, 2))
     state = next
+    refreshExternalInstances()
     push()
   })
   saving = transaction.catch(() => {})
@@ -147,7 +343,15 @@ function snapshot() {
           project: pack.project, releaseId: pack.releaseId },
         packUpdate, packRecoveryNeeded: localPacks.blocked.has(item.id),
         packBackup: packBackup && { release: packBackup.pack?.release, version: packBackup.version, created: packBackup.created } }
-    }),
+    }).concat(externalInstances.map((item) => {
+      const directory = game.gamePath(item)
+      const active = game.running.get(directory)
+      const running = active?.instance === item.id && Boolean(active.process)
+      return { ...item, directory, running, stopping: running && active.stopping === true,
+        playStartedAt: running ? active.startedAt : null }
+    })),
+    gameDirs: gameDirSummary(),
+    gameDirHints: state.settings.gameDirHintsDismissed ? [] : gameDirHints,
     jobs: jobs.snapshot(), paused: jobs.paused, sequence: stateSequence, launching,
     updateInfo: updateInfo || appUpdater.getSnapshot(), login: microsoftLogin?.view || null,
     version: app.getVersion(),
@@ -201,9 +405,15 @@ jobs.onChange = () => {
 jobs.onError = (task) => log(`${task.name}失败：${task.detail}`)
 
 function getInstance(id) {
-  const found = state.instances.find((item) => item.id === id)
+  const found = state.instances.find((item) => item.id === id) ||
+    externalInstances.find((item) => item.id === id)
   if (!found) throw Error('请先选择一个已安装实例')
   return found
+}
+
+function localInstance(instance) {
+  if (instance.external) throw Error('外部游戏目录暂不支持该操作')
+  return instance
 }
 
 function getAccount(id = state.account) {
@@ -477,10 +687,12 @@ async function confirmLocalPack(selection) {
     const isUpdate = selection.action === 'update'
     if (!isUpdate && selection.action !== 'new') throw Error('无效的导入操作')
     const target = isUpdate ? mutable(getInstance(selection.target)) : null
+    if (target?.dirPath) throw Error('导入目录中的整合包暂不支持更新')
     if (target && (hasInstanceJob(target.id) || !compatible(target, record.plan, record.source) ||
         (!record.source && !selection.confirmUnknown))) throw Error('请确认来源和实例兼容性，或改为新建实例')
     const name = target?.name || String(selection.name || '').trim()
     if (!target && (!name || name.length > 60)) throw Error('请输入 1–60 字的实例名称')
+    const { dir, isolationMode, sharedConvention } = await resolveInstallDir(selection)
     await localPacks.verify(record)
     if (!target) {
       validateInstanceName(name)
@@ -492,7 +704,7 @@ async function confirmLocalPack(selection) {
     const { id, file, label, stamp, hash, source } = record
     const descriptor = { kind: 'local-pack', record: { id, file, label, stamp, hash, source }, name,
       target: target && targetRevision(target),
-      reservedName: target ? undefined : name, instanceId: randomUUID() }
+      reservedName: target ? undefined : name, instanceId: randomUUID(), dir, isolationMode, sharedConvention }
     const { run, dispose } = resolveJob(descriptor)
     record.task = jobs.add(`${target ? '更新' : '导入'} ${name}`, run,
       target ? 'import-update/' + target.id : 'local-pack/' + id,
@@ -564,26 +776,58 @@ async function dirBytes(target) {
   return total
 }
 
-function enqueueInstall(data, old, server, label) {
+function installTarget(data) {
+  if (!data.dirId && !data.dirPath) return {}
+  const dirs = registeredGameDirs()
+  const row = data.dirId ? dirs.find((item) => item.id === data.dirId)
+    : dirs.find((item) => pathKey(item.path) === pathKey(path.resolve(String(data.dirPath))))
+  if (!row) throw Error('安装目录未添加，请先在游戏目录中添加')
+  return { dirPath: row.path, dirId: row.id }
+}
+
+async function resolveInstallDir(data) {
+  const dir = installTarget(data)
+  const explicit = launchChoices.defaultIsolation.includes(data.isolationMode) ? data.isolationMode : ''
+  if (!dir.dirPath) return { dir, isolationMode: explicit || state.settings.defaultIsolation, sharedConvention: false }
+  const probe = await probeWritable(dir.dirPath)
+  if (!probe.writable) throw Error('安装目录不可写（' + probe.error + '），请检查权限或同步盘占用')
+  const sharedConvention = await rootUsesSharedData(dir.dirPath)
+  return { dir, isolationMode: explicit || (sharedConvention ? 'shared' : 'all'), sharedConvention }
+}
+
+async function enqueueInstall(data, old, server, label) {
   if (!loaders.includes(data.loader)) throw Error('加载器无效')
-  const instance = old || game.newInstance(data)
+  const { dir, isolationMode } = await resolveInstallDir(data)
+  const instance = old || game.newInstance({ ...data, ...dir })
   if (old && game.running.has(game.gamePath(old))) throw Error('请先退出游戏')
   if (!old) validateInstanceName(instance.name)
-  const descriptor = { kind: 'game', instance, repair: !!old, data, server, isolationMode: state.settings.defaultIsolation,
+  const descriptor = { kind: 'game', instance, repair: !!old, data, server, isolationMode,
     reservedName: old ? undefined : instance.name }
   return jobs.add(label || (old ? `修复 ${instance.name}` : `安装 ${instance.name}`), resolveJob(descriptor).run,
     old ? 'repair/' + old.id : 'install/' + normalize(instance.name), undefined, undefined, descriptor)
 }
 
+function enqueueVerify(instance) {
+  if (game.running.has(game.gamePath(instance))) throw Error('请先退出游戏')
+  const descriptor = { kind: 'verify', instance }
+  return jobs.add(`补齐 ${instance.name} 的缺失文件`, resolveJob(descriptor).run,
+    'verify/' + instance.id, undefined, descriptor)
+}
+
 function resolveJob(descriptor) {
   const { kind, data, instance, repair, instanceId, target, name, server } = descriptor
   const alreadyInstalled = (id) => state.instances.some((item) => item.id === id)
+  if (kind === 'verify') return { run: async (job) => {
+    const result = await game.verify(mutable(getInstance(instance.id), true), job)
+    log(`补齐 ${instance.name}：下载 ${result.repaired} 个文件，保留已有 ${result.kept} 个`)
+    return instance.id
+  } }
   if (kind === 'game') return { run: async (job) => {
     if (!repair && alreadyInstalled(instance.id)) return instance.id
     const current = repair ? mutable(getInstance(instance.id), true) : null
-    const installed = await game.install({ ...data, java: current?.java }, job)
+    const installed = await game.install({ ...data, dirPath: instance.dirPath, java: current?.java }, job)
     await job.checkpoint()
-    await fs.mkdir(game.instanceRoot(instance.id), { recursive: true })
+    await fs.mkdir(instance.dirPath ? game.gamePath(instance) : game.instanceRoot(instance.id), { recursive: true })
     if (repair) await commit((st) => Object.assign(st.instances.find(({ id }) => id === instance.id), { loader: data.loader, ...installed }))
     else {
       if (server) await savePublicServer(instance.id, server)
@@ -621,6 +865,8 @@ function resolveJob(descriptor) {
       return newInstance(incoming, true)
     }, {
       instanceId, reuseRoots, source, optionalDefaults: current?.pack?.selectedOptional, updating: Boolean(target),
+      dirPath: descriptor.dir?.dirPath, dirId: descriptor.dir?.dirId,
+      isolationMode: descriptor.isolationMode, sharedConvention: descriptor.sharedConvention,
     })
   } }
   if (kind === 'restore-pack') return { run: async (job) => {
@@ -652,7 +898,9 @@ function resolveJob(descriptor) {
           await localPacks.updateInstance(active, incoming, step, (replacement) => savePackUpdate(active.id, replacement),
             Boolean(record.source?.releaseId && active.pack.releaseId === record.source.releaseId))
           return active.id
-        }, instanceId, current)
+        }, instanceId, current, descriptor.dir?.dirPath
+          ? { ...descriptor.dir, isolationMode: descriptor.isolationMode, sharedConvention: descriptor.sharedConvention }
+          : undefined)
       },
     }
   }
@@ -780,6 +1028,12 @@ function sanitizedSetting(key, value) {
   if (key === 'homeTitle') return String(value).trim().slice(0, 60)
   if (key === 'updateFeed') return endpoint(value)
   if (key === 'java' && (value === '' || path.isAbsolute(value))) return value
+  if (key === 'installRoot') {
+    const text = String(value || '')
+    if (!text) return ''
+    if (!path.isAbsolute(text)) throw Error('默认安装目录必须是绝对路径')
+    return path.resolve(text)
+  }
   throw Error('未知设置或无效选项')
 }
 
@@ -822,11 +1076,10 @@ async function runGame(id, address, world) {
         offlineSkin?.close()
         try {
           await commit((st) => {
-            const item = st.instances.find((row) => row.id === instance.id)
-            if (item) {
+            patchInstance(st, instance.id, (item) => {
               item.playtimeMs = (item.playtimeMs || 0) + playedMs
               if (recent && (!item.recentPlay || item.recentPlay.time <= recent.time)) item.recentPlay = recent
-            }
+            })
           })
         } finally {
           if (hiddenGames.delete(instance.id) && !hiddenGames.size && !win?.isDestroyed()) win?.show()
@@ -838,8 +1091,7 @@ async function runGame(id, address, world) {
     })
     gameNotice('游戏已启动', instance.name)
     await commit((st) => {
-      const item = st.instances.find((row) => row.id === instance.id)
-      if (item) item.played = new Date(startedAt).toISOString()
+      patchInstance(st, instance.id, (item) => { item.played = new Date(startedAt).toISOString() })
     })
     if (game.running.has(game.gamePath(instance)) && !win?.isDestroyed()) {
       if (visibility === 'hide') {
@@ -911,7 +1163,7 @@ function roomInfo() {
 
 function serverOverview() {
   const reads = new Map()
-  return Promise.all(state.instances.map(async ({ id, name, version, loader }) => {
+  return Promise.all(allInstances().map(async ({ id, name, version, loader }) => {
     const directory = game.gamePath(getInstance(id))
     const group = { id, name, version, loader, locked: game.running.has(directory) }
     try {
@@ -924,7 +1176,7 @@ function serverOverview() {
 }
 
 async function recentPlay() {
-  const instances = [...state.instances].sort((a, b) =>
+  const instances = [...allInstances()].sort((a, b) =>
     (b.recentPlay?.time || 0) - (a.recentPlay?.time || 0))
   for (const item of instances) {
     const entry = item.recentPlay
@@ -952,23 +1204,26 @@ async function savePublicServer(id, { name, address }) {
   await changeServers(directory, { action: 'add', revision, name: name.slice(0, 60), address, resources: 'ask' })
 }
 
-async function installPublicServer({ id, version, packVersion, address }) {
+async function installPublicServer({ id, version, packVersion, address, dirId }) {
   const server = await publicServerDetails(id)
   if (server.packUnavailable) throw Error(server.packUnavailable)
   if (server.version !== version || (server.pack?.version || '') !== packVersion || server.address !== address) {
     throw Error('服务器配置已更新，请重新查看后再安装')
   }
   const name = availableName(server.name.slice(0, 60), [...state.instances.map((item) => item.name), ...reservedNames()])
-  if (!server.pack) return enqueueInstall({ name, version, loader: 'vanilla' }, undefined, { name, address })
+  if (!server.pack) return enqueueInstall({ name, version, loader: 'vanilla', dirId }, undefined, { name, address })
   return enqueueOnlinePack({ name, type: 'modpack', platform: 'modrinth', id: server.pack.project,
-    versionId: server.pack.version }, { name, address })
+    versionId: server.pack.version, dirId }, { name, address })
 }
 
-function enqueueOnlinePack(data, server, target) {
+async function enqueueOnlinePack(data, server, target) {
   const label = String(data.name).slice(0, 100)
   const platform = data.platform || 'modrinth'
+  const { dir, isolationMode, sharedConvention } = target
+    ? { dir: {}, isolationMode: state.settings.defaultIsolation, sharedConvention: false }
+    : await resolveInstallDir(data)
   const descriptor = { kind: 'online-pack', data: { ...data, platform }, instanceId: randomUUID(), server,
-    target: target && targetRevision(target) }
+    target: target && targetRevision(target), dir, isolationMode, sharedConvention }
   const key = target ? 'import-update/' + target.id
     : server ? `server-pack/${server.address}/${data.versionId}` : `pack/${platform}/${data.versionId}`
   const action = target ? 'update' : 'online'
@@ -1004,7 +1259,8 @@ async function openCurseForgeFile(id, fileId) {
 }
 
 async function readInstanceArtwork({ id, pack }) {
-  const local = await instanceArtwork(game.instanceRoot(id))
+  const folder = state.instances.some((item) => item.id === id) ? game.instanceRoot(id) : game.gamePath(getInstance(id))
+  const local = await instanceArtwork(folder)
   if (local) return local
   if (typeof pack?.cover === 'string' && pack.cover) {
     if (!pack.cover.startsWith('https://')) return pack.cover
@@ -1031,7 +1287,7 @@ const actions = {
   installLoader: async ({ id, loader, loaderVersion }) => {
     const loaderTitles = { fabric: 'Fabric', neoforge: 'NeoForge', forge: 'Forge', quilt: 'Quilt' }
     if (!Object.hasOwn(loaderTitles, loader)) throw Error('不支持的模组加载器')
-    const instance = getInstance(id)
+    const instance = localInstance(getInstance(id))
     if (game.running.has(game.gamePath(instance))) throw Error('请先退出游戏')
     let resolvedVersion = String(loaderVersion || '').trim()
     if (!resolvedVersion) {
@@ -1048,6 +1304,7 @@ const actions = {
   },
   repair: ({ id }) => {
     const instance = getInstance(id)
+    if (instance.external) return enqueueVerify(instance)
     return enqueueInstall({ ...instance, optifine: optifineFile }, instance)
   },
   select: ({ id }) => {
@@ -1058,10 +1315,18 @@ const actions = {
     getInstance(id)
     const value = String(name || '').trim()
     if (!value || value.length > 60) throw Error('请输入 1–60 字的名称')
-    return commit((st) => { st.instances.find((row) => row.id === id).name = value })
+    return commit((st) => { patchInstance(st, id, (row) => { row.name = value }) })
   },
   remove: async ({ id }) => {
     const instance = mutable(getInstance(id))
+    if (instance.external) {
+      // 外部目录不属于本启动器，只隐藏条目，不删任何文件
+      return commit((st) => {
+        st.hiddenExternal = [...new Set([...(st.hiddenExternal || []), id])]
+        delete st.externalSettings?.[id]
+        if (st.selected === id) st.selected = st.instances[0]?.id || allInstances()[0]?.id || null
+      })
+    }
     if (hasInstanceJob(id)) {
       throw Error('请等此实例的下载任务完成')
     }
@@ -1098,8 +1363,93 @@ const actions = {
     } else throw Error('实例设置无效')
     return commit((st) => {
       const entry = mutable(getInstance(instance.id))
-      st.instances.find((row) => row.id === entry.id)[key] = val
+      patchInstance(st, entry.id, (row) => { row[key] = val })
     })
+  },
+  addGameDir: async () => {
+    const chosen = await dialog.showOpenDialog(win, { title: '选择游戏目录', properties: ['openDirectory'] })
+    if (chosen.canceled || !chosen.filePaths.length) return null
+    const folder = path.resolve(chosen.filePaths[0])
+    if (!await detectGameDir(folder)) throw Error('这个文件夹里没有 versions 目录，不是 Minecraft 游戏目录')
+    const existsDir = registeredGameDirs().some((item) => pathKey(item.path) === pathKey(folder))
+    if (existsDir) throw Error('该游戏目录已添加')
+    await commit((st) => {
+      st.settings.gameDirs = [...registeredGameDirs(), {
+        id: dirIdFor(folder), path: folder,
+        label: String(path.basename(folder) || folder).slice(0, 40), addedAt: new Date().toISOString(),
+      }]
+    })
+    const views = await scanGameDirs()
+    const added = views.find((item) => pathKey(item.path) === pathKey(folder))
+    return added ? gameDirSummary().find((item) => item.id === added.id) : null
+  },
+  rescanGameDirs: async () => {
+    const summary = await scanGameDirs().then(gameDirSummary)
+    gameDirHints = await detectKnownGameDirs().catch(() => gameDirHints)
+    push()
+    return summary
+  },
+  probeGameDir: ({ path: folder }) => probeWritable(path.resolve(String(folder || ''))),
+  pickInstallDir: async () => {
+    const chosen = await dialog.showOpenDialog(win, { title: '选择安装目录', properties: ['openDirectory', 'createDirectory'] })
+    if (chosen.canceled || !chosen.filePaths.length) return null
+    const folder = path.resolve(chosen.filePaths[0])
+    const probe = await probeWritable(folder)
+    if (!probe.writable) throw Error('这个目录不可写（' + probe.error + '），请检查权限或同步盘占用')
+    const existing = registeredGameDirs().find((item) => pathKey(item.path) === pathKey(folder))
+    if (!existing) {
+      await commit((st) => {
+        st.settings.gameDirs = [...registeredGameDirs(), {
+          id: dirIdFor(folder), path: folder,
+          label: String(path.basename(folder) || folder).slice(0, 40), addedAt: new Date().toISOString(),
+        }]
+      })
+      await scanGameDirs()
+    }
+    return gameDirSummary().find((item) => pathKey(item.path) === pathKey(folder)) || null
+  },
+  pickInstallRoot: async () => {
+    const row = await actions.pickInstallDir()
+    if (!row) return null
+    await commit((st) => { st.settings.installRoot = row.path })
+    return row
+  },
+  detectGameDirs: async () => {
+    gameDirHints = await detectKnownGameDirs()
+    push()
+    return gameDirHints
+  },
+  mountGameDirs: ({ items }) => mountGameDirs(Array.isArray(items) ? items : []),
+  dismissGameDirHints: () => commit((st) => { st.settings.gameDirHintsDismissed = true }),
+  renameGameDir: async ({ id, label }) => {
+    const value = String(label || '').trim().slice(0, 40)
+    if (!value) throw Error('请输入目录名称')
+    await commit((st) => {
+      const row = (st.settings.gameDirs || []).find((item) => item.id === id)
+      if (row) row.label = value
+    })
+    const view = gameDirViews.find((item) => item.id === id)
+    if (!view) return
+    view.label = value
+    refreshExternalInstances()
+    push()
+  },
+  openGameDir: ({ id }) => {
+    const row = registeredGameDirs().find((item) => item.id === id)
+    if (!row) throw Error('未找到该游戏目录')
+    return openPath(row.path, true)
+  },
+  removeGameDir: async ({ id }) => {
+    await commit((st) => {
+      st.settings.gameDirs = registeredGameDirs().filter((item) => item.id !== id)
+      st.hiddenExternal = (st.hiddenExternal || []).filter((value) => !value.startsWith(`ext-${id}-`))
+      for (const key of Object.keys(st.externalSettings || {})) {
+        if (key.startsWith(`ext-${id}-`)) delete st.externalSettings[key]
+      }
+      if (!allInstances().some((item) => item.id === st.selected)) st.selected = st.instances[0]?.id || null
+    })
+    await scanGameDirs()
+    return gameDirSummary()
   },
   launch: ({ id, address, world }) => runGame(id, address, world),
   serverOverview,
@@ -1334,8 +1684,8 @@ const actions = {
     if (login?.view.id !== id || login.view.status !== 'waiting' || !login.link) throw Error('当前没有等待中的 Microsoft 授权')
     return shell.openExternal(login.link)
   },
-  launchInfo: ({ id } = {}) => memoryInfo(state.instances.find((item) => item.id === (id || state.selected))),
-  listJava: () => game.listJava([state.settings.java, ...state.instances.map((item) => item.java)]),
+  launchInfo: ({ id } = {}) => memoryInfo(allInstances().find((item) => item.id === (id || state.selected))),
+  listJava: () => game.listJava([state.settings.java, ...allInstances().map((item) => item.java)]),
   settings: async ({ key, value }) => {
     const prepared = sanitizedSetting(key, value)
     if (key === 'java' && prepared) await game.javaInfo(prepared)
@@ -1610,7 +1960,8 @@ else {
   app.whenReady().then(async () => {
     await fs.mkdir(logs, { recursive: true })
     const old = await exists(stateFile) ? await readJson(stateFile) : {}
-    state = { instances: [], selected: null, accounts: [], account: null, skinLibrary: [], ...old,
+    state = { instances: [], selected: null, accounts: [], account: null, skinLibrary: [],
+      hiddenExternal: [], externalSettings: {}, ...old,
       settings: { ...defaults, ...migrateLaunchSettings(old.settings) } }
     try {
       if (await exists(queueFile)) jobs.restore(await readJson(queueFile), resolveJob)
@@ -1636,7 +1987,13 @@ else {
       await content.recoverResourceInstalls(folder).catch((error) => log('恢复资源安装失败：' + describe(error)))
     }
     log(`启动器 ${app.getVersion()} 已打开`)
+    await scanGameDirs().catch((error) => log('扫描游戏目录失败：' + describe(error)))
     createWindow()
+    if (!state.settings.gameDirHintsDismissed) {
+      // 探测别的启动器的默认目录，结果只用于提示，不写入任何文件
+      gameDirHints = await detectKnownGameDirs().catch(() => [])
+      if (gameDirHints.length) push()
+    }
     void jobs.pump()
     void syncMicrosoftSkins().catch((error) => log('同步正版皮肤失败：' + describe(error)))
     if (state.settings.checkUpdates) {

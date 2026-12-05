@@ -1,6 +1,7 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
-const { archive, atomicWrite, download, exists, filename, hashFile, httpsUrl, inside, json, readJson, unpack, zipJson } = require('./files')
+const { archive, atomicWrite, download, exists, filename, hashFile, httpsUrl, inside, json, moveDir, readJson, unpack, zipJson } = require('./files')
+const { defaultIsolation } = require('./launch-settings')
 const { randomUUID } = require('node:crypto')
 const { inspectPack, curseFile, cursePackFiles, runtimeFiles, overrideKey, packFiles } = require('./pack-plan')
 const { archiveArtwork, instanceArtwork, modIds } = require('./artwork')
@@ -1059,6 +1060,7 @@ async function discardPackStage(game, id) {
 
 async function importPack(game, file, job, commit, {
   plan, name, source, local = false, reuseRoots = [], instanceId, optionalDefaults = [], updating = false,
+  dirPath, dirId, isolationMode, sharedConvention = false,
 } = {}) {
   const stageFile = updating ? stagedPack(game, instanceId) : null
   async function applyPrepared(candidate, step) {
@@ -1092,7 +1094,7 @@ async function importPack(game, file, job, commit, {
   plan ||= await inspectPack(file, path.parse(file).name)
   const { format, release, prefixes, files, overrides } = plan
   if (source?.platform === 'curseforge' && !local && format !== 'curseforge') throw Error('此文件不是 CurseForge 整合包')
-  const spec = { ...plan.spec, name: name || plan.spec.name }
+  const spec = { ...plan.spec, name: name || plan.spec.name, ...(dirPath ? { dirPath, dirId } : {}) }
   if (!local && game.runtimeFolders) {
     let versionName
     try { versionName = filename(plan.spec.name) } catch { /* Display names need not be valid paths. */ }
@@ -1183,6 +1185,16 @@ async function importPack(game, file, job, commit, {
         pack: { format, release, title: plan.spec.name, ...(source || { platform: 'local' }), managed, owners, selectedOptional,
           ...(cover ? { cover } : {}) },
         memory: Number.isInteger(spec.memory) && spec.memory >= 1 && spec.memory <= 16 ? spec.memory : 0 }
+      if (dirPath) {
+        // 暂存始终在数据根；只有最终成品整体搬进导入目录，失败时不会碰目标
+        candidate.isolation = isolationMode
+          ? defaultIsolation(isolationMode, candidate.loader, installed.versionType)
+          : !sharedConvention
+        const destination = game.gamePath(candidate)
+        if (await exists(destination)) throw Error('目标目录已存在同名版本文件夹，请更换名称或先移除该版本')
+        await fs.mkdir(path.dirname(destination), { recursive: true })
+        await moveDir(target, destination)
+      }
       if (stageFile) await atomicWrite(stageFile, JSON.stringify(candidate))
       return applyPrepared(candidate, step)
     })

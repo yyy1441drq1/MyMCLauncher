@@ -64,11 +64,21 @@ function parseAccentRgb(): [number, number, number] {
   return [255, 146, 26]
 }
 
+export interface BootGameDirHint {
+  path: string
+  label: string
+  count: number
+  roots: number
+}
+
 export interface BootExperienceOptions {
   getSettings: () => LaunchSettings | undefined
   saveSetting: (key: string, value: unknown) => Promise<void>
   previewCustomAccent: (hex: string) => void
   onOverlayChange?: (mode: 'splash' | 'onboarding' | null) => void
+  getGameDirHints?: () => Promise<BootGameDirHint[]>
+  mountGameDirs?: (items: BootGameDirHint[]) => Promise<void>
+  pickInstallRoot?: () => Promise<unknown>
 }
 
 export interface BootExperience {
@@ -89,6 +99,16 @@ export function createBootExperience(options: BootExperienceOptions): BootExperi
   let wantsOnboarding = false
   let splashDismissed = false
   let wizStep = 0
+  let dirHints: BootGameDirHint[] = []
+  let importChoice: 'yes' | 'no' = 'yes'
+
+  const stepCount = () => 4
+
+  function escapeHtml(value: string) {
+    return value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
+  }
+
+  const normPath = (value: string) => value.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase()
 
   function setOverlayMode(mode: 'splash' | 'onboarding' | null) {
     if (mode) document.documentElement.dataset.bootOverlay = mode
@@ -296,11 +316,35 @@ export function createBootExperience(options: BootExperienceOptions): BootExperi
   }
 
   // =========================================================================
-  // L2: Centered 3-Step Appearance Onboarding Wizard
+  // L2: Centered 4-Step Appearance Onboarding Wizard
   // =========================================================================
   function currentMotionSelection(s: LaunchSettings): string {
     if (s.background === 'solid') return 'solid'
     return s.bgMotion || 'drs'
+  }
+
+  function rootBlock() {
+    const root = String(options.getSettings()?.installRoot || '')
+    const item = (value: string, title: string, sub: string) => `
+      <button type="button" class="ob-dir-item${normPath(value) === normPath(root) ? ' is-active' : ''}" data-ob-root="${escapeHtml(value)}">
+        <span class="ob-dir-text"><strong>${escapeHtml(title)}</strong><small title="${escapeHtml(sub)}">${escapeHtml(sub)}</small></span>
+      </button>`
+    const rows = [item('', 'PIZZA 默认目录', '跟随程序位置，便携模式下装在程序旁')]
+    for (const hint of dirHints) rows.push(item(hint.path, `${hint.label} · ${hint.count} 个版本`, hint.path))
+    if (root && !dirHints.some((hint) => normPath(hint.path) === normPath(root))) {
+      const base = root.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || root
+      rows.push(item(root, `已选择 ${base}`, root))
+    }
+    rows.push(`
+      <button type="button" class="ob-dir-item" data-ob-root="__pick">
+        <span class="ob-dir-text"><strong>浏览其他文件夹…</strong><small>选择后自动登记并设为默认</small></span>
+      </button>`)
+    return `
+      <div class="ob-root">
+        <strong class="ob-root-title">默认安装目录</strong>
+        <p class="ob-root-sub">新建的版本默认装到这里，之后可在「设置 → 工具箱 → 游戏目录」更改。</p>
+        <div class="ob-dir-list ob-root-list">${rows.join('')}</div>
+      </div>`
   }
 
   function renderWizardContent() {
@@ -309,15 +353,18 @@ export function createBootExperience(options: BootExperienceOptions): BootExperi
     if (!s) return
 
     const stepNum = onboardEl.querySelector<HTMLElement>('.ob-step-num')!
-    const bars = Array.from(onboardEl.querySelectorAll<HTMLElement>('.ob-step-bar'))
+    const stepTotal = onboardEl.querySelector<HTMLElement>('.ob-step-total')!
+    const bars = onboardEl.querySelector<HTMLElement>('.ob-step-bars')!
     const body = onboardEl.querySelector<HTMLElement>('.ob-wiz-body')!
     const prevBtn = onboardEl.querySelector<HTMLButtonElement>('[data-ob-prev]')!
     const nextBtn = onboardEl.querySelector<HTMLButtonElement>('[data-ob-next]')!
 
     stepNum.textContent = String(wizStep + 1)
-    bars.forEach((bar, idx) => bar.classList.toggle('is-done', idx <= wizStep))
+    stepTotal.textContent = String(stepCount())
+    bars.innerHTML = Array.from({ length: stepCount() }, (_, idx) =>
+      `<span class="ob-step-bar${idx <= wizStep ? ' is-done' : ''}"></span>`).join('')
     prevBtn.style.visibility = wizStep === 0 ? 'hidden' : 'visible'
-    nextBtn.textContent = wizStep === 2 ? '完成并进入 PIZZA →' : '下一步 →'
+    nextBtn.textContent = wizStep === stepCount() - 1 ? '完成并进入 PIZZA →' : '下一步 →'
 
     const isCustomAccent = /^#[0-9a-f]{6}$/i.test(s.accent)
     const activeAccent = s.accent === 'orange' ? 'papaya' : s.accent
@@ -392,7 +439,7 @@ export function createBootExperience(options: BootExperienceOptions): BootExperi
           </button>
         </div>
       `
-    } else {
+    } else if (wizStep === 2) {
       body.innerHTML = `
         <div class="ob-head">
           <h2>选择背景点阵动效</h2>
@@ -407,6 +454,44 @@ export function createBootExperience(options: BootExperienceOptions): BootExperi
             `,
           ).join('')}
         </div>
+      `
+    } else if (dirHints.length) {
+      body.innerHTML = `
+        <div class="ob-head">
+          <h2>检测到 ${dirHints.length} 个已有游戏目录</h2>
+          <p>添加后可直接启动，不复制也不删除你的文件。</p>
+        </div>
+        <div class="ob-sections">
+          <div class="ob-dir-list">
+            ${dirHints.map(
+              (hint) => `
+                <div class="ob-dir-item is-static">
+                  <span class="ob-dir-text">
+                    <strong>${escapeHtml(hint.label)} · ${hint.count} 个版本</strong>
+                    <small title="${escapeHtml(hint.path)}">${escapeHtml(hint.path)}</small>
+                  </span>
+                </div>
+              `,
+            ).join('')}
+          </div>
+          <div class="ob-nav-cards">
+            <button type="button" class="ob-nav-card ${importChoice === 'yes' ? 'is-active' : ''}" data-ob-import="yes">
+              <div class="ob-nav-txt"><strong>现在添加</strong><small>立即出现在「版本选择」</small></div>
+            </button>
+            <button type="button" class="ob-nav-card ${importChoice === 'no' ? 'is-active' : ''}" data-ob-import="no">
+              <div class="ob-nav-txt"><strong>以后再说</strong><small>可在设置里随时添加</small></div>
+            </button>
+          </div>
+        </div>
+        ${rootBlock()}
+      `
+    } else {
+      body.innerHTML = `
+        <div class="ob-head">
+          <h2>未检测到已有游戏目录</h2>
+          <p>之后可以在「设置 → 工具箱 → 游戏目录」里添加。</p>
+        </div>
+        ${rootBlock()}
       `
     }
   }
@@ -443,11 +528,12 @@ export function createBootExperience(options: BootExperienceOptions): BootExperi
     section.innerHTML = `
       <div class="ob-wizard-card">
         <div class="ob-top-row">
-          <span class="ob-eyebrow"><i aria-hidden="true"></i>STEP <span class="ob-step-num">1</span> / 3</span>
+          <span class="ob-eyebrow"><i aria-hidden="true"></i>STEP <span class="ob-step-num">1</span> / <span class="ob-step-total">4</span></span>
           <button type="button" class="ob-ghost-btn" data-ob-skip>跳过设置</button>
         </div>
         <div class="ob-step-bars" aria-hidden="true">
           <span class="ob-step-bar is-done"></span>
+          <span class="ob-step-bar"></span>
           <span class="ob-step-bar"></span>
           <span class="ob-step-bar"></span>
         </div>
@@ -495,6 +581,29 @@ export function createBootExperience(options: BootExperienceOptions): BootExperi
         return
       }
 
+      const importBtn = target.closest<HTMLElement>('[data-ob-import]')
+      if (importBtn?.dataset.obImport === 'yes' || importBtn?.dataset.obImport === 'no') {
+        importChoice = importBtn.dataset.obImport
+        renderWizardContent()
+        return
+      }
+
+      const rootBtn = target.closest<HTMLElement>('[data-ob-root]')
+      if (rootBtn) {
+        const value = rootBtn.dataset.obRoot || ''
+        if (value === '__pick') {
+          void Promise.resolve(options.pickInstallRoot?.()).then(() => renderWizardContent()).catch(() => {})
+          return
+        }
+        const hint = dirHints.find((entry) => normPath(entry.path) === normPath(value))
+        const mount = hint && options.mountGameDirs ? options.mountGameDirs([hint]) : undefined
+        void Promise.resolve(mount)
+          .then(() => options.saveSetting('installRoot', value))
+          .then(() => renderWizardContent())
+          .catch(() => {})
+        return
+      }
+
       if (target.closest('[data-ob-skip]')) {
         closeOnboarding(true)
         return
@@ -507,12 +616,12 @@ export function createBootExperience(options: BootExperienceOptions): BootExperi
         return
       }
       if (target.closest('[data-ob-next]')) {
-        if (wizStep < 2) {
+        if (wizStep < stepCount() - 1) {
           wizStep += 1
           renderWizardContent()
-        } else {
-          closeOnboarding(true)
-        }
+        } else if (importChoice === 'yes' && dirHints.length && options.mountGameDirs) {
+          void options.mountGameDirs(dirHints).then(() => closeOnboarding(true), () => closeOnboarding(true))
+        } else closeOnboarding(true)
       }
     })
 
@@ -545,6 +654,10 @@ export function createBootExperience(options: BootExperienceOptions): BootExperi
     onboardEl = section
     renderWizardContent()
     requestAnimationFrame(() => section.classList.add('is-visible'))
+    void options.getGameDirHints?.().then((list) => {
+      dirHints = list
+      if (onboardEl === section) renderWizardContent()
+    }).catch(() => {})
   }
 
   mountSplash()

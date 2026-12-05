@@ -168,7 +168,7 @@ class LocalPacks {
     if (!await exists(record.snapshot)) await this.copy(record)
   }
 
-  async run(record, job, action, name, commit, instanceId, target) {
+  async run(record, job, action, name, commit, instanceId, target, dir) {
     let suspended = false
     try {
       if (!await exists(record.snapshot)) await this.copy(record)
@@ -187,6 +187,7 @@ class LocalPacks {
       return await importPack(this.game, record.snapshot, job, commit, {
         plan: record.plan, name, source: record.source, local: true, reuseRoots, instanceId,
         optionalDefaults: target?.pack?.selectedOptional, updating: Boolean(target),
+        dirPath: dir?.dirPath, dirId: dir?.dirId, isolationMode: dir?.isolationMode, sharedConvention: dir?.sharedConvention,
       })
     } catch (error) {
       suspended = isJobPause(error)
@@ -267,6 +268,7 @@ class LocalPacks {
   }
 
   async restoreInstance(target, updateId, job, save) {
+    if (target.dirPath) throw Error('导入目录中的整合包暂不支持恢复备份')
     const backup = target.packBackup
     if (!backup) throw Error('没有可恢复的整合包备份')
     const marker = { id: target.id, stage: backup.id, backup: randomUUID(), updateId, restoring: true, retainBackup: true }
@@ -286,6 +288,7 @@ class LocalPacks {
   }
 
   async updateInstance(target, incoming, job, save, repair = false) {
+    if (target.dirPath) throw Error('导入目录中的整合包暂不支持更新')
     const current = this.game.instanceRoot(target.id)
     const source = this.game.instanceRoot(incoming.id)
     const stage = randomUUID()

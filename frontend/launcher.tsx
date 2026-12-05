@@ -6,6 +6,7 @@ import type {
   CatalogueEntry,
   CatalogueSort,
   CatalogueTab,
+  GameDir,
   InstalledFile,
   Instance,
   JobProgress,
@@ -130,6 +131,11 @@ const bootExperience = createBootExperience({
       requestAnimationFrame(() => navigationView?.reposition())
     }
   },
+  getGameDirHints: () => apiCall('detectGameDirs'),
+  mountGameDirs: async (items) => {
+    await apiCall('mountGameDirs', { items })
+  },
+  pickInstallRoot: () => apiCall('pickInstallRoot'),
 })
 attachTickerSprings(page)
 paint(
@@ -1368,6 +1374,117 @@ function queued(message: string) {
   notify(message)
 }
 
+let installDirRows: GameDir[] = []
+
+const sameDirPath = (a: string, b: string) =>
+  String(a || '').replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase() ===
+  String(b || '').replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase()
+
+function installDirDefaultId() {
+  const root = String(state.settings.installRoot || '')
+  if (!root) return ''
+  return installDirRows.find((item) => !item.error && sameDirPath(item.path, root))?.id || ''
+}
+
+let installDirSelection = ''
+let installDirCardsRevision = 0
+
+function installDirChip(row: GameDir | null) {
+  if (!row) return null
+  if (row.error) return <span class="idf-chip is-error">不可用</span>
+  if (row.kind === 'empty') return <span class="idf-chip">空目录</span>
+  if (row.shared === true) return <span class="idf-chip">共享文件</span>
+  if (row.kind === 'parent') return <span class="idf-chip">多目录</span>
+  return <span class="idf-chip">版本隔离</span>
+}
+
+function installDirCard(row: GameDir | null) {
+  const value = row ? row.id : ''
+  const active = installDirSelection === value
+  return (
+    <label class={'idf-card' + (active ? ' is-active' : '')}>
+      <input
+        class="idf-radio"
+        type="radio"
+        name="dirId"
+        data-install-dir="1"
+        value={value}
+        checked={active}
+      />
+      <span class={'idf-dot ' + (row ? (row.error ? 'err' : 'ok') : 'neutral')} />
+      <span class="idf-card-main">
+        <span class="idf-card-name">{row ? row.label : 'PIZZA 默认目录'}</span>
+        {row ? (
+          <span class="idf-card-sub">
+            <span class="idf-card-path">{row.path}</span>
+            {row.count ? <span class="idf-card-count">· {row.count} 个版本</span> : null}
+          </span>
+        ) : null}
+      </span>
+      <span class="idf-card-right">
+        {installDirChip(row)}
+        <span class="idf-check" aria-hidden="true" />
+      </span>
+    </label>
+  )
+}
+
+function renderInstallDirCards() {
+  const host = modal.querySelector<HTMLElement>('#install-dir-cards')
+  if (!host) return
+  paint(
+    host,
+    <>
+      {installDirCard(null)}
+      {installDirRows.map((row) => installDirCard(row))}
+      <button type="button" class="idf-browse" data-action="browse-install-dir">
+        浏览其他文件夹…
+      </button>
+    </>,
+    ++installDirCardsRevision,
+  )
+  const radio = host.querySelector<HTMLInputElement>(
+    `input[name="dirId"][value="${CSS.escape(installDirSelection)}"]`,
+  )
+  if (radio) radio.checked = true
+}
+
+// 点击安装后的目录选择弹窗；隔离不在此选择，默认跟随目标目录约定
+function chooseInstallDir(submitLabel: string, onClose?: (() => void) | null) {
+  return new Promise<{ dirId: string } | null>((resolve) => {
+    void (async () => {
+      installDirRows = await apiCall('rescanGameDirs')
+      installDirSelection = installDirDefaultId()
+      let settled = false
+      openDialog(
+        '选择安装目录',
+        <div class="idf-cards" id="install-dir-cards" />,
+        submitLabel,
+        async (data) => {
+          const dirId = String(data.dirId || '')
+          const row = installDirRows.find((item) => item.id === dirId)
+          if (row?.error) throw Error(row.error)
+          if (row) {
+            const probe = await apiCall('probeGameDir', { path: row.path })
+            if (!probe.writable) throw Error(`目录不可写（${probe.error}），请检查权限或同步盘占用`)
+          }
+          settled = true
+          resolve({ dirId })
+        },
+        { tag: 'PIZZA · 安装', className: 'install-dir-dialog' },
+      )
+      modalClose = () => {
+        onClose?.()
+        if (!settled) resolve(null)
+      }
+      renderInstallDirCards()
+    })().catch((error) => {
+      fail(error)
+      resolve(null)
+    })
+  })
+}
+
 function showPackInstallation(ids: string[]) {
   ui.packTasks = ids
   if (ui.route === 'pack-install') render({ focus: true })
@@ -1455,6 +1572,22 @@ function openNextPackPreview() {
           }
         })
       if (!selections.length) throw Error('请选择至少一个可导入的整合包')
+      if (selections.some((item) => item.action === 'new')) {
+        const packClose = modalClose
+        const dir = await chooseInstallDir('确认导入', packClose)
+        if (!dir) return
+        const results = await apiCall('importPacks', {
+          selections: selections.map((item) => (item.action === 'new' ? { ...item, dirId: dir.dirId } : item)),
+        })
+        for (const result of results) if (result.task) tasks.push(result.task)
+        const failed = results.filter((result) => result.error)
+        if (failed.length) {
+          throw Error(failed
+            .map((result) => `${valid.find((pack) => pack.id === result.id)?.label || result.id}：${result.error}`)
+            .join('；'))
+        }
+        return
+      }
       const results = await apiCall('importPacks', { selections })
       for (const result of results) {
         const row = modal.querySelector<HTMLElement>(`[data-pack="${CSS.escape(result.id)}"]`)
@@ -1768,12 +1901,19 @@ function currentProjectDialog(project: ResourceProject, type: ResourceType, alte
     async (form) => {
       if (!versions.some((row) => row.id === form.versionId && row.downloadable))
         throw Error('请选择可直接下载的版本')
+      let dirId = ''
+      if (type === 'modpack') {
+        const dir = await chooseInstallDir('加入下载')
+        if (!dir) return
+        dirId = dir.dirId
+      }
       await apiCall('downloadProject', {
         name: project.title,
         id: versionSource.id,
         platform: versionSource.platform,
         type,
         ...form,
+        ...(dirId ? { dirId } : {}),
       })
       queued(type === 'modpack' ? `已将整合包「${project.title}」加入下载任务` : '已加入下载任务')
     },
@@ -1963,8 +2103,10 @@ async function joinPublicServer(instance: string, address: string) {
 }
 
 async function installAndJoinPublic(server: PublicServerDetails) {
+  const dir = await chooseInstallDir('安装并加入')
+  if (!dir) return
   const task = await apiCall('installPublicServer', { id: server.id, version: server.version,
-    packVersion: server.pack?.version || '', address: server.address })
+    packVersion: server.pack?.version || '', address: server.address, dirId: dir.dirId })
   pendingPublicJoin = { task, address: server.address }
   if (server.pack) followPackInstallation([task])
   else {
@@ -2239,6 +2381,19 @@ const actions: Record<string, Action> = {
   'delete-instance': () => {
     const item = currentInstance()
     if (!item) return
+    if (item.external) {
+      confirm(
+        '从列表移除',
+        `只把「${item.name}」从本启动器的列表隐藏，游戏文件仍由原启动器管理。`,
+        '移除',
+        async () => {
+          await apiCall('remove', { id: item.id })
+          go('instances')
+          notify('已从列表移除')
+        },
+      )
+      return
+    }
     confirm(
       '删除实例',
       `将「${item.name}」的独立实例文件夹移到回收站，并移除启动器中的记录。`,
@@ -2253,9 +2408,9 @@ const actions: Record<string, Action> = {
   repair: async () => {
     const item = currentInstance()
     if (!item) return
-    if (item.loader === 'optifine' && !(await apiCall('pickOptifine'))) return
+    if (!item.external && item.loader === 'optifine' && !(await apiCall('pickOptifine'))) return
     await apiCall('repair', { id: item.id })
-    queued('已加入修复任务')
+    queued(item.external ? '已加入补齐任务，已有文件不会被覆盖' : '已加入修复任务')
   },
   folder: ({ id, type }) => apiCall('openFolder', { id: id || activeInstanceId(), type }),
   'add-files': async ({ type }) => {
@@ -2522,7 +2677,6 @@ const actions: Record<string, Action> = {
   },
   'refresh-java': () => Promise.all([refreshLaunchInfo(), refreshJavaList(true)]),
   'choose-background': chooseBackground,
-  'open-onboarding': () => bootExperience.openOnboarding(),
   accent: ({ id }) => apiCall('settings', { key: 'accent', value: id }),
   'reset-settings': () =>
     confirm('重置设置', '将全局设置恢复为初始值，账号和已安装的实例会保留。', '重置', async () => {
@@ -2597,6 +2751,60 @@ const actions: Record<string, Action> = {
       ui.manifest = null
       notify(result?.clearedBytes ? `已清理 ${bytes(result.clearedBytes)} 缓存` : '缓存已清理')
     }),
+  'rescan-game-dirs': async () => {
+    await apiCall('rescanGameDirs')
+    notify('游戏目录已重新扫描')
+  },
+  'add-game-dir': async () => {
+    const added = await apiCall('addGameDir')
+    if (!added) return
+    notify(added.error ? `已添加${added.label}：${added.error}` : `已读取 ${added.label}（${added.count} 个版本）`)
+  },
+  'open-game-dir': ({ id }) => apiCall('openGameDir', { id }),
+  'detect-game-dirs': async () => {
+    const hints = await apiCall('detectGameDirs')
+    notify(hints.length ? `发现 ${hints.length} 个可能的游戏目录` : '没有发现其他启动器的游戏目录')
+  },
+  'mount-game-dir': async ({ dir: folder, label }) => {
+    await apiCall('mountGameDirs', { items: [{ path: folder, label }] })
+    notify(`已读取 ${label || ''}`)
+  },
+  'mount-all-game-dirs': async () => {
+    const hints = state.gameDirHints || []
+    const before = (state.gameDirs || []).length
+    const dirs = await apiCall('mountGameDirs', { items: hints })
+    notify(`已挂载 ${Math.max(0, dirs.length - before)} 个游戏目录`)
+  },
+  'dismiss-game-dir-hints': () => apiCall('dismissGameDirHints'),
+  'browse-install-dir': async () => {
+    const row = await apiCall('pickInstallDir')
+    if (!row) return
+    installDirRows = [...installDirRows.filter((item) => item.id !== row.id), row]
+    installDirSelection = row.id
+    renderInstallDirCards()
+  },
+  'pick-install-root': async () => {
+    const row = await apiCall('pickInstallRoot')
+    if (row) notify(`默认安装目录已设为 ${row.label}`)
+  },
+  'clear-install-root': async () => {
+    await apiCall('settings', { key: 'installRoot', value: '' })
+    notify('已恢复为每次安装时选择目录')
+  },
+  'rename-game-dir': ({ id, label }) =>
+    openDialog(
+      '重命名游戏目录',
+      textInput('显示名称', 'rename-game-dir', { name: 'label', value: label || '', required: true, maxlength: 40 }),
+      '保存',
+      async ({ label: value }) => {
+        await apiCall('renameGameDir', { id, label: value })
+      },
+    ),
+  'remove-game-dir': ({ id, label }) =>
+    confirm('移除游戏目录', `只从启动器列表移除「${label || ''}」，不会删除任何游戏文件。`, '移除', async () => {
+      await apiCall('removeGameDir', { id })
+      notify('已从列表移除该游戏目录')
+    }),
   backup: async () => {
     if (await apiCall('backup', { id: selectedId() })) notify('存档已备份')
   },
@@ -2660,7 +2868,7 @@ const actions: Record<string, Action> = {
           ? alternate
           : project
     const initialInstance =
-      state.instances.find((item) => item.id === selectedId())?.id || state.instances[0]?.id || ''
+      state.instances.find((item) => item.id === visibleSelectedId())?.id || state.instances[0]?.id || ''
     const drawer: CatalogueDrawerState = {
       key: id,
       project,
@@ -2724,6 +2932,12 @@ const actions: Record<string, Action> = {
     if (!chosen) throw Error('请选择可直接下载的版本')
     if (type !== 'modpack' && !drawer.instanceId) throw Error('请先安装一个游戏实例')
     if (type === 'datapack' && !drawer.worldId) throw Error('请先选择目标存档')
+    let dirId = ''
+    if (type === 'modpack') {
+      const dir = await chooseInstallDir('加入下载')
+      if (!dir) return
+      dirId = dir.dirId
+    }
     await apiCall('downloadProject', {
       name: drawer.project.title,
       id: drawer.versionSource.id,
@@ -2732,6 +2946,7 @@ const actions: Record<string, Action> = {
       versionId,
       ...(type !== 'modpack' ? { instance: drawer.instanceId } : {}),
       ...(type === 'datapack' ? { world: drawer.worldId } : {}),
+      ...(dirId ? { dirId } : {}),
     })
     notify(type === 'modpack' ? `已将整合包「${drawer.project.title}」加入下载任务` : `已将「${drawer.project.title}」加入下载任务`)
   },
@@ -2899,6 +3114,13 @@ document.addEventListener('change', (event) => {
   const { field, setting, instanceSetting, fileToggle, type } = el.dataset
   const value = el instanceof HTMLInputElement && el.type === 'checkbox' ? el.checked : el.value
   const run = async () => {
+    if (el.dataset.installDir === '1') {
+      installDirSelection = (el as HTMLInputElement).value
+      modal.querySelectorAll<HTMLElement>('.idf-card').forEach((card) => {
+        card.classList.toggle('is-active', card.contains(el))
+      })
+      return
+    }
     if (field === 'drawerInstance') {
       const tab = catalogueTabs.get(ui.route)
       if (tab?.entry.drawer) {
@@ -2955,12 +3177,15 @@ document.addEventListener('change', (event) => {
 
 const forms: Record<string, (data: FormValues) => unknown> = {
   install: async ({ name }) => {
+    const dir = await chooseInstallDir('确认安装')
+    if (!dir) return
     await apiCall('install', {
       name,
       version: ui.version,
       loader: ui.loader,
       loaderVersion: ui.loaderVersion,
       useLocalOptifine: Boolean(ui.loader === 'optifine' && ui.optifine),
+      dirId: dir.dirId,
     })
     queued('已加入安装任务')
   },
@@ -3268,6 +3493,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     'wheel',
     (event) => {
       const target = event.target instanceof Element ? event.target : null
+      // 展开的 select::picker 仍是 select 的后代，拦截滚轮会让下拉列表滚不动
+      const openSelect = target?.closest<HTMLSelectElement>('select')
+      if (openSelect?.matches(':open')) return
       const drawer = target?.closest<HTMLElement>('.catalogue-drawer')
       if (drawer) {
         const list = target?.closest<HTMLElement>('.cd-body')

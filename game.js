@@ -142,6 +142,16 @@ async function batch(job, label, items, threads) {
   await downloadBatch(job, label, entries, job.threads || threads, downloadArtifact)
 }
 
+async function pendingArtifacts(items) {
+  const missing = []
+  let kept = 0
+  for (const item of items) {
+    if (await exists(item.target)) kept += 1
+    else missing.push(item)
+  }
+  return { missing, kept }
+}
+
 async function downloadBatch(job, label, entries, threads, load) {
   if (!entries.length) return
   const done = new Set()
@@ -270,7 +280,18 @@ class Game {
   }
 
   gamePath(instance) {
+    if (instance.dirPath) {
+      // 导入目录的版本文件夹名来自扫描结果，可能含空格等 safeId 不接受的字符
+      const folder = path.basename(String(instance.profile || ''))
+      if (!folder || folder === '.' || folder === '..') throw Error('版本目录无效')
+      return instance.isolation === false ? instance.dirPath : path.join(instance.dirPath, 'versions', folder)
+    }
     return instance.isolation === false ? path.join(this.root, 'shared-game') : this.instanceRoot(instance.id)
+  }
+
+  // 导入目录自带 versions/libraries/assets，不能借用启动器的 runtime
+  baseRoot(instance) {
+    return instance.dirPath || this.runtime
   }
 
   async manifest(force = false, signal) {
@@ -409,21 +430,21 @@ class Game {
     }
   }
 
-  artifact(file, target, urls = [file.url], zip = false) {
-    const relative = path.relative(this.runtime, target).split(path.sep).join('/')
+  artifact(file, target, urls = [file.url], zip = false, root = this.runtime) {
+    const relative = path.relative(root, target).split(path.sep).join('/')
     this.knownRuntimeFolders ||= this.runtimeFolders()
     return { urls: [...new Set(urls)].filter((url) => url?.startsWith('https:')), target,
       hash: file.sha1, size: file.size > 0 ? file.size : 0, zip,
       ...(relative && relative !== '..' && !relative.startsWith('../') && !path.isAbsolute(relative) && file.sha1 && {
-        relative, candidates: this.knownRuntimeFolders.map((root) => inside(root, relative)),
+        relative, candidates: this.knownRuntimeFolders.map((folder) => inside(folder, relative)),
       }) }
   }
 
-  async dependencies(version, job, label = '下载 Minecraft 依赖库') {
-    const { threads, source } = this.settings()
-    const folder = MinecraftFolder.from(this.runtime)
+  libraryArtifacts(version, root = this.runtime) {
+    const { source } = this.settings()
     const useMirror = source === 'mirror'
-    const files = version.libraries.map((lib) => {
+    const folder = MinecraftFolder.from(root)
+    return version.libraries.map((lib) => {
       const primary = lib.download.url?.replace(/^http:/, 'https:')
       const urls = primary ? mirror(primary, useMirror) : []
       const central = 'https://repo.maven.apache.org/maven2/' + lib.download.path
@@ -431,31 +452,41 @@ class Game {
       const standardLibrary = /^(org\/(scala-lang|apache|ow2|jline)|com\/typesafe)\//.test(lib.download.path)
       if (fromForge && standardLibrary && /^[a-f0-9]{40}$/i.test(lib.download.sha1)) urls.unshift(central)
       else urls.push(central)
-      return this.artifact(lib.download, inside(folder.libraries, lib.download.path), urls, true)
+      return this.artifact(lib.download, inside(folder.libraries, lib.download.path), urls, true, root)
     })
-    await batch(job, label, files, threads)
   }
 
-  async assets(version, job) {
-    if (!version.assetIndex) return
-    const { threads, source } = this.settings()
-    const folder = MinecraftFolder.from(this.runtime)
-    const useMirror = source === 'mirror'
-    const index = version.assetIndex
-    const indexPath = inside(path.join(this.runtime, 'assets', 'indexes'), filename(version.assets) + '.json')
-    await batch(job, '下载资源索引', [this.artifact(index, indexPath, mirror(index.url, useMirror))], 1)
-    const { objects } = await readJson(indexPath)
-    const assets = Object.values(objects).map(({ hash, size }) => {
+  async dependencies(version, job, label = '下载 Minecraft 依赖库', root = this.runtime) {
+    await batch(job, label, this.libraryArtifacts(version, root), this.settings().threads)
+  }
+
+  assetArtifacts(version, objects, root = this.runtime) {
+    const useMirror = this.settings().source === 'mirror'
+    const folder = MinecraftFolder.from(root)
+    return Object.values(objects).map(({ hash, size }) => {
       const relative = hash.slice(0, 2) + '/' + hash
       const url = installer.DEFAULT_RESOURCE_ROOT_URL + '/' + relative
       const alternate = mirrorHost + '/assets/' + relative
       const urls = useMirror ? [alternate, url] : [url, alternate]
-      return this.artifact({ sha1: hash, size }, folder.getAsset(hash), urls)
+      return this.artifact({ sha1: hash, size }, folder.getAsset(hash), urls, false, root)
     })
-    await batch(job, '下载游戏资源', assets, threads)
   }
 
-  async installForge(version, loaderVersion, folder, options, readyForJava, job) {
+  assetIndexPath(version, root = this.runtime) {
+    return inside(path.join(root, 'assets', 'indexes'), filename(version.assets) + '.json')
+  }
+
+  async assets(version, job, root = this.runtime) {
+    if (!version.assetIndex) return
+    const useMirror = this.settings().source === 'mirror'
+    const index = version.assetIndex
+    const indexPath = this.assetIndexPath(version, root)
+    await batch(job, '下载资源索引', [this.artifact(index, indexPath, mirror(index.url, useMirror), false, root)], 1)
+    const { objects } = await readJson(indexPath)
+    await batch(job, '下载游戏资源', this.assetArtifacts(version, objects, root), this.settings().threads)
+  }
+
+  async installForge(version, loaderVersion, folder, options, readyForJava, job, runtime = this.runtime) {
     const oldCoordinates = /^1\.[78]\./.test(version)
     const shortVersion = oldCoordinates && loaderVersion.endsWith('-' + version)
       ? loaderVersion.slice(0, -version.length - 1) : loaderVersion
@@ -481,7 +512,7 @@ class Game {
       throw Error('无法获取 Forge 安装包校验值：' + describe(last), { cause: last })
     })
     const file = folder.getLibraryByPath(relative)
-    const installerArtifact = this.artifact({ sha1: checksum, url: official }, file, sources, true)
+    const installerArtifact = this.artifact({ sha1: checksum, url: official }, file, sources, true, runtime)
     await job.transfer('下载 Forge 主文件', (signal, meter) => downloadArtifact(installerArtifact, signal, meter))
     await job.checkpoint()
     job.update('安装 Forge（解包）')
@@ -490,7 +521,7 @@ class Game {
     const [, java] = await readyForJava()
     return javaInstaller(job, '运行 Forge 安装处理器', (control) => installer.installForgeTask({
       mcversion: version, version: shortVersion, installer: { path: official, sha1: checksum },
-    }, this.runtime, { ...options, ...control, mavenHost: [forgeMaven, forgeLegacyMaven, mirrorHost + '/maven'], java }))
+    }, runtime, { ...options, ...control, mavenHost: [forgeMaven, forgeLegacyMaven, mirrorHost + '/maven'], java }))
   }
 
   async javaInfo(location) {
@@ -552,6 +583,13 @@ class Game {
         process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'PCL', 'Java'),
         'C:\\Java', 'C:\\JDK', 'D:\\Java', 'D:\\JDK',
       )
+      // 其他启动器下载的运行时常放在各自游戏目录里，直接复用可以避免重复下载
+      this.knownRuntimeFolders ||= this.runtimeFolders()
+      for (const folder of this.knownRuntimeFolders) {
+        for (const name of ['runtime', 'java', 'jre', 'Runtime']) {
+          deepRuntimeRoots.push(path.join(folder, name))
+        }
+      }
       if (process.env.ProgramFiles) nestedJbrRoots.push(path.join(process.env.ProgramFiles, 'JetBrains'))
       if (process.env.LOCALAPPDATA) {
         nestedJbrRoots.push(path.join(process.env.LOCALAPPDATA, 'Programs'))
@@ -711,6 +749,9 @@ class Game {
   async install(spec, job) {
     const { version, loader } = spec
     if (!loaders.includes(loader)) throw Error('未知模组加载器')
+    // 指定 dirPath 时装进该目录（导入根），否则装进启动器 runtime
+    const runtime = spec.dirPath ? path.resolve(spec.dirPath) : this.runtime
+    if (spec.dirPath) job.reuseRuntimes = [...new Set([this.runtime, ...(job.reuseRuntimes || [])])]
     const options = this.options()
     const hasLoader = loader !== 'vanilla'
     const weighted = typeof job.weighted === 'function' ? job.weighted(hasLoader
@@ -731,7 +772,7 @@ class Game {
       loaderVersion = (await this.loaderVersions(version, loader))[0]?.id
       if (!loaderVersion) throw Error(`没有与 Minecraft ${version} 匹配的加载器版本`)
     }
-    const folder = MinecraftFolder.from(this.runtime)
+    const folder = MinecraftFolder.from(runtime)
     await batch(metaJob, `获取 Minecraft ${version} 版本信息`, [
       this.artifact(meta, folder.getVersionJson(version), options.json?.(meta) || [meta.url]),
     ], 1)
@@ -744,7 +785,7 @@ class Game {
     const clientReady = clientJob.transfer(`下载 Minecraft ${version} 客户端`, async (signal, onProgress) => {
       const target = folder.getVersionJar(version)
       const downloadOptions = { hash: client.sha1, algorithm: 'sha1', size: client.size, signal, onProgress }
-      const artifact = this.artifact(client, target, clientUrls, true)
+      const artifact = this.artifact(client, target, clientUrls, true, runtime)
       const extra = (job.reuseRuntimes || []).map((root) => inside(root, artifact.relative))
       if (await useCachedArtifact({ ...artifact, candidates: [...artifact.candidates, ...extra] }, signal)) return
       await download(clientUrls, target, downloadOptions)
@@ -753,11 +794,11 @@ class Game {
     const javaReady = this.resolveJava(base, spec.java || this.settings().java, javaJob)
       .then((res) => { finishPhase('java'); return res })
     const libraryJob = subJob('libraries')
-    const libraryReady = this.dependencies(base, libraryJob)
+    const libraryReady = this.dependencies(base, libraryJob, '下载 Minecraft 依赖库', runtime)
       .then((res) => { finishPhase('libraries'); return res })
     const readyForJava = () => settleTogether([clientReady, javaReady, libraryReady])
     const assetJob = subJob('assets')
-    const assetReady = this.assets(base, assetJob)
+    const assetReady = this.assets(base, assetJob, runtime)
       .then((res) => { finishPhase('assets'); return res })
     const loaderJob = hasLoader ? subJob('loader') : job
     const loaderDepsJob = hasLoader ? subJob('loaderDeps') : job
@@ -768,16 +809,16 @@ class Game {
         await loaderJob.checkpoint()
         loaderJob.update('安装 Fabric')
         id = await installer.installFabric({
-          minecraft: this.runtime, minecraftVersion: version, version: loaderVersion, fetch: checked,
+          minecraft: runtime, minecraftVersion: version, version: loaderVersion, fetch: checked,
         })
       } else if (loader === 'quilt') {
         await loaderJob.checkpoint()
         loaderJob.update('安装 Quilt')
         const profile = await json(`https://meta.quiltmc.org/v3/versions/loader/${version}/${loaderVersion}/profile/json`)
         id = safeId(profile.id)
-        await atomicWrite(path.join(this.runtime, 'versions', id, id + '.json'), JSON.stringify(profile))
+        await atomicWrite(path.join(runtime, 'versions', id, id + '.json'), JSON.stringify(profile))
       } else if (loader === 'forge') {
-        id = await this.installForge(version, loaderVersion, folder, options, readyForJava, loaderJob)
+        id = await this.installForge(version, loaderVersion, folder, options, readyForJava, loaderJob, runtime)
       } else if (loader === 'neoforge') {
         id = await cachedNeoForge(folder, version, loaderVersion, job.reuseRuntimes)
         if (!id) {
@@ -792,12 +833,12 @@ class Game {
             if (!output || !path.isAbsolute(output)) return false
             const relative = path.relative(folder.libraries, output).split(path.sep).join('/')
             const target = inside(folder.libraries, relative)
-            const artifact = this.artifact(mappings, target, mirror(mappings.url, this.settings().source === 'mirror'))
+            const artifact = this.artifact(mappings, target, mirror(mappings.url, this.settings().source === 'mirror'), false, runtime)
             await loaderJob.transfer('校验 NeoForge 客户端映射', (signal, meter) => downloadArtifact(artifact, signal, meter))
             return true
           }
           id = await javaInstaller(loaderJob, '安装 NeoForge', (control) => installer.installNeoForgedTask(
-            version === '1.20.1' ? 'forge' : 'neoforge', loaderVersion, this.runtime, { ...options, ...control, java, handler },
+            version === '1.20.1' ? 'forge' : 'neoforge', loaderVersion, runtime, { ...options, ...control, java, handler },
           ))
         }
       } else if (loader === 'optifine') {
@@ -820,21 +861,21 @@ class Game {
         }
         const [, java] = await readyForJava()
         id = await javaInstaller(loaderJob, '安装 OptiFine', (control) =>
-          installer.installOptifineTask(optifineJar, this.runtime, { ...control, java }))
+          installer.installOptifineTask(optifineJar, runtime, { ...control, java }))
         if (!id.startsWith(version + '-')) throw Error('所选 OptiFine 安装包与游戏版本不匹配')
         loaderVersion = id.replace(/^.*?-OptiFine[_-]?/i, '')
       }
       if (hasLoader) finishPhase('loader')
-      const resolved = id === version ? base : await Version.parse(this.runtime, id)
+      const resolved = id === version ? base : await Version.parse(runtime, id)
       if (id !== version) {
         const baseLibraries = new Set(base.libraries.map(({ download }) => download.path + ':' + download.sha1))
         const libraries = resolved.libraries.filter(({ download }) => !baseLibraries.has(download.path + ':' + download.sha1))
-        await this.dependencies({ ...resolved, libraries }, loaderDepsJob, loader === 'forge' ? '下载 Forge 支持库' : '下载加载器依赖')
+        await this.dependencies({ ...resolved, libraries }, loaderDepsJob, loader === 'forge' ? '下载 Forge 支持库' : '下载加载器依赖', runtime)
       }
       if (hasLoader) finishPhase('loaderDeps')
       const logConfig = resolved.logging?.client?.file
       if (logConfig) {
-        const logPath = inside(path.join(this.runtime, 'assets', 'log_configs'), logConfig.id)
+        const logPath = inside(path.join(runtime, 'assets', 'log_configs'), logConfig.id)
         await finalizeJob.transfer('校验日志配置', (signal) =>
           download(logConfig.url, logPath, { algorithm: 'sha1', hash: logConfig.sha1, size: logConfig.size, signal }))
       }
@@ -846,6 +887,41 @@ class Game {
     return installed
   }
 
+  // 外部目录由别的启动器维护：只补下载缺失的文件，已存在的一律不覆盖
+  async verify(instance, job) {
+    const root = this.baseRoot(instance)
+    const folder = MinecraftFolder.from(root)
+    const version = await Version.parse(root, instance.profile)
+    const threads = this.settings().threads
+    const items = []
+    const client = version.downloads?.client
+    if (client?.url && /^[a-f0-9]{40}$/i.test(client.sha1 || '')) {
+      items.push(this.artifact(client, folder.getVersionJar(version.jar || version.id),
+        this.options().client?.(version) || [client.url], true, root))
+    }
+    items.push(...this.libraryArtifacts(version, root))
+    const logConfig = version.logging?.client?.file
+    if (logConfig?.url) {
+      items.push(this.artifact(logConfig, inside(path.join(root, 'assets', 'log_configs'), logConfig.id),
+        [logConfig.url], false, root))
+    }
+    const index = version.assetIndex
+    if (index?.url) {
+      items.push(this.artifact(index, this.assetIndexPath(version, root),
+        mirror(index.url, this.settings().source === 'mirror'), false, root))
+    }
+    const files = await pendingArtifacts(items)
+    if (files.kept) job.update(`保留已有 ${files.kept} 个文件`)
+    await batch(job, '补齐游戏文件', files.missing, threads)
+    let objects = { missing: [], kept: 0 }
+    if (index?.url) {
+      const list = (await readJson(this.assetIndexPath(version, root))).objects || {}
+      objects = await pendingArtifacts(this.assetArtifacts(version, list, root))
+    }
+    await batch(job, '补齐游戏资源', objects.missing, threads)
+    return { repaired: files.missing.length + objects.missing.length, kept: files.kept + objects.kept }
+  }
+
   async run(instance, session, { server, world, resolveAgent, onExit, launcherSize } = {}) {
     const gamePath = this.gamePath(instance)
     if (this.running.has(gamePath)) throw Error('这个游戏目录已在使用中')
@@ -853,7 +929,8 @@ class Game {
     this.running.set(gamePath, running)
     try {
       const settings = this.settings()
-      const version = await Version.parse(this.runtime, instance.profile)
+      const base = this.baseRoot(instance)
+      const version = await Version.parse(base, instance.profile)
       const javaPath = await this.resolveJava(version, instance.java || settings.java)
       const yggdrasilAgent = session.server && await resolveAgent(session.server)
       const logPath = path.join(this.root, 'logs', `game-${instance.id}.log`)
@@ -870,7 +947,7 @@ class Game {
       if (world && supports('--quickPlaySingleplayer')) extraMCArgs.push('--quickPlaySingleplayer', world)
       const account = session.profile
       const proc = await launch({
-        gamePath, resourcePath: this.runtime, version, javaPath,
+        gamePath, resourcePath: this.baseRoot(instance), version, javaPath,
         gameProfile: { id: account.id.replaceAll('-', ''), name: account.name },
         accessToken: session.token || '0',
         userType: session.type === 'microsoft' ? 'msa' : 'legacy',
@@ -976,8 +1053,10 @@ class Game {
   newInstance(spec) {
     const name = String(spec.name || '').trim()
     if (!name || name.length > 60) throw Error('请输入 1–60 字的实例名称')
+    if (spec.dirPath && !path.isAbsolute(String(spec.dirPath))) throw Error('安装目录必须是绝对路径')
     return { id: randomUUID(), name, version: safeId(spec.version), loader: spec.loader || 'vanilla',
-      isolation: true, java: '', memory: 0, jvm: '', played: null, playtimeMs: 0 }
+      isolation: true, java: '', memory: 0, jvm: '', played: null, playtimeMs: 0,
+      ...(spec.dirPath ? { dirPath: path.resolve(String(spec.dirPath)), dirId: String(spec.dirId || '') } : {}) }
   }
 }
 

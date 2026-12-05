@@ -145,6 +145,7 @@ select:focus-visible:not(:open) { outline: 2px solid var(--neutral-focus); outli
     color: var(--ink);
     box-shadow: var(--shadow);
     scrollbar-width: thin;
+    overscroll-behavior: contain;
   }
   select option {
     position: relative;
