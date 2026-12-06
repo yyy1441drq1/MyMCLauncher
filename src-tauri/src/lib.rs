@@ -8,7 +8,10 @@ mod jobs;
 mod launch;
 mod manifest;
 mod nbt;
+mod news;
 mod servers;
+mod skins;
+mod toolbox;
 
 use accounts::{Account, LoginStatusView, DEFAULT_MICROSOFT_CLIENT_ID};
 use base64::Engine;
@@ -214,6 +217,8 @@ struct StoredState {
     accounts: Vec<Account>,
     #[serde(default)]
     account: Option<String>,
+    #[serde(default)]
+    skin_library: Vec<skins::SkinItem>,
     #[serde(default)]
     background_file: String,
 }
@@ -3084,10 +3089,435 @@ async fn launcher_call(
             Ok(Value::String(task_id))
         }
 
-        // Graceful stubs for M4–M5 modules (skins, news, toolbox, updater)
-        "cachedNews" | "refreshNews" => Ok(json!({ "items": [], "error": "" })),
-        "skinList" => Ok(json!([])),
-        "licenses" => Ok(json!({ "text": "PIZZA Launcher (Tauri v2 Native Build)" })),
+        // ==================== M4: SKIN STUDIO, NEWS & TOOLBOX ====================
+        "skinList" => {
+            let list = state_arc
+                .lock()
+                .map(|g| g.stored.skin_library.clone())
+                .map_err(|_| "状态锁异常")?;
+            Ok(serde_json::to_value(list).unwrap_or(json!([])))
+        }
+        "skinSearch" => {
+            let keyword = data.get("keyword").and_then(|v| v.as_str()).unwrap_or("");
+            let page = data.get("page").and_then(|v| v.as_u64()).unwrap_or(1);
+            let order = data.get("order").and_then(|v| v.as_str()).unwrap_or("latest");
+            skins::littleskin_search(keyword, page, order).await
+        }
+        "skinPageCount" => {
+            let keyword = data.get("keyword").and_then(|v| v.as_str()).unwrap_or("");
+            let count = skins::littleskin_page_count(keyword).await?;
+            Ok(json!(count))
+        }
+        "skinImport" => {
+            let paths: Vec<PathBuf> = if let Some(arr) = data.get("paths").and_then(|v| v.as_array())
+            {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(PathBuf::from))
+                    .collect()
+            } else {
+                rfd::FileDialog::new()
+                    .set_title("选择玩家皮肤")
+                    .add_filter("PNG 皮肤", &["png"])
+                    .pick_files()
+                    .unwrap_or_default()
+            };
+            if paths.len() > 50 {
+                return Err("一次最多导入 50 张皮肤".into());
+            }
+            let data_root = state_arc
+                .lock()
+                .map(|g| g.data_root.clone())
+                .map_err(|_| "状态锁异常")?;
+            let mut items = Vec::new();
+            let mut errors = Vec::new();
+            for p in paths {
+                let stem = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("皮肤")
+                    .to_string();
+                match skins::read_skin_file(&p)
+                    .and_then(|bytes| skins::save_skin_bytes(&data_root, &bytes, &stem, "classic", "file"))
+                {
+                    Ok(item) => items.push(item),
+                    Err(e) => errors.push(e),
+                }
+            }
+            if !items.is_empty() {
+                {
+                    let mut g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                    for it in &items {
+                        if !g.stored.skin_library.iter().any(|e| e.id == it.id) {
+                            g.stored.skin_library.push(it.clone());
+                        }
+                    }
+                    g.sequence += 1;
+                    let _ = g.save();
+                }
+                push_snapshot(&app, &state_arc, &running);
+            }
+            Ok(json!({ "items": items, "errors": errors }))
+        }
+        "skinPreview" => {
+            let source = data.get("source").and_then(|v| v.as_str()).unwrap_or("");
+            if source == "local" {
+                let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少皮肤 ID")?;
+                let data_root = state_arc
+                    .lock()
+                    .map(|g| g.data_root.clone())
+                    .map_err(|_| "状态锁异常")?;
+                let (_bytes, height, png) = skins::read_local_skin(&data_root, id)?;
+                Ok(json!({
+                    "png": png,
+                    "height": height,
+                    "name": data.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+                    "model": data.get("model").and_then(|v| v.as_str()).unwrap_or("classic"),
+                }))
+            } else {
+                let (bytes, height, name, model) = skins::fetch_remote_skin(&data).await?;
+                let png = format!(
+                    "data:image/png;base64,{}",
+                    base64::engine::general_purpose::STANDARD.encode(&bytes)
+                );
+                Ok(json!({ "png": png, "height": height, "name": name, "model": model }))
+            }
+        }
+        "skinSave" => {
+            let (bytes, _height, name_hint, model_hint) = skins::fetch_remote_skin(&data).await?;
+            let name = data
+                .get("name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&name_hint);
+            let model = data
+                .get("model")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&model_hint);
+            let source = data.get("source").and_then(|v| v.as_str()).unwrap_or("link");
+            let data_root = state_arc
+                .lock()
+                .map(|g| g.data_root.clone())
+                .map_err(|_| "状态锁异常")?;
+            let item = skins::save_skin_bytes(&data_root, &bytes, name, model, source)?;
+            {
+                let mut g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                if !g.stored.skin_library.iter().any(|e| e.id == item.id) {
+                    g.stored.skin_library.push(item.clone());
+                }
+                g.sequence += 1;
+                let _ = g.save();
+            }
+            push_snapshot(&app, &state_arc, &running);
+            Ok(serde_json::to_value(item).unwrap_or(Value::Null))
+        }
+        "skinCreate" => {
+            let png = data.get("png").and_then(|v| v.as_str()).unwrap_or("");
+            let b64 = png
+                .strip_prefix("data:image/png;base64,")
+                .ok_or("皮肤图片格式无效")?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(b64)
+                .map_err(|_| "皮肤图片编码无效")?;
+            let name = data.get("name").and_then(|v| v.as_str()).unwrap_or("自定义皮肤");
+            let model = data.get("model").and_then(|v| v.as_str()).unwrap_or("classic");
+            let data_root = state_arc
+                .lock()
+                .map(|g| g.data_root.clone())
+                .map_err(|_| "状态锁异常")?;
+            let item = skins::save_skin_bytes(&data_root, &bytes, name, model, "custom")?;
+            {
+                let mut g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                g.stored.skin_library.retain(|e| e.id != item.id);
+                g.stored.skin_library.push(item.clone());
+                g.sequence += 1;
+                let _ = g.save();
+            }
+            push_snapshot(&app, &state_arc, &running);
+            Ok(serde_json::to_value(item).unwrap_or(Value::Null))
+        }
+        "skinExport" => {
+            let png = data.get("png").and_then(|v| v.as_str()).unwrap_or("");
+            let b64 = png
+                .strip_prefix("data:image/png;base64,")
+                .ok_or("皮肤图片格式无效")?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(b64)
+                .map_err(|_| "皮肤图片编码无效")?;
+            skins::validate_skin_png(&bytes)?;
+            let raw_name = data.get("name").and_then(|v| v.as_str()).unwrap_or("custom-skin");
+            let clean: String = raw_name
+                .trim_end_matches(".png")
+                .chars()
+                .map(|c| if "<>:\"/\\|?*".contains(c) { '_' } else { c })
+                .collect();
+            let picked = rfd::FileDialog::new()
+                .set_title("导出皮肤")
+                .set_file_name(format!("{clean}.png"))
+                .add_filter("PNG 皮肤", &["png"])
+                .save_file();
+            let Some(out_path) = picked else {
+                return Ok(Value::Bool(false));
+            };
+            fs::write(&out_path, &bytes).map_err(|e| format!("导出皮肤失败: {e}"))?;
+            Ok(Value::Bool(true))
+        }
+        "skinRemove" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少皮肤 ID")?;
+            {
+                let mut g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let in_use = g.stored.accounts.iter().any(|a| {
+                    a.local_skin
+                        .as_ref()
+                        .and_then(|s| s.get("id"))
+                        .and_then(|v| v.as_str())
+                        == Some(id)
+                });
+                if in_use {
+                    return Err("请先为使用此皮肤的账号换肤".into());
+                }
+                g.stored.skin_library.retain(|e| e.id != id);
+                g.sequence += 1;
+                let _ = g.save();
+            }
+            push_snapshot(&app, &state_arc, &running);
+            Ok(json!({ "ok": true }))
+        }
+        "skinApply" => {
+            let account_id = data
+                .get("accountId")
+                .and_then(|v| v.as_str())
+                .map(String::from);
+            let skin_id = data.get("id").and_then(|v| v.as_str()).map(String::from);
+            let model = data
+                .get("model")
+                .and_then(|v| v.as_str())
+                .unwrap_or("classic")
+                .to_string();
+
+            let (player, data_root) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let target_id = account_id
+                    .or_else(|| g.stored.account.clone())
+                    .ok_or("请先添加账号")?;
+                let acc = g
+                    .stored
+                    .accounts
+                    .iter()
+                    .find(|a| a.id == target_id)
+                    .cloned()
+                    .ok_or("找不到指定账号")?;
+                (acc, g.data_root.clone())
+            };
+
+            let Some(sid) = skin_id else {
+                if player.account_type == "offline" {
+                    let mut g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                    if let Some(a) = g.stored.accounts.iter_mut().find(|a| a.id == player.id) {
+                        a.local_skin = None;
+                    }
+                    g.sequence += 1;
+                    let _ = g.save();
+                    drop(g);
+                    push_snapshot(&app, &state_arc, &running);
+                    return Ok(json!({ "ok": true }));
+                }
+                return Err("正版账号不能清空皮肤".into());
+            };
+
+            let (bytes, height, _png) = skins::read_local_skin(&data_root, &sid)?;
+            let selected_model = skins::normalize_model(&model, height);
+            let mut uploaded_url: Option<String> = None;
+
+            if player.account_type == "microsoft" {
+                let (session, refreshed_acc) = accounts::authorize_account(&player).await?;
+                if let Some(ref updated) = refreshed_acc {
+                    if let Ok(mut g) = state_arc.lock() {
+                        if let Some(a) = g.stored.accounts.iter_mut().find(|a| a.id == player.id) {
+                            *a = updated.clone();
+                        }
+                        let _ = g.save();
+                    }
+                }
+                uploaded_url =
+                    skins::upload_mojang_skin(&session.token, bytes, selected_model == "slim")
+                        .await?;
+            }
+
+            {
+                let mut g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                if let Some(a) = g.stored.accounts.iter_mut().find(|a| a.id == player.id) {
+                    a.local_skin = Some(json!({ "id": sid, "model": selected_model }));
+                    a.skin_model = Some(selected_model);
+                    if let Some(u) = uploaded_url {
+                        a.skin = Some(u);
+                    }
+                }
+                g.sequence += 1;
+                let _ = g.save();
+            }
+            push_snapshot(&app, &state_arc, &running);
+            Ok(json!({ "ok": true }))
+        }
+        "skinSite" => {
+            let key = data.get("key").and_then(|v| v.as_str()).unwrap_or("");
+            let url = match key {
+                "little" => "https://littleskin.cn/skinlib",
+                "ely" => "https://ely.by/skins",
+                "namemc" => "https://namemc.com/minecraft-skins/",
+                "skindex" => "https://www.minecraftskins.com/",
+                _ => return Err("未知皮肤站".into()),
+            };
+            open::that(url).map_err(|e| e.to_string())?;
+            Ok(json!({ "ok": true }))
+        }
+        "cachedNews" => {
+            let data_root = state_arc
+                .lock()
+                .map(|g| g.data_root.clone())
+                .map_err(|_| "状态锁异常")?;
+            Ok(news::get_cached_news(&data_root))
+        }
+        "refreshNews" => {
+            let force = data.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+            let data_root = state_arc
+                .lock()
+                .map(|g| g.data_root.clone())
+                .map_err(|_| "状态锁异常")?;
+            Ok(news::refresh_news(&data_root, force).await)
+        }
+        "newsPatchNotes" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少版本 ID")?;
+            let data_root = state_arc
+                .lock()
+                .map(|g| g.data_root.clone())
+                .map_err(|_| "状态锁异常")?;
+            let text = news::fetch_patch_notes(&data_root, id).await?;
+            Ok(Value::String(text))
+        }
+        "openNewsArticle" => {
+            let raw = data.get("url").and_then(|v| v.as_str()).unwrap_or("");
+            let url = news::is_valid_news_article_url(raw).ok_or("新闻链接无效")?;
+            open::that(url).map_err(|e| e.to_string())?;
+            Ok(json!({ "ok": true }))
+        }
+        "crashReport" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            let (data_root, game_dir) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.find_instance(id).ok_or("找不到指定实例")?;
+                (g.data_root.clone(), PathBuf::from(inst.directory))
+            };
+            Ok(toolbox::crash_report(&data_root, id, &game_dir))
+        }
+        "launcherLog" => {
+            let data_root = state_arc
+                .lock()
+                .map(|g| g.data_root.clone())
+                .map_err(|_| "状态锁异常")?;
+            Ok(toolbox::launcher_log_view(&data_root))
+        }
+        "log" => {
+            let id = data.get("id").and_then(|v| v.as_str());
+            let reveal = data.get("reveal").and_then(|v| v.as_bool()).unwrap_or(false);
+            let data_root = state_arc
+                .lock()
+                .map(|g| g.data_root.clone())
+                .map_err(|_| "状态锁异常")?;
+            let file = if let Some(inst_id) = id {
+                data_root.join("logs").join(format!("game-{inst_id}.log"))
+            } else {
+                data_root.join("logs").join("launcher.log")
+            };
+            if !file.is_file() {
+                return Err("日志文件尚未生成".into());
+            }
+            if reveal {
+                let _ = std::process::Command::new("explorer.exe")
+                    .arg(format!("/select,{}", file.display()))
+                    .spawn();
+            } else {
+                let _ = std::process::Command::new("notepad.exe").arg(&file).spawn();
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "clearCache" => {
+            if let Some(mgr) = app.try_state::<JobManager>() {
+                if mgr.has_active_jobs() {
+                    return Err("请等下载任务结束".into());
+                }
+            }
+            let data_root = state_arc
+                .lock()
+                .map(|g| g.data_root.clone())
+                .map_err(|_| "状态锁异常")?;
+            let cleared_bytes = toolbox::clear_cache(&data_root);
+            toolbox::append_launcher_log(&data_root, &format!("已清理缓存 {cleared_bytes} 字节"));
+            Ok(json!({ "clearedBytes": cleared_bytes }))
+        }
+        "backup" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            if running.is_running(id) {
+                return Err("请先退出游戏".into());
+            }
+            let (name, game_dir) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.find_instance(id).ok_or("找不到指定实例")?;
+                (inst.name, PathBuf::from(inst.directory))
+            };
+            let clean: String = name
+                .chars()
+                .map(|c| if "<>:\"/\\|?*".contains(c) { '_' } else { c })
+                .collect();
+            let picked = rfd::FileDialog::new()
+                .set_title("备份游戏存档")
+                .set_file_name(format!("Minecraft-{clean}-存档备份.zip"))
+                .add_filter("存档 ZIP", &["zip"])
+                .save_file();
+            let Some(out_path) = picked else {
+                return Ok(Value::Bool(false));
+            };
+            toolbox::backup_saves(&game_dir, &out_path)?;
+            Ok(Value::Bool(true))
+        }
+        "roomInfo" => Ok(toolbox::room_info()),
+        "feedback" => {
+            let text = data
+                .get("text")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if text.is_empty() {
+                return Err("请先填写问题或建议".into());
+            }
+            let picked = rfd::FileDialog::new()
+                .set_title("保存反馈文本")
+                .set_file_name("MC-启动器-反馈.txt")
+                .add_filter("文本文件", &["txt"])
+                .save_file();
+            let Some(out_path) = picked else {
+                return Ok(Value::Bool(false));
+            };
+            let body = format!("PIZZA {APP_VERSION} · Windows x64 (Tauri v2)\r\n\r\n{text}\r\n");
+            fs::write(&out_path, body).map_err(|e| format!("保存反馈失败: {e}"))?;
+            Ok(Value::Bool(true))
+        }
+        "licenses" => {
+            let data_root = state_arc
+                .lock()
+                .map(|g| g.data_root.clone())
+                .map_err(|_| "状态锁异常")?;
+            let lic_path = data_root.join("第三方许可.txt");
+            if !lic_path.is_file() {
+                let _ = fs::write(
+                    &lic_path,
+                    "PIZZA Launcher (Tauri v2 Native Build)\r\nBuilt with Tauri v2, Rust, Vue 3, Three.js, skinview3d.\r\n",
+                );
+            }
+            let _ = std::process::Command::new("notepad.exe").arg(&lic_path).spawn();
+            Ok(json!({ "ok": true }))
+        }
+
+        // Stub for M5 self-updater
         "update" => Ok(json!({
             "configured": true,
             "status": "up-to-date",
@@ -3096,7 +3526,7 @@ async fn launcher_call(
             "version": APP_VERSION,
             "url": "https://github.com/yyy1441drq1/MyMCLauncher/releases/latest"
         })),
-        _ => Err(format!("该功能将在后续里程碑（M4–M5）迁移：{action}")),
+        _ => Err(format!("未知操作：{action}")),
     }
 }
 

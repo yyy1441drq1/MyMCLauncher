@@ -34,6 +34,8 @@ pub struct Account {
     pub skin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skin_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_skin: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -170,6 +172,7 @@ pub fn offline_account(raw_name: &str) -> Result<Account, String> {
         secret: None,
         skin: None,
         skin_model: None,
+        local_skin: None,
     })
 }
 
@@ -477,6 +480,7 @@ pub async fn run_microsoft_browser_login(
         secret: Some(dpapi_seal(&secret_json)?),
         skin: if skin.is_empty() { None } else { Some(skin) },
         skin_model: Some(skin_model),
+        local_skin: None,
     })
 }
 
@@ -670,6 +674,7 @@ pub async fn third_party_login(
         secret: Some(dpapi_seal(&sec)?),
         skin: None,
         skin_model: None,
+        local_skin: None,
     })
 }
 
