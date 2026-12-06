@@ -1,4 +1,5 @@
 mod accounts;
+mod content;
 mod download;
 mod game_dirs;
 mod installer;
@@ -6,6 +7,7 @@ mod java;
 mod jobs;
 mod launch;
 mod manifest;
+mod nbt;
 mod servers;
 
 use accounts::{Account, LoginStatusView, DEFAULT_MICROSOFT_CLIENT_ID};
@@ -232,6 +234,7 @@ struct AppState {
     play_started_at: HashMap<String, u64>,
     active_login: Option<ActiveLogin>,
     optifine_file: Option<PathBuf>,
+    local_pack_previews: HashMap<String, PathBuf>,
     sequence: u64,
 }
 
@@ -254,6 +257,7 @@ impl AppState {
             play_started_at: HashMap::new(),
             active_login: None,
             optifine_file: None,
+            local_pack_previews: HashMap::new(),
             sequence: 1,
         };
         s.rescan_game_dirs();
@@ -2168,11 +2172,921 @@ async fn launcher_call(
             Ok(json!({ "ok": true }))
         }
 
-        // Graceful stubs for M3–M5 modules (content, skins, news, updater)
+        // ==================== M3: CONTENT STORE, MODPACKS, FILES & NBT ====================
+        "projectSearch" => {
+            let prefer_mirror = state_arc
+                .lock()
+                .map(|g| g.stored.settings.source == "mirror")
+                .unwrap_or(false);
+            content::project_search(&data, prefer_mirror).await
+        }
+        "projectVersions" => {
+            let prefer_mirror = state_arc
+                .lock()
+                .map(|g| g.stored.settings.source == "mirror")
+                .unwrap_or(false);
+            content::project_versions(&data, prefer_mirror).await
+        }
+        "projectDependencies" => {
+            let prefer_mirror = state_arc
+                .lock()
+                .map(|g| g.stored.settings.source == "mirror")
+                .unwrap_or(false);
+            content::project_dependencies(&data, prefer_mirror).await
+        }
+        "projectAlternate" => Ok(Value::Null),
+        "projectAlternates" => Ok(json!({})),
+        "projectIcon" => {
+            let url = data.get("url").and_then(|v| v.as_str()).unwrap_or("");
+            let alternates: Vec<String> = data
+                .get("alternates")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let data_root = state_arc
+                .lock()
+                .map(|g| g.data_root.clone())
+                .map_err(|_| "状态锁异常")?;
+            let data_url = content::project_icon_data_url(&data_root, url, &alternates).await?;
+            Ok(Value::String(data_url))
+        }
+        "openWiki" => {
+            let url = data.get("url").and_then(|v| v.as_str()).unwrap_or("");
+            if !content::is_valid_wiki_url(url) {
+                return Err("MC 百科链接无效".into());
+            }
+            open::that(url).map_err(|e| e.to_string())?;
+            Ok(json!({ "ok": true }))
+        }
+        "openProjectPage" => {
+            let platform = data.get("platform").and_then(|v| v.as_str()).unwrap_or("");
+            let kind = data.get("type").and_then(|v| v.as_str()).unwrap_or("mod");
+            let slug = data.get("slug").and_then(|v| v.as_str()).unwrap_or("");
+            let id = data.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let url = if platform == "modrinth" {
+                let target = if !slug.is_empty() { slug } else { id };
+                if target.is_empty() {
+                    return Err("Modrinth 页面链接无效".into());
+                }
+                format!("https://modrinth.com/{kind}/{target}")
+            } else if platform == "curseforge" {
+                let seg = match kind {
+                    "mod" => "mc-mods",
+                    "modpack" => "modpacks",
+                    "resourcepack" => "texture-packs",
+                    "shader" => "shaders",
+                    "datapack" => "data-packs",
+                    _ => return Err("不支持的资源类型".into()),
+                };
+                if slug.is_empty() {
+                    return Err("CurseForge 页面链接无效".into());
+                }
+                format!("https://www.curseforge.com/minecraft/{seg}/{slug}")
+            } else {
+                return Err("不支持的资源平台".into());
+            };
+            open::that(url).map_err(|e| e.to_string())?;
+            Ok(json!({ "ok": true }))
+        }
+        "openProjectFile" => {
+            let slug = data.get("slug").and_then(|v| v.as_str()).unwrap_or("");
+            let file_id = data.get("fileId").and_then(|v| v.as_str()).unwrap_or("");
+            let url = if !slug.is_empty() && !file_id.is_empty() {
+                format!("https://www.curseforge.com/minecraft/mc-mods/{slug}/files/{file_id}")
+            } else {
+                "https://www.curseforge.com/minecraft".into()
+            };
+            open::that(url).map_err(|e| e.to_string())?;
+            Ok(json!({ "ok": true }))
+        }
+        "downloadProject" => {
+            let job_mgr = app
+                .try_state::<JobManager>()
+                .ok_or("任务管理器未初始化")?
+                .inner()
+                .clone();
+            let kind = data.get("type").and_then(|v| v.as_str()).unwrap_or("mod");
+            let platform = data
+                .get("platform")
+                .and_then(|v| v.as_str())
+                .unwrap_or("modrinth")
+                .to_string();
+            let proj_id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少项目 ID")?.to_string();
+            let ver_id = data
+                .get("versionId")
+                .and_then(|v| v.as_str())
+                .ok_or("缺少版本 ID")?
+                .to_string();
+            let label: String = data
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("资源")
+                .chars()
+                .take(80)
+                .collect();
+
+            if kind == "modpack" {
+                let dir_id = data.get("dirId").and_then(|v| v.as_str()).map(String::from);
+                let (data_root, prefer_mirror, threads, default_java, target_dir, reuse_roots) = {
+                    let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                    let tdir = dir_id.and_then(|did| {
+                        g.stored
+                            .settings
+                            .game_dirs
+                            .iter()
+                            .find(|d| d.id == did)
+                            .map(|d| (d.id.clone(), d.label.clone(), PathBuf::from(&d.path)))
+                    });
+                    let mut reuse = Vec::new();
+                    if let Ok(appdata) = std::env::var("APPDATA") {
+                        reuse.push(PathBuf::from(appdata).join(".minecraft"));
+                    }
+                    for d in &g.stored.settings.game_dirs {
+                        reuse.push(PathBuf::from(&d.path));
+                    }
+                    (
+                        g.data_root.clone(),
+                        g.stored.settings.source == "mirror",
+                        g.stored.settings.threads as usize,
+                        g.stored.settings.java.clone(),
+                        tdir,
+                        reuse,
+                    )
+                };
+                let inst_id = uuid::Uuid::new_v4().to_string();
+                let state_ref = Arc::clone(&state_arc);
+                let app_ref = app.clone();
+                let run_ref = Arc::clone(&running);
+
+                let task_id = job_mgr.add(
+                    format!("安装 {label}"),
+                    Some(format!("pack/{platform}/{ver_id}")),
+                    Some(jobs::JobPackMeta {
+                        name: label.clone(),
+                        format: platform.clone(),
+                        action: "online".into(),
+                    }),
+                    Arc::new(move |job_handle| {
+                        let platform = platform.clone();
+                        let proj_id = proj_id.clone();
+                        let ver_id = ver_id.clone();
+                        let label = label.clone();
+                        let inst_id = inst_id.clone();
+                        let data_root = data_root.clone();
+                        let target_dir = target_dir.clone();
+                        let reuse_roots = reuse_roots.clone();
+                        let default_java = default_java.clone();
+                        let state_ref = Arc::clone(&state_ref);
+                        let app_ref = app_ref.clone();
+                        let run_ref = Arc::clone(&run_ref);
+                        Box::pin(async move {
+                            let installed = content::install_online_modpack(
+                                &platform,
+                                &proj_id,
+                                &ver_id,
+                                &label,
+                                &inst_id,
+                                &data_root,
+                                target_dir.as_ref().map(|(_, _, p)| p.as_path()),
+                                &reuse_roots,
+                                prefer_mirror,
+                                threads,
+                                &default_java,
+                                &job_handle,
+                            )
+                            .await?;
+                            {
+                                let mut g = state_ref.lock().map_err(|_| "状态锁异常".to_string())?;
+                                g.stored.instances.push(InstanceRecord {
+                                    id: inst_id.clone(),
+                                    name: installed.name,
+                                    version: installed.version,
+                                    loader: installed.loader,
+                                    loader_version: installed.loader_version,
+                                    version_id: installed.profile,
+                                    directory: installed.game_dir.to_string_lossy().to_string(),
+                                    mc_root: installed.mc_root.to_string_lossy().to_string(),
+                                    java: None,
+                                    memory: None,
+                                    isolation: Some(true),
+                                    jvm: None,
+                                    game_args: None,
+                                    join_server: None,
+                                    played: None,
+                                    playtime_ms: 0,
+                                    external: false,
+                                    dir_id: target_dir.as_ref().map(|(id, _, _)| id.clone()),
+                                    dir_label: target_dir.as_ref().map(|(_, lbl, _)| lbl.clone()),
+                                });
+                                g.stored.selected = Some(inst_id.clone());
+                                g.sequence += 1;
+                                let _ = g.save();
+                            }
+                            push_snapshot(&app_ref, &state_ref, &run_ref);
+                            Ok(Some(inst_id))
+                        })
+                    }),
+                );
+                return Ok(Value::String(task_id));
+            }
+
+            // Regular resource (mod, resourcepack, shader, datapack)
+            let inst_id = data
+                .get("instance")
+                .and_then(|v| v.as_str())
+                .ok_or("请先选择目标实例")?
+                .to_string();
+            if running.is_running(&inst_id) {
+                return Err("请先退出游戏后再安装资源".into());
+            }
+            let (game_dir, prefer_mirror) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.find_instance(&inst_id).ok_or("找不到目标实例")?;
+                (
+                    PathBuf::from(&inst.directory),
+                    g.stored.settings.source == "mirror",
+                )
+            };
+            let payload_clone = data.clone();
+            let task_id = job_mgr.add(
+                format!("下载 {label}"),
+                Some(format!("project/{platform}/{ver_id}/{inst_id}")),
+                None,
+                Arc::new(move |job_handle| {
+                    let payload_clone = payload_clone.clone();
+                    let game_dir = game_dir.clone();
+                    Box::pin(async move {
+                        content::install_resource(
+                            &payload_clone,
+                            &game_dir,
+                            prefer_mirror,
+                            &job_handle,
+                        )
+                        .await?;
+                        Ok(None)
+                    })
+                }),
+            );
+            Ok(Value::String(task_id))
+        }
+        "files" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            let kind = data.get("type").and_then(|v| v.as_str()).ok_or("缺少文件类型")?;
+            let game_dir = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.find_instance(id).ok_or("找不到指定实例")?;
+                PathBuf::from(inst.directory)
+            };
+            let list = content::list_instance_files(&game_dir, kind)?;
+            Ok(serde_json::to_value(list).unwrap_or(json!([])))
+        }
+        "modMetadata" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            let game_dir = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.find_instance(id).ok_or("找不到指定实例")?;
+                PathBuf::from(inst.directory)
+            };
+            let list = content::list_instance_files(&game_dir, "mod")?;
+            let mods_dir = game_dir.join("mods");
+            let out: Vec<Value> = list
+                .into_iter()
+                .map(|f| {
+                    let mods = content::read_mod_jar_metadata(&mods_dir.join(&f.name));
+                    json!({
+                        "name": f.name,
+                        "size": f.size,
+                        "mtimeMs": f.mtime_ms,
+                        "mods": mods,
+                    })
+                })
+                .collect();
+            Ok(Value::Array(out))
+        }
+        "fileArtwork" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            let kind = data.get("type").and_then(|v| v.as_str()).unwrap_or("mod");
+            let name = data.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let game_dir = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.find_instance(id).ok_or("找不到指定实例")?;
+                PathBuf::from(inst.directory)
+            };
+            let sub = content::subfolder_for_type(kind)?;
+            let art = content::read_archive_artwork(&game_dir.join(sub).join(name), kind);
+            Ok(Value::String(art))
+        }
+        "instanceArtwork" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            let game_dir = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.find_instance(id).ok_or("找不到指定实例")?;
+                PathBuf::from(inst.directory)
+            };
+            Ok(Value::String(content::read_instance_artwork(&game_dir)))
+        }
+        "taskArtwork" => Ok(Value::String(String::new())),
+        "addFiles" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            let kind = data.get("type").and_then(|v| v.as_str()).ok_or("缺少文件类型")?;
+            if running.is_running(id) {
+                return Err("请先退出游戏".into());
+            }
+            let ext = match kind {
+                "mod" => "jar",
+                "resourcepack" | "shader" => "zip",
+                _ => return Err("未知文件类型".into()),
+            };
+            let game_dir = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.find_instance(id).ok_or("找不到指定实例")?;
+                PathBuf::from(inst.directory)
+            };
+            let picked = rfd::FileDialog::new()
+                .set_title(if kind == "mod" { "选择 Mod 文件" } else { "选择资源包/光影" })
+                .add_filter("资源文件", &[ext])
+                .pick_files()
+                .unwrap_or_default();
+            if picked.is_empty() {
+                return Ok(json!(0));
+            }
+            let dest_dir = game_dir.join(content::subfolder_for_type(kind)?);
+            fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
+            let mut count = 0usize;
+            for src in picked {
+                if let Some(fname) = src.file_name().and_then(|s| s.to_str()) {
+                    let target = dest_dir.join(fname);
+                    if target.exists() || dest_dir.join(format!("{fname}.disabled")).exists() {
+                        return Err(format!("已有同名文件：{fname}"));
+                    }
+                    fs::copy(&src, &target).map_err(|e| format!("复制文件失败: {e}"))?;
+                    count += 1;
+                }
+            }
+            Ok(json!(count))
+        }
+        "enableFile" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            let kind = data.get("type").and_then(|v| v.as_str()).ok_or("缺少文件类型")?;
+            let name = data.get("name").and_then(|v| v.as_str()).ok_or("缺少文件名")?;
+            let enabled = data.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+            if running.is_running(id) {
+                return Err("请先退出游戏".into());
+            }
+            let game_dir = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.find_instance(id).ok_or("找不到指定实例")?;
+                PathBuf::from(inst.directory)
+            };
+            content::enable_instance_file(&game_dir, kind, name, enabled)?;
+            Ok(json!({ "ok": true }))
+        }
+        "deleteFile" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            let kind = data.get("type").and_then(|v| v.as_str()).ok_or("缺少文件类型")?;
+            let name = data.get("name").and_then(|v| v.as_str()).ok_or("缺少文件名")?;
+            if running.is_running(id) {
+                return Err("请先退出游戏".into());
+            }
+            let game_dir = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.find_instance(id).ok_or("找不到指定实例")?;
+                PathBuf::from(inst.directory)
+            };
+            content::delete_instance_file(&game_dir, kind, name)?;
+            Ok(json!({ "ok": true }))
+        }
+        "exportPack" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            let include_saves = data
+                .get("includeSaves")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if running.is_running(id) {
+                return Err("请先退出游戏".into());
+            }
+            let (name, game_dir) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.find_instance(id).ok_or("找不到指定实例")?;
+                (inst.name, PathBuf::from(inst.directory))
+            };
+            let clean_name: String = name
+                .chars()
+                .map(|c| if "<>:\"/\\|?*".contains(c) { '_' } else { c })
+                .collect();
+            let picked = rfd::FileDialog::new()
+                .set_title("导出实例压缩包")
+                .set_file_name(format!("{clean_name}.zip"))
+                .add_filter("ZIP 压缩包", &["zip"])
+                .save_file();
+            let Some(out_path) = picked else {
+                return Ok(Value::Bool(false));
+            };
+            content::export_instance_zip(&game_dir, &out_path, include_saves)?;
+            Ok(Value::Bool(true))
+        }
+        "pickPacks" | "inspectPacks" => {
+            let paths: Vec<PathBuf> = if action == "pickPacks" {
+                rfd::FileDialog::new()
+                    .set_title("选择整合包文件")
+                    .add_filter("整合包", &["mrpack", "zip"])
+                    .pick_files()
+                    .unwrap_or_default()
+            } else {
+                data.get("paths")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(PathBuf::from))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let mut results = Vec::new();
+            let mut previews_to_store = Vec::new();
+            for p in paths {
+                match content::inspect_pack_file(&p) {
+                    Ok(meta) => {
+                        if let Some(pid) = meta.get("id").and_then(|v| v.as_str()) {
+                            previews_to_store.push((pid.to_string(), p));
+                        }
+                        results.push(meta);
+                    }
+                    Err(err) => {
+                        results.push(json!({
+                            "path": p.to_string_lossy(),
+                            "error": err,
+                        }));
+                    }
+                }
+            }
+            if !previews_to_store.is_empty() {
+                if let Ok(mut g) = state_arc.lock() {
+                    for (pid, p) in previews_to_store {
+                        g.local_pack_previews.insert(pid, p);
+                    }
+                }
+            }
+            Ok(Value::Array(results))
+        }
+        "discardPacks" => {
+            if let Some(ids) = data.get("ids").and_then(|v| v.as_array()) {
+                if let Ok(mut g) = state_arc.lock() {
+                    for id in ids.iter().filter_map(|v| v.as_str()) {
+                        g.local_pack_previews.remove(id);
+                    }
+                }
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "importPacks" => {
+            let job_mgr = app
+                .try_state::<JobManager>()
+                .ok_or("任务管理器未初始化")?
+                .inner()
+                .clone();
+            let selections = data
+                .get("selections")
+                .and_then(|v| v.as_array())
+                .ok_or("整合包选择无效")?;
+            let mut results = Vec::new();
+            for sel in selections {
+                let preview_id = sel.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                let name = sel
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("整合包")
+                    .trim()
+                    .to_string();
+                let dir_id = sel.get("dirId").and_then(|v| v.as_str()).map(String::from);
+                let extracted = {
+                    let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                    let path = g.local_pack_previews.get(preview_id).cloned();
+                    let tdir = dir_id.and_then(|did| {
+                        g.stored
+                            .settings
+                            .game_dirs
+                            .iter()
+                            .find(|d| d.id == did)
+                            .map(|d| (d.id.clone(), d.label.clone(), PathBuf::from(&d.path)))
+                    });
+                    let mut reuse = Vec::new();
+                    if let Ok(appdata) = std::env::var("APPDATA") {
+                        reuse.push(PathBuf::from(appdata).join(".minecraft"));
+                    }
+                    for d in &g.stored.settings.game_dirs {
+                        reuse.push(PathBuf::from(&d.path));
+                    }
+                    (
+                        path,
+                        g.data_root.clone(),
+                        g.stored.settings.source == "mirror",
+                        g.stored.settings.threads as usize,
+                        g.stored.settings.java.clone(),
+                        tdir,
+                        reuse,
+                    )
+                };
+                let (Some(pack_path), data_root, prefer_mirror, threads, default_java, target_dir, reuse_roots) =
+                    extracted
+                else {
+                    results.push(json!({ "id": preview_id, "error": "该预览已失效，请重新选择文件" }));
+                    continue;
+                };
+                let inst_id = uuid::Uuid::new_v4().to_string();
+                let state_ref = Arc::clone(&state_arc);
+                let app_ref = app.clone();
+                let run_ref = Arc::clone(&running);
+                let task_id = job_mgr.add(
+                    format!("导入 {name}"),
+                    Some(format!("local-pack/{preview_id}")),
+                    Some(jobs::JobPackMeta {
+                        name: name.clone(),
+                        format: "local".into(),
+                        action: "new".into(),
+                    }),
+                    Arc::new(move |job_handle| {
+                        let pack_path = pack_path.clone();
+                        let name = name.clone();
+                        let inst_id = inst_id.clone();
+                        let data_root = data_root.clone();
+                        let target_dir = target_dir.clone();
+                        let reuse_roots = reuse_roots.clone();
+                        let default_java = default_java.clone();
+                        let state_ref = Arc::clone(&state_ref);
+                        let app_ref = app_ref.clone();
+                        let run_ref = Arc::clone(&run_ref);
+                        Box::pin(async move {
+                            let installed = content::install_pack_archive(
+                                &pack_path,
+                                &name,
+                                &inst_id,
+                                &data_root,
+                                target_dir.as_ref().map(|(_, _, p)| p.as_path()),
+                                &reuse_roots,
+                                prefer_mirror,
+                                threads,
+                                &default_java,
+                                &job_handle,
+                            )
+                            .await?;
+                            {
+                                let mut g = state_ref.lock().map_err(|_| "状态锁异常".to_string())?;
+                                g.stored.instances.push(InstanceRecord {
+                                    id: inst_id.clone(),
+                                    name: installed.name,
+                                    version: installed.version,
+                                    loader: installed.loader,
+                                    loader_version: installed.loader_version,
+                                    version_id: installed.profile,
+                                    directory: installed.game_dir.to_string_lossy().to_string(),
+                                    mc_root: installed.mc_root.to_string_lossy().to_string(),
+                                    java: None,
+                                    memory: None,
+                                    isolation: Some(true),
+                                    jvm: None,
+                                    game_args: None,
+                                    join_server: None,
+                                    played: None,
+                                    playtime_ms: 0,
+                                    external: false,
+                                    dir_id: target_dir.as_ref().map(|(id, _, _)| id.clone()),
+                                    dir_label: target_dir.as_ref().map(|(_, lbl, _)| lbl.clone()),
+                                });
+                                g.stored.selected = Some(inst_id.clone());
+                                g.sequence += 1;
+                                let _ = g.save();
+                            }
+                            push_snapshot(&app_ref, &state_ref, &run_ref);
+                            Ok(Some(inst_id))
+                        })
+                    }),
+                );
+                results.push(json!({ "id": preview_id, "task": task_id }));
+            }
+            Ok(Value::Array(results))
+        }
+        "serverOverview" => {
+            let instances = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                g.all_instances()
+            };
+            let mut out = Vec::new();
+            for inst in instances {
+                let locked = running.is_running(&inst.id);
+                let dir = PathBuf::from(&inst.directory);
+                match nbt::read_servers(&dir) {
+                    Ok(view) => out.push(json!({
+                        "id": inst.id,
+                        "name": inst.name,
+                        "version": inst.version,
+                        "loader": inst.loader,
+                        "locked": locked,
+                        "revision": view.revision,
+                        "servers": view.servers,
+                    })),
+                    Err(e) => out.push(json!({
+                        "id": inst.id,
+                        "name": inst.name,
+                        "version": inst.version,
+                        "loader": inst.loader,
+                        "locked": locked,
+                        "revision": "",
+                        "servers": [],
+                        "error": e,
+                    })),
+                }
+            }
+            Ok(Value::Array(out))
+        }
+        "editInstanceServers" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            if running.is_running(id) {
+                return Err("请先退出游戏后再编辑服务器列表".into());
+            }
+            let game_dir = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.find_instance(id).ok_or("找不到指定实例")?;
+                PathBuf::from(inst.directory)
+            };
+            let req: nbt::ServerChangeRequest =
+                serde_json::from_value(data).map_err(|e| format!("服务器编辑参数无效: {e}"))?;
+            let view = nbt::change_servers(&game_dir, &req)?;
+            Ok(serde_json::to_value(view).unwrap_or(Value::Null))
+        }
+        "recentPlay" => {
+            let instances = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                g.all_instances()
+            };
+            let mut sorted: Vec<_> = instances
+                .into_iter()
+                .filter(|i| i.played.is_some())
+                .collect();
+            sorted.sort_by(|a, b| b.played.cmp(&a.played));
+            for inst in sorted {
+                let worlds = list_worlds_in_dir(Path::new(&inst.directory));
+                if let Some(w) = worlds.first() {
+                    if let Some(wid) = w.get("id").and_then(|v| v.as_str()) {
+                        return Ok(json!({
+                            "kind": "world",
+                            "target": wid,
+                            "name": wid,
+                            "instance": inst.id,
+                        }));
+                    }
+                }
+            }
+            Ok(Value::Null)
+        }
+        "searchPublicServers" => content::search_public_servers(&data).await,
+        "publicServerDetails" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少服务器 ID")?;
+            let prefer_mirror = state_arc
+                .lock()
+                .map(|g| g.stored.settings.source == "mirror")
+                .unwrap_or(false);
+            content::public_server_details(id, prefer_mirror).await
+        }
+        "openPublicServerPage" => {
+            let url = data.get("url").and_then(|v| v.as_str()).unwrap_or("");
+            if !url.starts_with("https://modrinth.com/server/") {
+                return Err("服务器网页链接无效".into());
+            }
+            open::that(url).map_err(|e| e.to_string())?;
+            Ok(json!({ "ok": true }))
+        }
+        "installPublicServer" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少服务器 ID")?;
+            let prefer_mirror = state_arc
+                .lock()
+                .map(|g| g.stored.settings.source == "mirror")
+                .unwrap_or(false);
+            let details = content::public_server_details(id, prefer_mirror).await?;
+            let srv_name = details
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("公开服务器")
+                .to_string();
+            let version = details
+                .get("version")
+                .and_then(|v| v.as_str())
+                .ok_or("服务器缺少兼容版本")?
+                .to_string();
+            let address = details
+                .get("address")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let job_mgr = app
+                .try_state::<JobManager>()
+                .ok_or("任务管理器未初始化")?
+                .inner()
+                .clone();
+            let (data_root, threads, default_java, reuse_roots) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let mut reuse = Vec::new();
+                if let Ok(appdata) = std::env::var("APPDATA") {
+                    reuse.push(PathBuf::from(appdata).join(".minecraft"));
+                }
+                for d in &g.stored.settings.game_dirs {
+                    reuse.push(PathBuf::from(&d.path));
+                }
+                (
+                    g.data_root.clone(),
+                    g.stored.settings.threads as usize,
+                    g.stored.settings.java.clone(),
+                    reuse,
+                )
+            };
+            let inst_id = uuid::Uuid::new_v4().to_string();
+            let state_ref = Arc::clone(&state_arc);
+            let app_ref = app.clone();
+            let run_ref = Arc::clone(&running);
+
+            if let Some(pack) = details.get("pack").filter(|p| p.is_object()) {
+                let proj = pack
+                    .get("project")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let ver_id = pack
+                    .get("version")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let task_id = job_mgr.add(
+                    format!("安装 {srv_name}"),
+                    Some(format!("server-pack/{address}/{ver_id}")),
+                    None,
+                    Arc::new(move |job_handle| {
+                        let proj = proj.clone();
+                        let ver_id = ver_id.clone();
+                        let srv_name = srv_name.clone();
+                        let address = address.clone();
+                        let inst_id = inst_id.clone();
+                        let data_root = data_root.clone();
+                        let reuse_roots = reuse_roots.clone();
+                        let default_java = default_java.clone();
+                        let state_ref = Arc::clone(&state_ref);
+                        let app_ref = app_ref.clone();
+                        let run_ref = Arc::clone(&run_ref);
+                        Box::pin(async move {
+                            let installed = content::install_online_modpack(
+                                "modrinth",
+                                &proj,
+                                &ver_id,
+                                &srv_name,
+                                &inst_id,
+                                &data_root,
+                                None,
+                                &reuse_roots,
+                                prefer_mirror,
+                                threads,
+                                &default_java,
+                                &job_handle,
+                            )
+                            .await?;
+                            let _ = nbt::change_servers(
+                                &installed.game_dir,
+                                &nbt::ServerChangeRequest {
+                                    revision: nbt::read_servers(&installed.game_dir)
+                                        .map(|v| v.revision)
+                                        .unwrap_or_else(|_| "missing".into()),
+                                    action: "add".into(),
+                                    index: None,
+                                    direction: None,
+                                    name: Some(srv_name.clone()),
+                                    address: Some(address.clone()),
+                                    icon: None,
+                                    resources: Some("ask".into()),
+                                },
+                            );
+                            {
+                                let mut g = state_ref.lock().map_err(|_| "状态锁异常".to_string())?;
+                                g.stored.instances.push(InstanceRecord {
+                                    id: inst_id.clone(),
+                                    name: installed.name,
+                                    version: installed.version,
+                                    loader: installed.loader,
+                                    loader_version: installed.loader_version,
+                                    version_id: installed.profile,
+                                    directory: installed.game_dir.to_string_lossy().to_string(),
+                                    mc_root: installed.mc_root.to_string_lossy().to_string(),
+                                    java: None,
+                                    memory: None,
+                                    isolation: Some(true),
+                                    jvm: None,
+                                    game_args: None,
+                                    join_server: Some(address),
+                                    played: None,
+                                    playtime_ms: 0,
+                                    external: false,
+                                    dir_id: None,
+                                    dir_label: None,
+                                });
+                                g.stored.selected = Some(inst_id.clone());
+                                g.sequence += 1;
+                                let _ = g.save();
+                            }
+                            push_snapshot(&app_ref, &state_ref, &run_ref);
+                            Ok(Some(inst_id))
+                        })
+                    }),
+                );
+                return Ok(Value::String(task_id));
+            }
+
+            let task_id = job_mgr.add(
+                format!("安装 {srv_name}"),
+                Some(format!("install/server/{address}")),
+                None,
+                Arc::new(move |job_handle| {
+                    let version = version.clone();
+                    let srv_name = srv_name.clone();
+                    let address = address.clone();
+                    let inst_id = inst_id.clone();
+                    let data_root = data_root.clone();
+                    let reuse_roots = reuse_roots.clone();
+                    let default_java = default_java.clone();
+                    let state_ref = Arc::clone(&state_ref);
+                    let app_ref = app_ref.clone();
+                    let run_ref = Arc::clone(&run_ref);
+                    Box::pin(async move {
+                        let spec = InstallSpec {
+                            version: version.clone(),
+                            loader: "vanilla".into(),
+                            loader_version: String::new(),
+                            dir_path: None,
+                            java_override: default_java,
+                            optifine_file: None,
+                        };
+                        let installed = installer::install_game(
+                            &spec,
+                            &data_root,
+                            &reuse_roots,
+                            prefer_mirror,
+                            threads,
+                            &job_handle,
+                        )
+                        .await?;
+                        let game_dir = data_root.join("instances").join(&inst_id);
+                        let _ = fs::create_dir_all(&game_dir);
+                        let _ = nbt::change_servers(
+                            &game_dir,
+                            &nbt::ServerChangeRequest {
+                                revision: "missing".into(),
+                                action: "add".into(),
+                                index: None,
+                                direction: None,
+                                name: Some(srv_name.clone()),
+                                address: Some(address.clone()),
+                                icon: None,
+                                resources: Some("ask".into()),
+                            },
+                        );
+                        {
+                            let mut g = state_ref.lock().map_err(|_| "状态锁异常".to_string())?;
+                            g.stored.instances.push(InstanceRecord {
+                                id: inst_id.clone(),
+                                name: srv_name,
+                                version,
+                                loader: "vanilla".into(),
+                                loader_version: String::new(),
+                                version_id: installed.profile,
+                                directory: game_dir.to_string_lossy().to_string(),
+                                mc_root: data_root.join("runtime").to_string_lossy().to_string(),
+                                java: None,
+                                memory: None,
+                                isolation: Some(true),
+                                jvm: None,
+                                game_args: None,
+                                join_server: Some(address),
+                                played: None,
+                                playtime_ms: 0,
+                                external: false,
+                                dir_id: None,
+                                dir_label: None,
+                            });
+                            g.stored.selected = Some(inst_id.clone());
+                            g.sequence += 1;
+                            let _ = g.save();
+                        }
+                        push_snapshot(&app_ref, &state_ref, &run_ref);
+                        Ok(Some(inst_id))
+                    })
+                }),
+            );
+            Ok(Value::String(task_id))
+        }
+
+        // Graceful stubs for M4–M5 modules (skins, news, toolbox, updater)
         "cachedNews" | "refreshNews" => Ok(json!({ "items": [], "error": "" })),
-        "skinList" => Ok(json!({ "skins": [], "active": null })),
-        "serverOverview" => Ok(json!({ "servers": [], "revision": "missing" })),
-        "recentPlay" => Ok(Value::Null),
+        "skinList" => Ok(json!([])),
         "licenses" => Ok(json!({ "text": "PIZZA Launcher (Tauri v2 Native Build)" })),
         "update" => Ok(json!({
             "configured": true,
@@ -2182,7 +3096,7 @@ async fn launcher_call(
             "version": APP_VERSION,
             "url": "https://github.com/yyy1441drq1/MyMCLauncher/releases/latest"
         })),
-        _ => Err(format!("该功能将在后续里程碑（M3–M5）迁移：{action}")),
+        _ => Err(format!("该功能将在后续里程碑（M4–M5）迁移：{action}")),
     }
 }
 
