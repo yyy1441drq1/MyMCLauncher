@@ -237,6 +237,13 @@ export interface InstalledDepStatus {
   version: string
   file: string
 }
+export interface DepVersionPickerState {
+  key: string
+  loading: boolean
+  error: string
+  versions: ResourceVersion[]
+  requestId: number
+}
 export interface CatalogueDrawerState {
   key: string
   project: ResourceProject
@@ -249,6 +256,7 @@ export interface CatalogueDrawerState {
   versions: ResourceVersion[]
   dependencies: ResourceProject[]
   depInstalled: Record<string, InstalledDepStatus> | null
+  depPicker: DepVersionPickerState | null
   depsLoading: boolean
   versionSource: ResourceProject
   loading: boolean

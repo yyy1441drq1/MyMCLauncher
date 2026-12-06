@@ -3481,6 +3481,25 @@ button.cd-install-loader-btn.primary:enabled:active {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.cd-dep-wrap {
+  display: grid;
+  gap: 6px;
+}
+.cd-dep-picker {
+  padding: 6px 8px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--divider);
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+}
+.cd-dep-picker-list {
+  display: grid;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.cd-dep-picker-empty {
+  padding: 6px 4px;
+}
 .instance-vanilla-banner {
   display: flex;
   flex-wrap: wrap;

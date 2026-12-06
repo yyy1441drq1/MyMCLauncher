@@ -1114,6 +1114,21 @@ pub async fn install_resource(
     })
     .await?;
 
+    if let Some(old_name) = params.get("replaceFile").and_then(|v| v.as_str()) {
+        let trimmed = old_name.trim();
+        if !trimmed.is_empty()
+            && !trimmed.contains('/')
+            && !trimmed.contains('\\')
+            && !trimmed.contains("..")
+            && !trimmed.eq_ignore_ascii_case(safe_name)
+        {
+            let old_path = target_dir.join(trimmed);
+            if old_path.is_file() {
+                let _ = crate::toolbox::trash_path(&old_path);
+            }
+        }
+    }
+
     job.report_percent("资源安装完成", 100, 0, Some(0));
     Ok(())
 }

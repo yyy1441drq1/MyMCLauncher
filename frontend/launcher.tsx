@@ -2238,6 +2238,7 @@ async function loadCatalogueDrawer(entry: CatalogueEntry, type: ResourceType, ex
   drawer.versions = []
   drawer.dependencies = []
   drawer.depInstalled = null
+  drawer.depPicker = null
   drawer.depsLoading = false
   if (type === 'datapack' && instance) {
     drawer.worldsLoading = true
@@ -2931,6 +2932,7 @@ const actions: Record<string, Action> = {
       versions: [],
       dependencies: [],
       depInstalled: null,
+      depPicker: null,
       depsLoading: false,
       versionSource: defaultSource,
       loading: true,
@@ -3002,10 +3004,71 @@ const actions: Record<string, Action> = {
     })
     notify(type === 'modpack' ? `已将整合包「${drawer.project.title}」加入下载任务` : `已将「${drawer.project.title}」加入下载任务`)
   },
-  'download-drawer-dependency': async ({ id, platform, type: depType }, button) => {
+  'enable-drawer-dependency': async ({ id, platform, type: depType, file }, button) => {
+    const tab = catalogueTabs.get(ui.route)
+    const drawer = tab?.entry.drawer
+    if (!drawer || !id || !file) return
+    const dep = drawer.dependencies.find((item) => item.id === id && item.platform === platform)
+    const targetType = (depType && Object.hasOwn(resourceNames, depType) ? depType : 'mod') as ResourceType
+    if (button) button.disabled = true
+    try {
+      await apiCall('enableFile', { id: drawer.instanceId, type: targetType, name: file, enabled: true })
+      notify(`已启用前置「${dep?.title || file}」`)
+      refreshDrawerDepStatus(tab.entry)
+    } finally {
+      if (button && button.isConnected) button.disabled = false
+    }
+  },
+  'toggle-dep-versions': async ({ id, platform, type: depType }) => {
     const tab = catalogueTabs.get(ui.route)
     const drawer = tab?.entry.drawer
     if (!drawer || !id || (platform !== 'modrinth' && platform !== 'curseforge')) return
+    const depKey = platform + ':' + id
+    if (drawer.depPicker?.key === depKey) {
+      drawer.depPicker = null
+      updateCatalogueWindow(tab.entry)
+      return
+    }
+    const targetType = (depType && Object.hasOwn(resourceNames, depType) ? depType : 'mod') as ResourceType
+    const instance = state.instances.find((item) => item.id === drawer.instanceId)
+    if (!instance) throw Error('请先安装一个游戏实例')
+    if (targetType === 'mod' && instance.loader === 'vanilla') {
+      throw Error(`实例「${instance.name}」未安装模组加载器`)
+    }
+    const reqId = (drawer.depPicker?.requestId || 0) + 1
+    const picker = {
+      key: depKey,
+      loading: true,
+      error: '',
+      versions: [] as ResourceVersion[],
+      requestId: reqId,
+    }
+    drawer.depPicker = picker
+    updateCatalogueWindow(tab.entry)
+    try {
+      const versions = await apiCall('projectVersions', {
+        id,
+        platform,
+        type: targetType,
+        version: instance.version,
+        loader: instance.loader,
+      })
+      if (tab.entry.drawer !== drawer || drawer.depPicker !== picker) return
+      picker.versions = versions
+      picker.loading = false
+      updateCatalogueWindow(tab.entry)
+    } catch (error) {
+      if (tab.entry.drawer !== drawer || drawer.depPicker !== picker) return
+      picker.error = errorMessage(error)
+      picker.loading = false
+      updateCatalogueWindow(tab.entry)
+    }
+  },
+  'download-drawer-dependency': async ({ id, platform, type: depType, versionId }, button) => {
+    const tab = catalogueTabs.get(ui.route)
+    const drawer = tab?.entry.drawer
+    if (!drawer || !id || (platform !== 'modrinth' && platform !== 'curseforge')) return
+    const depKey = platform + ':' + id
     const dep = drawer.dependencies.find((item) => item.id === id && item.platform === platform)
     const targetType = (depType && Object.hasOwn(resourceNames, depType) ? depType : 'mod') as ResourceType
     const instance = state.instances.find((item) => item.id === drawer.instanceId)
@@ -3015,29 +3078,26 @@ const actions: Record<string, Action> = {
       throw Error(`实例「${instance.name}」未安装模组加载器`)
     }
     if (targetType === 'datapack' && !drawer.worldId) throw Error('请先选择目标存档')
+    if (!versionId) throw Error('请先选择要下载的版本')
+    const depStatus = drawer.depInstalled?.[depKey]
+    const replaceFile = depStatus?.installed && depStatus.file ? depStatus.file : ''
     if (button) button.disabled = true
     try {
-      const versions = await apiCall('projectVersions', {
-        id,
-        platform,
-        type: targetType,
-        version: instance.version,
-        loader: instance.loader,
-      })
-      const chosen = versions.find((row) => row.downloadable)
-      if (!chosen) {
-        throw Error(`未找到 ${dep?.title || id} 支持 Minecraft ${instance.version} 的可下载版本`)
-      }
       await apiCall('downloadProject', {
         name: dep?.title || id,
         id,
         platform,
         type: targetType,
-        versionId: chosen.id,
+        versionId,
         instance: instance.id,
         ...(targetType === 'datapack' ? { world: drawer.worldId } : {}),
+        ...(replaceFile ? { replaceFile } : {}),
       })
-      notify(`已将前置「${dep?.title || id}」加入下载任务`)
+      notify(
+        replaceFile
+          ? `已将前置「${dep?.title || id}」加入下载任务（完成后自动替换旧文件）`
+          : `已将前置「${dep?.title || id}」加入下载任务`,
+      )
     } finally {
       if (button && button.isConnected) button.disabled = false
     }

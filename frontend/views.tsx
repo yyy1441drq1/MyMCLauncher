@@ -2119,117 +2119,250 @@ function renderCatalogueDrawer(
                     const depStatus = drawer.depInstalled?.[depKey]
                     const isInstalledEnabled = Boolean(depStatus?.installed && depStatus.enabled)
                     const isInstalledDisabled = Boolean(depStatus?.installed && !depStatus.enabled)
+                    const isPickerOpen = drawer.depPicker?.key === depKey
+                    const installedVerNorm = (depStatus?.version || '').trim().replace(/^v/i, '').toLowerCase()
                     const depTags = (dep.tags || [])
                       .filter((tag) => !Object.hasOwn(catalogueLoaders, tag))
                       .map((tag) => categoryNames[tag] || tag)
                       .filter((tag, i, list) => Boolean(tag) && list.indexOf(tag) === i)
                       .slice(0, 2)
                     return (
-                      <div key={depKey} class="cd-dep-card">
-                        <span
-                          class="download-thumb catalogue-thumb cd-dep-thumb"
-                          aria-hidden="true"
-                          {...attr({ 'data-art-url': dep.icon || undefined })}
-                        >
-                          {outlineIcon(depType)}
-                        </span>
-                        <div class="cd-dep-copy">
-                          <div class="download-title-row">
-                            <strong class="cd-dep-title">{text(dep.title)}</strong>
-                            {dep.rawTitle ? <span class="download-subtitle">{text(dep.rawTitle)}</span> : null}
-                            {targetInstance && drawer.depInstalled ? (
-                              isInstalledEnabled ? (
-                                <span
-                                  class="cd-dep-status is-installed"
-                                  title={depStatus?.file ? `已安装：${depStatus.file}` : '当前实例已安装此前置'}
-                                >
-                                  <span>已安装</span>
-                                  {depStatus?.version ? (
-                                    <span class="cd-dep-status-ver">
-                                      {depStatus.version.startsWith('v') ? depStatus.version : 'v' + depStatus.version}
-                                    </span>
-                                  ) : null}
+                      <div key={depKey} class={isPickerOpen ? 'cd-dep-wrap is-picker-open' : 'cd-dep-wrap'}>
+                        <div class="cd-dep-card">
+                          <span
+                            class="download-thumb catalogue-thumb cd-dep-thumb"
+                            aria-hidden="true"
+                            {...attr({ 'data-art-url': dep.icon || undefined })}
+                          >
+                            {outlineIcon(depType)}
+                          </span>
+                          <div class="cd-dep-copy">
+                            <div class="download-title-row">
+                              <strong class="cd-dep-title">{text(dep.title)}</strong>
+                              {dep.rawTitle ? <span class="download-subtitle">{text(dep.rawTitle)}</span> : null}
+                              {targetInstance && drawer.depInstalled ? (
+                                isInstalledEnabled ? (
+                                  <span
+                                    class="cd-dep-status is-installed"
+                                    title={depStatus?.file ? `已安装：${depStatus.file}` : '当前实例已安装此前置'}
+                                  >
+                                    <span>已安装</span>
+                                    {depStatus?.version ? (
+                                      <span class="cd-dep-status-ver">
+                                        {depStatus.version.startsWith('v') ? depStatus.version : 'v' + depStatus.version}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                ) : isInstalledDisabled ? (
+                                  <span
+                                    class="cd-dep-status is-disabled"
+                                    title={depStatus?.file ? `已禁用：${depStatus.file}` : '当前实例中此前置已禁用'}
+                                  >
+                                    <span>已禁用</span>
+                                    {depStatus?.version ? (
+                                      <span class="cd-dep-status-ver">
+                                        {depStatus.version.startsWith('v') ? depStatus.version : 'v' + depStatus.version}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                ) : (
+                                  <span class="cd-dep-status is-missing">未安装</span>
+                                )
+                              ) : null}
+                            </div>
+                            <div class="project-description">
+                              {depTags.length ? (
+                                <span class="project-tags">
+                                  {depTags.map((tag) => (
+                                    <span class="project-tag">{text(tag)}</span>
+                                  ))}
                                 </span>
-                              ) : isInstalledDisabled ? (
-                                <span
-                                  class="cd-dep-status is-disabled"
-                                  title={depStatus?.file ? `已禁用：${depStatus.file}` : '当前实例中此前置已禁用'}
-                                >
-                                  <span>已禁用</span>
-                                  {depStatus?.version ? (
-                                    <span class="cd-dep-status-ver">
-                                      {depStatus.version.startsWith('v') ? depStatus.version : 'v' + depStatus.version}
-                                    </span>
-                                  ) : null}
-                                </span>
-                              ) : (
-                                <span class="cd-dep-status is-missing">未安装</span>
-                              )
-                            ) : null}
-                          </div>
-                          <div class="project-description">
-                            {depTags.length ? (
-                              <span class="project-tags">
-                                {depTags.map((tag) => (
-                                  <span class="project-tag">{text(tag)}</span>
-                                ))}
+                              ) : null}
+                              <span class="ellipsis" title={text(dep.description)}>
+                                {text(dep.description)}
                               </span>
-                            ) : null}
-                            <span class="ellipsis" title={text(dep.description)}>
-                              {text(dep.description)}
-                            </span>
+                            </div>
+                            <div class="cd-dep-meta">
+                              {dep.downloads !== undefined && Number.isFinite(dep.downloads) ? (
+                                <span>↓ {compactNumber.format(dep.downloads)}</span>
+                              ) : null}
+                              <span>{text(dep.source)}</span>
+                            </div>
                           </div>
-                          <div class="cd-dep-meta">
-                            {dep.downloads !== undefined && Number.isFinite(dep.downloads) ? (
-                              <span>↓ {compactNumber.format(dep.downloads)}</span>
+                          <div class="cd-dep-links">
+                            {dep.platform === 'modrinth' || dep.slug ? (
+                              <button
+                                type="button"
+                                class="secondary cd-mini-btn"
+                                data-action="open-project-page"
+                                data-platform={dep.platform}
+                                data-type={depType}
+                                data-slug={dep.slug || ''}
+                                data-id={dep.id}
+                                title={`打开 ${dep.source} 页面`}
+                              >
+                                {dep.source} ↗
+                              </button>
                             ) : null}
-                            <span>{text(dep.source)}</span>
+                            {dep.wikiUrl ? (
+                              <button
+                                type="button"
+                                class="secondary cd-mini-btn is-wiki"
+                                data-action="open-wiki"
+                                data-url={dep.wikiUrl}
+                                title="在浏览器打开 MC 百科词条"
+                              >
+                                MC 百科 ↗
+                              </button>
+                            ) : null}
+                            {targetInstance && isInstalledDisabled && depStatus?.file ? (
+                              <button
+                                type="button"
+                                class="primary cd-dl-btn"
+                                data-action="enable-drawer-dependency"
+                                data-id={dep.id}
+                                data-platform={dep.platform}
+                                data-type={depType}
+                                data-file={depStatus.file}
+                                title={`重新启用 ${depStatus.file}`}
+                              >
+                                启用
+                              </button>
+                            ) : null}
+                            {targetInstance ? (
+                              <button
+                                type="button"
+                                class={
+                                  isPickerOpen || isInstalledEnabled || isInstalledDisabled
+                                    ? 'secondary cd-dl-btn'
+                                    : 'primary cd-dl-btn'
+                                }
+                                data-action="toggle-dep-versions"
+                                data-id={dep.id}
+                                data-platform={dep.platform}
+                                data-type={depType}
+                                aria-expanded={isPickerOpen}
+                                title={
+                                  isPickerOpen
+                                    ? '收起版本列表'
+                                    : isInstalledEnabled || isInstalledDisabled
+                                      ? `选择「${dep.title}」版本替换当前文件`
+                                      : `选择「${dep.title}」要安装的版本`
+                                }
+                              >
+                                {isPickerOpen ? '收起' : isInstalledEnabled || isInstalledDisabled ? '选择版本' : '选择版本'}
+                              </button>
+                            ) : null}
                           </div>
                         </div>
-                        <div class="cd-dep-links">
-                          {dep.platform === 'modrinth' || dep.slug ? (
-                            <button
-                              type="button"
-                              class="secondary cd-mini-btn"
-                              data-action="open-project-page"
-                              data-platform={dep.platform}
-                              data-type={depType}
-                              data-slug={dep.slug || ''}
-                              data-id={dep.id}
-                              title={`打开 ${dep.source} 页面`}
-                            >
-                              {dep.source} ↗
-                            </button>
-                          ) : null}
-                          {dep.wikiUrl ? (
-                            <button
-                              type="button"
-                              class="secondary cd-mini-btn is-wiki"
-                              data-action="open-wiki"
-                              data-url={dep.wikiUrl}
-                              title="在浏览器打开 MC 百科词条"
-                            >
-                              MC 百科 ↗
-                            </button>
-                          ) : null}
-                          {targetInstance ? (
-                            <button
-                              type="button"
-                              class={isInstalledEnabled ? 'secondary cd-dl-btn' : 'primary cd-dl-btn'}
-                              data-action="download-drawer-dependency"
-                              data-id={dep.id}
-                              data-platform={dep.platform}
-                              data-type={depType}
-                              title={
-                                isInstalledEnabled
-                                  ? `重新下载前置「${dep.title}」到 ${targetInstance.name}`
-                                  : `下载前置「${dep.title}」到 ${targetInstance.name}`
-                              }
-                            >
-                              {isInstalledEnabled ? '重装' : '下载'}
-                            </button>
-                          ) : null}
-                        </div>
+                        {isPickerOpen && drawer.depPicker ? (
+                          <div class="cd-dep-picker" role="region" aria-label={`${dep.title} 可用版本`}>
+                            {drawer.depPicker.loading ? (
+                              <div class="cd-deps-loading" role="status">
+                                {pixelLoader('正在查询兼容版本', true)}
+                                <span class="muted small">正在查询兼容版本…</span>
+                              </div>
+                            ) : drawer.depPicker.error ? (
+                              <div class="cd-dep-picker-empty">
+                                <span class="notice-error small">版本查询失败：{text(drawer.depPicker.error)}</span>
+                              </div>
+                            ) : !drawer.depPicker.versions.length ? (
+                              <div class="cd-dep-picker-empty">
+                                <span class="muted small">
+                                  没有找到支持 Minecraft {targetInstance?.version || game} 的兼容版本。
+                                </span>
+                              </div>
+                            ) : (
+                              <div class="cd-dep-picker-list" role="list">
+                                {(() => {
+                                  const sortedDepVersions = [...drawer.depPicker.versions].sort(
+                                    (a, b) => (Date.parse(b.updated || '') || 0) - (Date.parse(a.updated || '') || 0),
+                                  )
+                                  const latestRelId = sortedDepVersions.find((v) => v.type === 'release')?.id
+                                  const latestTestId = sortedDepVersions.find(
+                                    (v) => v.type === 'beta' || v.type === 'alpha',
+                                  )?.id
+                                  return sortedDepVersions.slice(0, 20).map((ver) => {
+                                    const isLatestRel = ver.id === latestRelId
+                                    const isLatestTest = !isLatestRel && ver.id === latestTestId
+                                    const [baseLabel, baseClass] = versionTypeLabels[ver.type] || ['正式', 'is-release']
+                                    const vLabel = isLatestRel ? '最新正式' : isLatestTest ? '最新测试' : baseLabel
+                                    const vClass = isLatestRel
+                                      ? 'is-release is-latest-release'
+                                      : isLatestTest
+                                        ? 'is-beta is-latest-test'
+                                        : baseClass
+                                    const verNumNorm = (ver.number || '').trim().replace(/^v/i, '').toLowerCase()
+                                    const isCurrentVer =
+                                      Boolean(installedVerNorm) &&
+                                      Boolean(verNumNorm) &&
+                                      (verNumNorm === installedVerNorm ||
+                                        verNumNorm.startsWith(installedVerNorm + '+') ||
+                                        installedVerNorm.startsWith(verNumNorm + '+') ||
+                                        (depStatus?.file || '').toLowerCase().includes(verNumNorm))
+                                    const verDateObj = new Date(ver.updated || NaN)
+                                    const verDate =
+                                      ver.updated && Number.isFinite(verDateObj.getTime())
+                                        ? catalogueDate.format(verDateObj)
+                                        : ''
+                                    const verLoaders = (ver.loaders || [])
+                                      .map((l) => catalogueLoaders[l] || l)
+                                      .filter((v, i, a) => a.indexOf(v) === i)
+                                      .slice(0, 3)
+                                      .join(' / ')
+                                    return (
+                                      <div key={ver.id} class="cd-version-row" role="listitem">
+                                        <div class="cd-version-main">
+                                          <span class={'cd-type-badge ' + vClass}>{vLabel}</span>
+                                          <strong class="cd-version-name" title={text(ver.name || ver.number)}>
+                                            {text(ver.number || ver.name)}
+                                          </strong>
+                                          {isCurrentVer ? (
+                                            <span class="cd-dep-status is-installed">当前</span>
+                                          ) : null}
+                                          <span class="cd-version-meta">
+                                            {verLoaders ? <span>{verLoaders}</span> : null}
+                                            {verDate ? <span>{verDate}</span> : null}
+                                            <span>{text(ver.source)}</span>
+                                          </span>
+                                        </div>
+                                        <div class="cd-version-action">
+                                          {ver.downloadable ? (
+                                            <button
+                                              type="button"
+                                              class={isCurrentVer ? 'secondary cd-dl-btn' : 'primary cd-dl-btn'}
+                                              data-action="download-drawer-dependency"
+                                              data-id={dep.id}
+                                              data-platform={dep.platform}
+                                              data-type={depType}
+                                              data-version-id={ver.id}
+                                            >
+                                              {isCurrentVer
+                                                ? '重装'
+                                                : isInstalledEnabled || isInstalledDisabled
+                                                  ? '替换'
+                                                  : '下载'}
+                                            </button>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              class="secondary cd-mini-btn"
+                                              data-action="open-project-file"
+                                              data-id={dep.id}
+                                              data-file-id={ver.id}
+                                            >
+                                              前往官网 ↗
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
+                                    )
+                                  })
+                                })()}
+                              </div>
+                            )}
+                          </div>
+                        ) : null}
                       </div>
                     )
                   })}
