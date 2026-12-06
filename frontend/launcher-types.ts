@@ -231,6 +231,12 @@ export type PackRelease = Pick<ResourceVersion, 'id' | 'number' | 'games' | 'loa
   changelog: string
   format: 'html' | 'markdown'
 }
+export interface InstalledDepStatus {
+  installed: boolean
+  enabled: boolean
+  version: string
+  file: string
+}
 export interface CatalogueDrawerState {
   key: string
   project: ResourceProject
@@ -242,6 +248,7 @@ export interface CatalogueDrawerState {
   worldsError: string
   versions: ResourceVersion[]
   dependencies: ResourceProject[]
+  depInstalled: Record<string, InstalledDepStatus> | null
   depsLoading: boolean
   versionSource: ResourceProject
   loading: boolean
@@ -354,6 +361,7 @@ interface LauncherResults {
   projectSearch: { results: ResourceProject[]; total: number; consumed: number }
   projectVersions: ResourceVersion[]
   projectDependencies: ResourceProject[]
+  checkInstalledDeps: Record<string, InstalledDepStatus>
   projectAlternate: ResourceProject | null
   projectAlternates: Record<string, ResourceProject>
   projectIcon: string

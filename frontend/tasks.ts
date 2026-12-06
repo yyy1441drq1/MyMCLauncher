@@ -9,6 +9,7 @@ type TaskStatus = keyof typeof taskLabels
 
 export interface Task {
   id: string
+  key?: string
   name: string
   status: TaskStatus
   detail: string

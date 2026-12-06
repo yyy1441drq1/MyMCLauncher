@@ -2050,6 +2050,14 @@ async fn launcher_call(
                             &job_handle,
                         )
                         .await?;
+                        if inst.external && !inst.mc_root.is_empty() {
+                            installer::merge_loader_profile_in_place(
+                                Path::new(&inst.mc_root),
+                                &inst.version_id,
+                                &installed.profile,
+                                &inst.version,
+                            )?;
+                        }
                         {
                             let mut g = state_ref.lock().map_err(|_| "状态锁异常".to_string())?;
                             if let Some(row) = g.stored.instances.iter_mut().find(|i| i.id == inst.id)
@@ -2263,6 +2271,28 @@ async fn launcher_call(
                 .map(|g| g.stored.settings.source == "mirror")
                 .unwrap_or(false);
             content::project_dependencies(&data, prefer_mirror).await
+        }
+        "checkInstalledDeps" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            let deps: Vec<content::DepCheckInput> = data
+                .get("deps")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            if deps.is_empty() {
+                return Ok(json!({}));
+            }
+            let game_dir = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.find_instance(id).ok_or("找不到指定实例")?;
+                PathBuf::from(inst.directory)
+            };
+            let found = tokio::task::spawn_blocking(move || {
+                content::check_installed_deps(&game_dir, &deps)
+            })
+            .await
+            .map_err(|e| format!("检测前置资源失败: {e}"))?;
+            Ok(serde_json::to_value(found).unwrap_or(json!({})))
         }
         "projectAlternate" => Ok(Value::Null),
         "projectAlternates" => Ok(json!({})),

@@ -39,6 +39,8 @@ pub struct JobPackMeta {
 #[serde(rename_all = "camelCase")]
 pub struct JobView {
     pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
     pub name: String,
     pub status: String, // queued | running | paused | pausing | cancelling | done | failed | cancelled
     pub detail: String,
@@ -324,6 +326,7 @@ impl JobManager {
                 JobEntry {
                     view: JobView {
                         id: id.clone(),
+                        key: key.clone(),
                         name,
                         status: "queued".into(),
                         detail: String::new(),

@@ -1799,9 +1799,187 @@ pub async fn verify_instance(
     Ok((repaired_files + repaired_assets, kept))
 }
 
+/// Merge a newly installed loader profile JSON (e.g. `fabric-loader-0.20.1-26.1.2`)
+/// directly into an existing external version folder (`versions/<target_id>/<target_id>.json`)
+/// so the instance keeps its original folder name, display name, saves, and mods.
+pub fn merge_loader_profile_in_place(
+    mc_root: &Path,
+    target_id: &str,
+    loader_profile_id: &str,
+    mc_version: &str,
+) -> Result<(), String> {
+    if target_id.trim().is_empty()
+        || loader_profile_id.trim().is_empty()
+        || target_id == loader_profile_id
+    {
+        return Ok(());
+    }
+
+    let versions_dir = mc_root.join("versions");
+    let target_dir = versions_dir.join(target_id);
+    let target_json_path = target_dir.join(format!("{target_id}.json"));
+    let loader_dir = versions_dir.join(loader_profile_id);
+    let loader_json_path = loader_dir.join(format!("{loader_profile_id}.json"));
+
+    let loader_raw = fs::read_to_string(&loader_json_path)
+        .map_err(|e| format!("读取加载器配置失败: {e}"))?;
+    let loader_val: Value =
+        serde_json::from_str(&loader_raw).map_err(|e| format!("解析加载器配置失败: {e}"))?;
+
+    let mut base_val: Value = if let Ok(raw) = fs::read_to_string(&target_json_path) {
+        serde_json::from_str(&raw).map_err(|e| format!("解析原实例配置失败: {e}"))?
+    } else {
+        let fallback_path = versions_dir
+            .join(mc_version)
+            .join(format!("{mc_version}.json"));
+        let raw = fs::read_to_string(&fallback_path)
+            .map_err(|e| format!("读取基础版本配置失败: {e}"))?;
+        serde_json::from_str(&raw).map_err(|e| format!("解析基础版本配置失败: {e}"))?
+    };
+
+    let base_obj = base_val
+        .as_object_mut()
+        .ok_or_else(|| "原实例配置格式无效".to_string())?;
+    let loader_obj = loader_val
+        .as_object()
+        .ok_or_else(|| "加载器配置格式无效".to_string())?;
+
+    // Preserve the original instance folder identity & base MC version
+    base_obj.insert("id".into(), Value::String(target_id.to_string()));
+    base_obj.insert("clientVersion".into(), Value::String(mc_version.to_string()));
+    base_obj.remove("inheritsFrom");
+    if target_dir.join(format!("{target_id}.jar")).is_file() {
+        base_obj.insert("jar".into(), Value::String(target_id.to_string()));
+    } else if !mc_version.is_empty() {
+        base_obj.insert("jar".into(), Value::String(mc_version.to_string()));
+    }
+
+    if let Some(mc) = loader_obj.get("mainClass").and_then(|v| v.as_str()) {
+        if !mc.trim().is_empty() {
+            base_obj.insert("mainClass".into(), Value::String(mc.to_string()));
+        }
+    }
+
+    if let Some(legacy_args) = loader_obj
+        .get("minecraftArguments")
+        .and_then(|v| v.as_str())
+    {
+        if !legacy_args.trim().is_empty() {
+            base_obj.insert(
+                "minecraftArguments".into(),
+                Value::String(legacy_args.to_string()),
+            );
+        }
+    }
+
+    // Merge modern arguments.{game, jvm}
+    if let Some(loader_args) = loader_obj.get("arguments").and_then(|v| v.as_object()) {
+        let base_args_val = base_obj
+            .entry("arguments".to_string())
+            .or_insert_with(|| json!({}));
+        if let Some(base_args) = base_args_val.as_object_mut() {
+            for (k, v) in loader_args {
+                if let Some(add_arr) = v.as_array() {
+                    let entry = base_args
+                        .entry(k.clone())
+                        .or_insert_with(|| Value::Array(Vec::new()));
+                    if let Some(existing) = entry.as_array_mut() {
+                        for item in add_arr {
+                            if !existing.contains(item) {
+                                existing.push(item.clone());
+                            }
+                        }
+                    } else {
+                        *entry = Value::Array(add_arr.clone());
+                    }
+                } else {
+                    base_args.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+
+    // Merge libraries: loader libraries first so patched/loader classes take precedence
+    if let Some(loader_libs) = loader_obj.get("libraries").and_then(|v| v.as_array()) {
+        let mut merged: Vec<Value> = Vec::new();
+        let mut seen_names: HashSet<String> = HashSet::new();
+        for lib in loader_libs {
+            if let Some(name) = lib.get("name").and_then(|v| v.as_str()) {
+                if seen_names.insert(name.to_string()) {
+                    merged.push(lib.clone());
+                }
+            } else {
+                merged.push(lib.clone());
+            }
+        }
+        if let Some(base_libs) = base_obj.get("libraries").and_then(|v| v.as_array()) {
+            for lib in base_libs {
+                if let Some(name) = lib.get("name").and_then(|v| v.as_str()) {
+                    if seen_names.insert(name.to_string()) {
+                        merged.push(lib.clone());
+                    }
+                } else {
+                    merged.push(lib.clone());
+                }
+            }
+        }
+        base_obj.insert("libraries".into(), Value::Array(merged));
+    }
+
+    write_version_json(mc_root, target_id, &base_val)?;
+    let _ = fs::remove_dir_all(&loader_dir);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merges_loader_profile_in_place_without_renaming_instance() {
+        let tmp = std::env::temp_dir().join(format!("pizza-merge-{}", uuid::Uuid::new_v4()));
+        let orig_dir = tmp.join("versions").join("我的原版");
+        let loader_dir = tmp.join("versions").join("fabric-loader-0.20.1-26.1.2");
+        fs::create_dir_all(&orig_dir).unwrap();
+        fs::create_dir_all(&loader_dir).unwrap();
+        fs::write(orig_dir.join("我的原版.jar"), b"fakejar").unwrap();
+        fs::write(
+            orig_dir.join("我的原版.json"),
+            serde_json::to_string_pretty(&json!({
+                "id": "我的原版",
+                "mainClass": "net.minecraft.client.main.Main",
+                "arguments": { "game": ["--demo"], "jvm": ["-Xms1G"] },
+                "libraries": [{ "name": "org.slf4j:slf4j-api:2.0.17" }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            loader_dir.join("fabric-loader-0.20.1-26.1.2.json"),
+            serde_json::to_string_pretty(&json!({
+                "id": "fabric-loader-0.20.1-26.1.2",
+                "inheritsFrom": "26.1.2",
+                "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+                "arguments": { "jvm": ["-DFabricMcEmu=net.minecraft.client.main.Main"] },
+                "libraries": [{ "name": "net.fabricmc:fabric-loader:0.20.1" }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        merge_loader_profile_in_place(&tmp, "我的原版", "fabric-loader-0.20.1-26.1.2", "26.1.2")
+            .unwrap();
+
+        assert!(!loader_dir.exists(), "temporary loader folder should be cleaned up");
+        let scanned = crate::game_dirs::scan_root(&tmp);
+        assert_eq!(scanned.len(), 1);
+        assert_eq!(scanned[0].name, "我的原版");
+        assert_eq!(scanned[0].version, "26.1.2");
+        assert_eq!(scanned[0].loader, "fabric");
+        assert_eq!(scanned[0].loader_version, "0.20.1");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn maps_bmclapi_mirror_urls_correctly() {

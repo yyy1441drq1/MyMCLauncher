@@ -2192,6 +2192,31 @@ function centerExpandedCatalogueItem() {
   })
 }
 
+function refreshDrawerDepStatus(entry: CatalogueEntry, token?: number) {
+  const drawer = entry.drawer
+  if (!drawer || !drawer.instanceId || !drawer.dependencies.length) return
+  const requestId = token ?? drawer.requestId
+  const payload = {
+    id: drawer.instanceId,
+    deps: drawer.dependencies.map((dep) => ({
+      key: dep.platform + ':' + dep.id,
+      slug: dep.slug || '',
+      title: dep.title || '',
+      rawTitle: dep.rawTitle || '',
+      type: dep.type || 'mod',
+    })),
+  }
+  void apiCall('checkInstalledDeps', payload)
+    .then((found) => {
+      if (entry.drawer !== drawer || drawer.requestId !== requestId) return
+      drawer.depInstalled = found
+      if (catalogueTabs.get(ui.route)?.entry === entry) {
+        updateCatalogueWindow(entry)
+      }
+    })
+    .catch(() => {})
+}
+
 async function loadCatalogueDrawer(entry: CatalogueEntry, type: ResourceType, explicitPlatform = false) {
   const drawer = entry.drawer
   if (!drawer) return
@@ -2212,6 +2237,7 @@ async function loadCatalogueDrawer(entry: CatalogueEntry, type: ResourceType, ex
   drawer.error = ''
   drawer.versions = []
   drawer.dependencies = []
+  drawer.depInstalled = null
   drawer.depsLoading = false
   if (type === 'datapack' && instance) {
     drawer.worldsLoading = true
@@ -2299,6 +2325,7 @@ async function loadCatalogueDrawer(entry: CatalogueEntry, type: ResourceType, ex
           drawer.dependencies = deps
           drawer.depsLoading = false
           sync()
+          refreshDrawerDepStatus(entry, token)
         })
         .catch(() => {
           if (drawer.requestId !== token) return
@@ -2903,6 +2930,7 @@ const actions: Record<string, Action> = {
       worldsError: '',
       versions: [],
       dependencies: [],
+      depInstalled: null,
       depsLoading: false,
       versionSource: defaultSource,
       loading: true,
@@ -3458,11 +3486,32 @@ function applySnapshot(next: LauncherState) {
   } else renderTasksBadge()
   const activeTab = catalogueTabs.get(ui.route)
   const activeDrawer = activeTab?.entry.drawer
-  if (activeDrawer && activeDrawer.instanceId && previous) {
-    const prevInst = previous.instances.find((item) => item.id === activeDrawer.instanceId)
-    const nextInst = next.instances.find((item) => item.id === activeDrawer.instanceId)
-    if (prevInst && nextInst && (prevInst.loader !== nextInst.loader || prevInst.version !== nextInst.version)) {
-      void loadCatalogueDrawer(activeTab.entry, ui.route.slice(9) as ResourceType)
+  if (previous) {
+    const newlyCompletedDownload = next.jobs.some((job) => {
+      if (job.status !== 'done') return false
+      const prevJob = previous.jobs.find((p) => p.id === job.id)
+      return !prevJob || prevJob.status !== 'done'
+    })
+    for (const [route, tab] of catalogueTabs) {
+      const dr = tab.entry.drawer
+      if (!dr || !dr.instanceId) continue
+      const prevInst = previous.instances.find((item) => item.id === dr.instanceId)
+      const nextInst = next.instances.find((item) => item.id === dr.instanceId)
+      if (prevInst && nextInst && (prevInst.loader !== nextInst.loader || prevInst.version !== nextInst.version)) {
+        void loadCatalogueDrawer(tab.entry, route.slice(9) as ResourceType)
+        continue
+      }
+      if (newlyCompletedDownload && dr.dependencies.length) {
+        refreshDrawerDepStatus(tab.entry)
+      }
+    }
+    if (activeDrawer && activeDrawer.instanceId && activeTab) {
+      const loaderKey = 'repair/' + activeDrawer.instanceId
+      const prevInstalling = previous.jobs.some((j) => j.key === loaderKey && taskActive(j))
+      const nextInstalling = next.jobs.some((j) => j.key === loaderKey && taskActive(j))
+      if (prevInstalling !== nextInstalling) {
+        updateCatalogueWindow(activeTab.entry)
+      }
     }
   }
   if (accountsChanged || loginChanged) {

@@ -5,7 +5,7 @@ use crate::installer::{self, InstallSpec};
 use crate::jobs::JobHandle;
 use base64::Engine;
 use flate2::read::GzDecoder;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -1888,8 +1888,23 @@ pub fn read_mod_jar_metadata(jar_path: &Path) -> Vec<Value> {
                 let name = v.get("name").and_then(|x| x.as_str()).unwrap_or(id);
                 let version = v.get("version").and_then(|x| x.as_str()).unwrap_or("");
                 let desc = v.get("description").and_then(|x| x.as_str()).unwrap_or("");
+                let provides: Vec<String> = v
+                    .get("provides")
+                    .and_then(|x| x.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|p| p.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 if !id.is_empty() || !name.is_empty() {
-                    return vec![json!({ "id": id, "name": name, "version": version, "description": desc })];
+                    return vec![json!({
+                        "id": id,
+                        "name": name,
+                        "version": version,
+                        "description": desc,
+                        "provides": provides
+                    })];
                 }
             }
         }
@@ -1912,53 +1927,104 @@ pub fn read_mod_jar_metadata(jar_path: &Path) -> Vec<Value> {
                         .and_then(|m| m.get("description"))
                         .and_then(|x| x.as_str())
                         .unwrap_or("");
-                    return vec![json!({ "id": id, "name": name, "version": ver, "description": desc })];
+                    let provides: Vec<String> = ql
+                        .get("provides")
+                        .and_then(|x| x.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|p| {
+                                    p.as_str()
+                                        .or_else(|| p.get("id").and_then(|i| i.as_str()))
+                                        .map(String::from)
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    return vec![json!({
+                        "id": id,
+                        "name": name,
+                        "version": ver,
+                        "description": desc,
+                        "provides": provides
+                    })];
                 }
             }
         }
     }
 
+    fn read_manifest_impl_version(archive: &mut zip::ZipArchive<File>) -> String {
+        if let Ok(mut mf) = archive.by_name("META-INF/MANIFEST.MF") {
+            let mut s = String::new();
+            if mf.read_to_string(&mut s).is_ok() {
+                for line in s.lines() {
+                    if let Some(rest) = line.strip_prefix("Implementation-Version:") {
+                        let v = rest.trim();
+                        if !v.is_empty() && !v.contains("${") {
+                            return v.to_string();
+                        }
+                    }
+                }
+            }
+        }
+        String::new()
+    }
+
     // 3. Forge / NeoForge: META-INF/neoforge.mods.toml or META-INF/mods.toml
     for toml_path in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
-        if let Ok(mut e) = archive.by_name(toml_path) {
+        let content_str = if let Ok(mut e) = archive.by_name(toml_path) {
             let mut s = String::new();
             if e.read_to_string(&mut s).is_ok() {
-                let mut id = String::new();
-                let mut name = String::new();
-                let mut version = String::new();
-                let mut in_mods = false;
-                for line in s.lines() {
-                    let t = line.trim();
-                    if t.starts_with("[[mods]]") {
-                        in_mods = true;
-                        continue;
+                Some(s)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(s) = content_str {
+            let mut id = String::new();
+            let mut name = String::new();
+            let mut version = String::new();
+            let mut in_mods = false;
+            for line in s.lines() {
+                let t = line.trim();
+                if t.starts_with("[[mods]]") {
+                    in_mods = true;
+                    continue;
+                }
+                if t.starts_with('[') && !t.starts_with("[[mods]]") {
+                    if in_mods && !id.is_empty() {
+                        break;
                     }
-                    if t.starts_with('[') && !t.starts_with("[[mods]]") {
-                        if in_mods && !id.is_empty() {
-                            break;
-                        }
-                        in_mods = false;
-                    }
-                    if !in_mods {
-                        continue;
-                    }
-                    if let Some((k, v)) = t.split_once('=') {
-                        let key = k.trim();
-                        let val = v.trim().trim_matches('"').trim_matches('\'');
-                        match key {
-                            "modId" if id.is_empty() => id = val.to_string(),
-                            "displayName" if name.is_empty() => name = val.to_string(),
-                            "version" if version.is_empty() => version = val.to_string(),
-                            _ => {}
-                        }
+                    in_mods = false;
+                }
+                if !in_mods {
+                    continue;
+                }
+                if let Some((k, v)) = t.split_once('=') {
+                    let key = k.trim();
+                    let val = v.trim().trim_matches('"').trim_matches('\'');
+                    match key {
+                        "modId" if id.is_empty() => id = val.to_string(),
+                        "displayName" if name.is_empty() => name = val.to_string(),
+                        "version" if version.is_empty() => version = val.to_string(),
+                        _ => {}
                     }
                 }
-                if !id.is_empty() || !name.is_empty() {
-                    if name.is_empty() {
-                        name = id.clone();
-                    }
-                    return vec![json!({ "id": id, "name": name, "version": version, "description": "" })];
+            }
+            if !id.is_empty() || !name.is_empty() {
+                if name.is_empty() {
+                    name = id.clone();
                 }
+                if version.is_empty() || version.contains("${") {
+                    let resolved = read_manifest_impl_version(&mut archive);
+                    if !resolved.is_empty() {
+                        version = resolved;
+                    } else if version.contains("${") {
+                        version.clear();
+                    }
+                }
+                return vec![json!({ "id": id, "name": name, "version": version, "description": "" })];
             }
         }
     }
@@ -2156,10 +2222,340 @@ pub fn delete_instance_file(game_dir: &Path, kind: &str, name: &str) -> Result<(
     crate::toolbox::trash_path(&current)
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DepCheckInput {
+    pub key: String,
+    #[serde(default)]
+    pub slug: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub raw_title: String,
+    #[serde(default)]
+    pub r#type: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledDepStatus {
+    pub installed: bool,
+    pub enabled: bool,
+    pub version: String,
+    pub file: String,
+}
+
+fn norm_mod_key(input: &str) -> String {
+    input
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn strip_mod_suffixes(norm: &str) -> String {
+    let mut s = norm.to_string();
+    for suf in [
+        "neoforge",
+        "fabric",
+        "forge",
+        "quilt",
+        "library",
+        "api",
+        "lib",
+        "mod",
+    ] {
+        if let Some(rest) = s.strip_suffix(suf) {
+            if rest.len() >= 3 {
+                s = rest.to_string();
+            }
+        }
+    }
+    s
+}
+
+fn strip_filename_ext(name: &str) -> String {
+    let mut base = name;
+    for ext in [".disabled", ".jar", ".zip"] {
+        if let Some(rest) = base.strip_suffix(ext) {
+            base = rest;
+        }
+    }
+    base.to_string()
+}
+
+fn split_filename_stem_and_version(name: &str) -> (String, String) {
+    let base = strip_filename_ext(name);
+    let bytes = base.as_bytes();
+    for i in 1..bytes.len() {
+        let sep = matches!(bytes[i - 1], b'-' | b'_' | b'+' | b' ');
+        let next_is_ver = bytes[i].is_ascii_digit()
+            || (bytes[i] == b'v' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit());
+        if sep && next_is_ver {
+            let stem = base[..i - 1].trim();
+            let ver = base[i..].trim().trim_start_matches(['v', 'V']);
+            return (stem.to_string(), ver.to_string());
+        }
+    }
+    (base, String::new())
+}
+
+struct ScannedFileRecord {
+    file: String,
+    enabled: bool,
+    version: String,
+    keys: Vec<String>,
+    stripped_keys: Vec<String>,
+}
+
+fn scan_installed_records(game_dir: &Path, kind: &str) -> Vec<ScannedFileRecord> {
+    let Ok(sub) = subfolder_for_type(kind) else {
+        return Vec::new();
+    };
+    let dir = game_dir.join(sub);
+    let Ok(files) = list_instance_files(game_dir, kind) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in files {
+        let path = dir.join(&item.name);
+        let (stem, fname_ver) = split_filename_stem_and_version(&item.name);
+        let mut keys = Vec::new();
+        let mut version = String::new();
+
+        if kind == "mod" {
+            let metas = read_mod_jar_metadata(&path);
+            for m in &metas {
+                if let Some(id) = m.get("id").and_then(|v| v.as_str()) {
+                    let k = norm_mod_key(id);
+                    if !k.is_empty() {
+                        keys.push(k);
+                    }
+                }
+                if let Some(name) = m.get("name").and_then(|v| v.as_str()) {
+                    let k = norm_mod_key(name);
+                    if !k.is_empty() {
+                        keys.push(k);
+                    }
+                }
+                if let Some(arr) = m.get("provides").and_then(|v| v.as_array()) {
+                    for p in arr {
+                        if let Some(ps) = p.as_str() {
+                            let k = norm_mod_key(ps);
+                            if !k.is_empty() {
+                                keys.push(k);
+                            }
+                        }
+                    }
+                }
+                if version.is_empty() {
+                    if let Some(ver) = m.get("version").and_then(|v| v.as_str()) {
+                        let clean = ver.trim();
+                        if !clean.is_empty() && !clean.contains("${") {
+                            version = clean.to_string();
+                        }
+                    }
+                }
+            }
+        }
+
+        let stem_key = norm_mod_key(&stem);
+        if !stem_key.is_empty() {
+            keys.push(stem_key);
+        }
+        if version.is_empty() {
+            version = fname_ver;
+        }
+        keys.sort();
+        keys.dedup();
+        let mut stripped_keys: Vec<String> = keys
+            .iter()
+            .map(|k| strip_mod_suffixes(k))
+            .filter(|k| k.len() >= 3)
+            .collect();
+        stripped_keys.sort();
+        stripped_keys.dedup();
+
+        out.push(ScannedFileRecord {
+            file: item.name,
+            enabled: item.enabled,
+            version,
+            keys,
+            stripped_keys,
+        });
+    }
+    out
+}
+
+pub fn check_installed_deps(
+    game_dir: &Path,
+    deps: &[DepCheckInput],
+) -> HashMap<String, InstalledDepStatus> {
+    let mut cache: HashMap<String, Vec<ScannedFileRecord>> = HashMap::new();
+    let mut result: HashMap<String, InstalledDepStatus> = HashMap::new();
+
+    for dep in deps {
+        let kind = match dep.r#type.as_str() {
+            "resourcepack" | "shader" => dep.r#type.as_str(),
+            _ => "mod",
+        };
+        let records = cache
+            .entry(kind.to_string())
+            .or_insert_with(|| scan_installed_records(game_dir, kind));
+
+        let mut want_keys: Vec<String> = Vec::new();
+        for raw in [&dep.slug, &dep.raw_title, &dep.title] {
+            let k = norm_mod_key(raw);
+            if k.len() >= 2 {
+                want_keys.push(k);
+            }
+        }
+        want_keys.sort();
+        want_keys.dedup();
+        let want_stripped: Vec<String> = want_keys
+            .iter()
+            .map(|k| strip_mod_suffixes(k))
+            .filter(|k| k.len() >= 3)
+            .collect();
+
+        let mut best: Option<(u8, &ScannedFileRecord)> = None;
+        for rec in records.iter() {
+            let mut score: u8 = 0;
+            if want_keys.iter().any(|w| rec.keys.iter().any(|r| r == w)) {
+                score = 3;
+            } else if want_stripped
+                .iter()
+                .any(|w| rec.stripped_keys.iter().any(|r| r == w))
+            {
+                score = 2;
+            } else if want_stripped.iter().any(|w| {
+                w.len() >= 6
+                    && rec
+                        .stripped_keys
+                        .iter()
+                        .any(|r| r.len() >= 6 && (r.starts_with(w) || w.starts_with(r)))
+            }) {
+                score = 1;
+            }
+            if score == 0 {
+                continue;
+            }
+            let replace = match best {
+                None => true,
+                Some((prev_score, prev_rec)) => {
+                    score > prev_score || (score == prev_score && rec.enabled && !prev_rec.enabled)
+                }
+            };
+            if replace {
+                best = Some((score, rec));
+            }
+        }
+
+        if let Some((_, rec)) = best {
+            result.insert(
+                dep.key.clone(),
+                InstalledDepStatus {
+                    installed: true,
+                    enabled: rec.enabled,
+                    version: rec.version.clone(),
+                    file: rec.file.clone(),
+                },
+            );
+        }
+    }
+
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn checks_installed_dependencies_and_extracts_versions() {
+        let tmp = std::env::temp_dir().join(format!("pizza-deps-{}", uuid::Uuid::new_v4()));
+        let mods = tmp.join("mods");
+        fs::create_dir_all(&mods).unwrap();
+
+        // 1. Fabric mod with provides + version
+        {
+            let f = File::create(mods.join("fabric-api-0.115.0+1.21.1.jar")).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("fabric.mod.json", opts).unwrap();
+            z.write_all(br#"{"id":"fabric-api","name":"Fabric API","version":"0.115.0+1.21.1","provides":["fabric"]}"#)
+                .unwrap();
+            z.finish().unwrap();
+        }
+
+        // 2. NeoForge mod with ${file.jarVersion} resolved from MANIFEST.MF
+        {
+            let f = File::create(mods.join("sodium-neoforge-0.6.13.jar")).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("META-INF/neoforge.mods.toml", opts).unwrap();
+            z.write_all(b"[[mods]]\nmodId=\"sodium\"\ndisplayName=\"Sodium\"\nversion=\"${file.jarVersion}\"\n")
+                .unwrap();
+            z.start_file("META-INF/MANIFEST.MF", opts).unwrap();
+            z.write_all(b"Manifest-Version: 1.0\nImplementation-Version: 0.6.13+mc1.21.1\n")
+                .unwrap();
+            z.finish().unwrap();
+        }
+
+        // 3. Disabled mod matched via suffix stripping (architectury-api -> architectury)
+        {
+            let f = File::create(mods.join("architectury-13.0.8-fabric.jar.disabled")).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("fabric.mod.json", opts).unwrap();
+            z.write_all(br#"{"id":"architectury","name":"Architectury","version":"13.0.8"}"#)
+                .unwrap();
+            z.finish().unwrap();
+        }
+
+        let deps = vec![
+            DepCheckInput {
+                key: "modrinth:P7dR8mSH".into(),
+                slug: "fabric-api".into(),
+                title: "Fabric API".into(),
+                raw_title: "Fabric API".into(),
+                r#type: "mod".into(),
+            },
+            DepCheckInput {
+                key: "modrinth:AANobbMI".into(),
+                slug: "sodium".into(),
+                title: "钠 / Sodium".into(),
+                raw_title: "Sodium".into(),
+                r#type: "mod".into(),
+            },
+            DepCheckInput {
+                key: "modrinth:lhGA9TYQ".into(),
+                slug: "architectury-api".into(),
+                title: "Architectury API".into(),
+                raw_title: "Architectury API".into(),
+                r#type: "mod".into(),
+            },
+            DepCheckInput {
+                key: "modrinth:missing".into(),
+                slug: "cloth-config".into(),
+                title: "Cloth Config".into(),
+                raw_title: "Cloth Config API".into(),
+                r#type: "mod".into(),
+            },
+        ];
+
+        let found = check_installed_deps(&tmp, &deps);
+        assert_eq!(found["modrinth:P7dR8mSH"].version, "0.115.0+1.21.1");
+        assert!(found["modrinth:P7dR8mSH"].enabled);
+        assert_eq!(found["modrinth:AANobbMI"].version, "0.6.13+mc1.21.1");
+        assert!(found["modrinth:AANobbMI"].enabled);
+        assert_eq!(found["modrinth:lhGA9TYQ"].version, "13.0.8");
+        assert!(!found["modrinth:lhGA9TYQ"].enabled);
+        assert!(!found.contains_key("modrinth:missing"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn loads_embedded_chinese_mod_dictionary_and_expands_query() {
