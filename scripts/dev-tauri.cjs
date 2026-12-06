@@ -62,10 +62,10 @@ const reloadClientJs = `(() => {
 
 function serveIndexHtml(res) {
   let html = fs.readFileSync(path.join(root, 'index.html'), 'utf8')
-  // Relax connect-src only for local SSE live-reload in dev preview
+  // Relax connect-src only for local SSE live-reload + Tauri IPC in dev preview
   html = html.replace(
     "default-src 'none';",
-    "default-src 'none'; connect-src 'self';",
+    "default-src 'none'; connect-src 'self' http://ipc.localhost ipc: http://tauri.localhost https://ipc.localhost;",
   )
   html = html.replace(
     '</body>',

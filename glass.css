@@ -5948,6 +5948,7 @@ button.header-update-pill.is-just-ready .header-upd-sq {
 .header-upd-label {
   color: var(--ink);
   letter-spacing: -0.01em;
+  transition: color 180ms ease;
 }
 .header-upd-ver {
   font-family: var(--font-mono);
@@ -7222,17 +7223,85 @@ pre {
   box-shadow: none;
 }
 
-/* Header download ring button, update pill & window controls */
-:root:not([data-theme="dark"]) .header-download-pill button.header-dl-ring-btn:hover:not([aria-expanded="true"]) {
-  background: var(--light-hover-bg);
+/* Header download ring button, update pill & window controls (Light-mode Ink Invert) */
+:root:not([data-theme="dark"]) .header-download-pill button.header-dl-ring-btn:hover,
+:root:not([data-theme="dark"]) .header-download-pill button.header-dl-ring-btn[aria-expanded="true"] {
+  background: #111827;
   border: 0;
-  box-shadow: none;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(17, 24, 39, 0.16);
+  transform: translateY(-0.5px);
 }
-:root:not([data-theme="dark"]) button.header-update-pill:hover:not(.is-open) {
-  background: var(--light-hover-bg);
-  border-color: transparent;
-  box-shadow: none;
-  transform: none;
+:root:not([data-theme="dark"]) .header-download-pill button.header-dl-ring-btn:active {
+  transform: scale(0.96);
+}
+:root:not([data-theme="dark"]) .header-download-pill button.header-dl-ring-btn:is(:hover, [aria-expanded="true"]) .header-dl-pct {
+  color: #f3f4f6;
+}
+:root:not([data-theme="dark"]) .header-download-pill[data-state="done"] button.header-dl-ring-btn:is(:hover, [aria-expanded="true"]) .header-dl-pct,
+:root:not([data-theme="dark"]) .header-download-pill[data-state="done"] button.header-dl-ring-btn:is(:hover, [aria-expanded="true"]) svg.header-dl-glyph.is-done {
+  color: #6ee7b7;
+}
+:root:not([data-theme="dark"]) .header-download-pill[data-state="attention"] button.header-dl-ring-btn:is(:hover, [aria-expanded="true"]) .header-dl-pct,
+:root:not([data-theme="dark"]) .header-download-pill[data-state="attention"] button.header-dl-ring-btn:is(:hover, [aria-expanded="true"]) svg.header-dl-glyph.is-attention {
+  color: #fca5a5;
+}
+:root:not([data-theme="dark"]) .header-download-pill button.header-dl-ring-btn:is(:hover, [aria-expanded="true"]) svg.header-dl-glyph:not(.is-done):not(.is-attention) {
+  color: #ffffff;
+}
+:root:not([data-theme="dark"]) .header-download-pill button.header-dl-ring-btn:is(:hover, [aria-expanded="true"]) .header-dl-ring-track {
+  stroke: rgba(255, 255, 255, 0.22);
+}
+:root:not([data-theme="dark"]) .header-download-pill[data-state="running"] button.header-dl-ring-btn:is(:hover, [aria-expanded="true"]) .header-dl-ring-arc {
+  stroke: color-mix(in srgb, var(--accent) 82%, #ffffff);
+}
+:root:not([data-theme="dark"]) .header-download-pill[data-state="done"] button.header-dl-ring-btn:is(:hover, [aria-expanded="true"]) .header-dl-ring-arc {
+  stroke: #34d399;
+}
+:root:not([data-theme="dark"]) .header-download-pill[data-state="attention"] button.header-dl-ring-btn:is(:hover, [aria-expanded="true"]) .header-dl-ring-arc {
+  stroke: #f87171;
+}
+:root:not([data-theme="dark"]) .header-download-pill button.header-dl-ring-btn:is(:hover, [aria-expanded="true"]) .header-dl-warn-dot {
+  border-color: #111827;
+}
+
+:root:not([data-theme="dark"]) button.header-update-pill:hover,
+:root:not([data-theme="dark"]) button.header-update-pill.is-open {
+  background: #111827;
+  border-color: #111827;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(17, 24, 39, 0.18);
+  transform: translateY(-0.5px);
+}
+:root:not([data-theme="dark"]) button.header-update-pill:active {
+  transform: scale(0.965);
+}
+:root:not([data-theme="dark"]) button.header-update-pill:is(:hover, .is-open) .header-upd-label {
+  color: #ffffff;
+}
+:root:not([data-theme="dark"]) button.header-update-pill:is(:hover, .is-open) .header-upd-ver {
+  color: color-mix(in srgb, var(--accent) 72%, #ffffff);
+}
+:root:not([data-theme="dark"]) button.header-update-pill:is(:hover, .is-open) .header-upd-track {
+  background: rgba(255, 255, 255, 0.22);
+}
+:root:not([data-theme="dark"]) button.header-update-pill:is(:hover, .is-open) .header-upd-track-fill {
+  background: color-mix(in srgb, var(--accent) 82%, #ffffff);
+}
+:root:not([data-theme="dark"]) button.header-update-pill[data-state="downloaded"]:hover,
+:root:not([data-theme="dark"]) button.header-update-pill[data-state="downloaded"].is-open {
+  background: #059669;
+  border-color: #059669;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(5, 150, 105, 0.28);
+  transform: translateY(-0.5px);
+}
+:root:not([data-theme="dark"]) button.header-update-pill[data-state="downloaded"]:is(:hover, .is-open) .header-upd-sq,
+:root:not([data-theme="dark"]) button.header-update-pill[data-state="downloaded"]:is(:hover, .is-open) .header-upd-sq::after {
+  background: #ffffff;
+}
+:root:not([data-theme="dark"]) button.header-update-pill[data-state="downloaded"]:is(:hover, .is-open) .header-upd-ver {
+  color: #d1fae5;
 }
 :root:not([data-theme="dark"]) .window-control:not([data-command="close"])::before {
   background: var(--light-hover-bg);
