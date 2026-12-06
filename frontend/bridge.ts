@@ -88,6 +88,20 @@ export function installTauriBridge() {
     if (!target?.closest('.app-header') || isInteractiveTarget(target)) return
     void tauri.window?.getCurrentWindow().toggleMaximize()
   })
+
+  // Reveal the native Tauri window only after the splash & CSS have painted cleanly
+  const revealWindow = () => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        void tauri.core.invoke('launcher_call', { action: 'windowReady', payload: null }).catch(() => {})
+      })
+    })
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', revealWindow, { once: true })
+  } else {
+    revealWindow()
+  }
 }
 
 installTauriBridge()

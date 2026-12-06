@@ -98,6 +98,7 @@
 [data-theme="dark"][data-accent="gray"] { --accent: #b6babd; --accent-text: #e2e5e8; --accent-wash: rgba(182, 186, 189, 0.16); --accent-ink: #000000; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+html, body { overflow: hidden; }
 body { margin: 0; height: 100dvh; display: grid; grid-template-rows: var(--header-height) minmax(0, 1fr); background: var(--bg); color: var(--ink); user-select: none; }
 #app { display: contents; }
 body, button, input, select, textarea { font-family: inherit; }

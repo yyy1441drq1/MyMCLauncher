@@ -7253,15 +7253,21 @@ pre {
   --boot-pizza-crust: #a5adbd;
 }
 
-/* Keep Electron frameless window drag & window-controls interactive above splash/onboarding */
+/* Keep frameless window drag & window-controls interactive above splash/onboarding */
 :root[data-boot-overlay] .app-header {
   z-index: 80;
 }
-:root[data-boot-overlay="splash"] :is(.header-brand-group, .header-nav-slot, .header-tools, main, .app-footer) {
+:root[data-boot-overlay] .app-header::before {
+  opacity: 0;
+}
+:root[data-boot-overlay] main {
+  overflow: hidden !important;
+}
+:root[data-boot-overlay="splash"] :is(.header-brand-group, .header-nav-slot, .header-tools, main, .app-footer, .notice-stack) {
   opacity: 0;
   pointer-events: none;
 }
-:root[data-boot-overlay="onboarding"] :is(.header-nav-slot, .header-tools, main, .app-footer) {
+:root[data-boot-overlay="onboarding"] :is(.header-nav-slot, .header-tools, main, .app-footer, .notice-stack) {
   opacity: 0;
   pointer-events: none;
 }
@@ -7270,6 +7276,8 @@ pre {
   position: fixed;
   inset: 0;
   z-index: 65;
+  overflow: hidden;
+  contain: layout paint;
   background: var(--bg);
   color: var(--ink);
   display: grid;

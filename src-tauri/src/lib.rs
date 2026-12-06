@@ -741,6 +741,13 @@ async fn launcher_call(
             }
             Ok(push_snapshot(&app, &state_arc, &running))
         }
+        "windowReady" => {
+            if let Some(w) = win.as_ref() {
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+            Ok(json!({ "ok": true }))
+        }
         "windowControl" => {
             let cmd = data.get("command").and_then(|v| v.as_str()).unwrap_or("");
             if let Some(w) = win.as_ref() {
@@ -3672,6 +3679,17 @@ pub fn run() {
                 }),
             );
             app.manage(app_updater.clone());
+
+            // Failsafe: ensure main window always becomes visible even if frontend reveal stalls
+            let app_reveal = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(650)).await;
+                if let Some(w) = app_reveal.get_webview_window("main") {
+                    if !w.is_visible().unwrap_or(true) {
+                        let _ = w.show();
+                    }
+                }
+            });
 
             // Auto-check for updates in background 2.5s after launch if enabled
             let st_auto = Arc::clone(&state_setup);

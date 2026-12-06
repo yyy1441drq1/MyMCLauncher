@@ -3424,7 +3424,7 @@ function applySnapshot(next: LauncherState) {
     applyTheme()
     if (!previous) renderNavigation()
     render({ scrollTop: !previous ? 0 : undefined })
-    if (!previous && ui.route === 'home') enterHomePage()
+    if (!previous && ui.route === 'home' && !document.documentElement.dataset.bootOverlay) enterHomePage()
   } else if (ui.route === 'tasks' || ui.route === 'pack-install') {
     updateDownloads()
     renderTasksBadge()
