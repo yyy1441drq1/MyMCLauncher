@@ -312,6 +312,32 @@ const activeInstanceId = () => {
   return ui.instance
 }
 
+const LAST_RESOURCE_INSTANCE_KEY = 'pizza:last-resource-instance'
+let lastResourceInstanceId = (() => {
+  try {
+    return localStorage.getItem(LAST_RESOURCE_INSTANCE_KEY) || ''
+  } catch {
+    return ''
+  }
+})()
+
+function rememberResourceInstance(id: string | null | undefined) {
+  if (!id) return
+  lastResourceInstanceId = id
+  try {
+    localStorage.setItem(LAST_RESOURCE_INSTANCE_KEY, id)
+  } catch {}
+}
+
+function preferredResourceInstanceId(instances = state.instances) {
+  return (
+    instances.find((item) => item.id === lastResourceInstanceId)?.id ||
+    instances.find((item) => item.id === visibleSelectedId())?.id ||
+    instances[0]?.id ||
+    ''
+  )
+}
+
 const noticeMotions = new WeakMap<HTMLElement, { visible: boolean; animation: Animation }>()
 function setNoticeVisible(element: HTMLElement, visible: boolean) {
   const previous = noticeMotions.get(element)
@@ -1780,10 +1806,12 @@ function currentProjectDialog(project: ResourceProject, type: ResourceType, alte
   const instances =
     type === 'mod' ? state.instances.filter((row) => row.loader !== 'vanilla') : state.instances
   const initial =
+    instances.find((item) => item.id === lastResourceInstanceId)?.id ||
     instances.find(
       (item) => item.id === visibleSelectedId() && (!browsingVersion || item.version === browsingVersion),
     )?.id ||
     instances.find((item) => item.version === browsingVersion)?.id ||
+    instances.find((item) => item.id === visibleSelectedId())?.id ||
     instances[0]?.id ||
     ''
   const typeLabel = resourceNames[type]
@@ -1907,6 +1935,7 @@ function currentProjectDialog(project: ResourceProject, type: ResourceType, alte
         if (!dir) return
         dirId = dir.dirId
       }
+      if (requiresInstance && form.instance) rememberResourceInstance(form.instance)
       await apiCall('downloadProject', {
         name: project.title,
         id: versionSource.id,
@@ -2067,7 +2096,10 @@ function currentProjectDialog(project: ResourceProject, type: ResourceType, alte
   }
   selectVersion.addEventListener('change', updateVersionMeta)
   worldInput?.addEventListener('change', updateVersionMeta)
-  instanceInput?.addEventListener('change', () => void load())
+  instanceInput?.addEventListener('change', () => {
+    rememberResourceInstance(instanceInput.value)
+    void load()
+  })
   void load()
 }
 
@@ -2093,6 +2125,7 @@ async function launchInstance(id: string, address?: string, world?: string) {
 }
 
 async function launchSelected(id: string, address?: string, world?: string) {
+  rememberResourceInstance(id)
   if (visibleSelectedId() !== id) await apiCall('select', { id })
   await launchInstance(id, address, world)
 }
@@ -2299,9 +2332,11 @@ const actions: Record<string, Action> = {
     )
       return
     if (!pendingInstanceSelection && state.selected === id) {
+      rememberResourceInstance(id)
       go('home')
       return
     }
+    rememberResourceInstance(id)
     const selection = { id }
     setPendingInstanceSelection(selection)
     if (ui.route === 'home') render()
@@ -2856,8 +2891,7 @@ const actions: Record<string, Action> = {
         : alternate?.platform === 'modrinth'
           ? alternate
           : project
-    const initialInstance =
-      state.instances.find((item) => item.id === visibleSelectedId())?.id || state.instances[0]?.id || ''
+    const initialInstance = preferredResourceInstanceId()
     const drawer: CatalogueDrawerState = {
       key: id,
       project,
@@ -2920,6 +2954,7 @@ const actions: Record<string, Action> = {
     const chosen = drawer.versions.find((row) => row.id === versionId && row.downloadable)
     if (!chosen) throw Error('请选择可直接下载的版本')
     if (type !== 'modpack' && !drawer.instanceId) throw Error('请先安装一个游戏实例')
+    if (type !== 'modpack') rememberResourceInstance(drawer.instanceId)
     if (type === 'datapack' && !drawer.worldId) throw Error('请先选择目标存档')
     let dirId = ''
     if (type === 'modpack') {
@@ -2947,6 +2982,7 @@ const actions: Record<string, Action> = {
     const targetType = (depType && Object.hasOwn(resourceNames, depType) ? depType : 'mod') as ResourceType
     const instance = state.instances.find((item) => item.id === drawer.instanceId)
     if (!instance) throw Error('请先安装一个游戏实例')
+    rememberResourceInstance(instance.id)
     if (targetType === 'mod' && instance.loader === 'vanilla') {
       throw Error(`实例「${instance.name}」未安装模组加载器`)
     }
@@ -3113,7 +3149,9 @@ document.addEventListener('change', (event) => {
     if (field === 'drawerInstance') {
       const tab = catalogueTabs.get(ui.route)
       if (tab?.entry.drawer) {
-        tab.entry.drawer.instanceId = String(value)
+        const nextId = String(value)
+        tab.entry.drawer.instanceId = nextId
+        rememberResourceInstance(nextId)
         await loadCatalogueDrawer(tab.entry, ui.route.slice(9) as ResourceType)
       }
     } else if (field === 'drawerWorld') {
