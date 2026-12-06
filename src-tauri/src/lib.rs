@@ -1066,13 +1066,32 @@ async fn launcher_call(
             if running.is_running(id) {
                 return Err("请先退出正在运行的游戏".into());
             }
+            let trash_target: Option<PathBuf> = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                if let Some(ext) = g.external_instances.iter().find(|i| i.id == id) {
+                    if !ext.mc_root.is_empty() && !ext.version_id.is_empty() {
+                        Some(PathBuf::from(&ext.mc_root).join("versions").join(&ext.version_id))
+                    } else {
+                        None
+                    }
+                } else if g.stored.instances.iter().any(|i| i.id == id) {
+                    Some(g.data_root.join("instances").join(id))
+                } else {
+                    return Err("未找到指定实例".into());
+                }
+            };
+            if let Some(target_dir) = trash_target {
+                if target_dir.exists() {
+                    tokio::task::spawn_blocking(move || toolbox::trash_path(&target_dir))
+                        .await
+                        .map_err(|e| e.to_string())??;
+                }
+            }
             {
                 let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
                 if guard.external_instances.iter().any(|i| i.id == id) {
-                    if !guard.stored.hidden_external.contains(&id.to_string()) {
-                        guard.stored.hidden_external.push(id.to_string());
-                    }
                     guard.stored.external_settings.remove(id);
+                    guard.stored.hidden_external.retain(|v| v != id);
                     guard.rescan_game_dirs();
                 } else {
                     guard.stored.instances.retain(|i| i.id != id);
@@ -1952,9 +1971,6 @@ async fn launcher_call(
             let (inst, data_root, prefer_mirror, threads, default_java, reuse_roots) = {
                 let g = state_arc.lock().map_err(|_| "状态锁异常")?;
                 let inst = g.find_instance(id).ok_or("找不到指定实例")?;
-                if inst.external {
-                    return Err("外部游戏目录暂不支持该操作".into());
-                }
                 let mut reuse = Vec::new();
                 if let Ok(appdata) = std::env::var("APPDATA") {
                     reuse.push(PathBuf::from(appdata).join(".minecraft"));
@@ -2033,9 +2049,11 @@ async fn launcher_call(
                                 row.loader = loader;
                                 row.loader_version = installed.loader_version;
                                 row.version_id = installed.profile;
-                                g.sequence += 1;
-                                let _ = g.save();
+                            } else {
+                                g.rescan_game_dirs();
                             }
+                            g.sequence += 1;
+                            let _ = g.save();
                         }
                         push_snapshot(&app_ref, &state_ref, &run_ref);
                         Ok(Some(inst.id))
@@ -2079,33 +2097,6 @@ async fn launcher_call(
             let app_ref = app.clone();
             let run_ref = Arc::clone(&running);
 
-            if inst.external {
-                let label = format!("补齐 {} 的缺失文件", inst.name);
-                let task_id = job_mgr.add(
-                    label,
-                    Some(format!("verify/{}", inst.id)),
-                    None,
-                    Arc::new(move |job_handle| {
-                        let inst = inst.clone();
-                        let reuse_roots = reuse_roots.clone();
-                        Box::pin(async move {
-                            let mc_root = PathBuf::from(&inst.mc_root);
-                            let _ = installer::verify_instance(
-                                &mc_root,
-                                &inst.version_id,
-                                &reuse_roots,
-                                prefer_mirror,
-                                threads,
-                                &job_handle,
-                            )
-                            .await?;
-                            Ok(Some(inst.id))
-                        })
-                    }),
-                );
-                return Ok(Value::String(task_id));
-            }
-
             let label = format!("修复 {}", inst.name);
             let task_id = job_mgr.add(
                 label,
@@ -2121,6 +2112,25 @@ async fn launcher_call(
                     let app_ref = app_ref.clone();
                     let run_ref = Arc::clone(&run_ref);
                     Box::pin(async move {
+                        if inst.external {
+                            // Full verify & repair of mounted profile + libraries + assets
+                            let mc_root = PathBuf::from(&inst.mc_root);
+                            let _ = installer::verify_instance(
+                                &mc_root,
+                                &inst.version_id,
+                                &reuse_roots,
+                                prefer_mirror,
+                                threads,
+                                &job_handle,
+                            )
+                            .await?;
+                            if let Ok(mut g) = state_ref.lock() {
+                                g.rescan_game_dirs();
+                                g.sequence += 1;
+                            }
+                            push_snapshot(&app_ref, &state_ref, &run_ref);
+                            return Ok(Some(inst.id));
+                        }
                         let spec = InstallSpec {
                             version: inst.version.clone(),
                             loader: inst.loader.clone(),

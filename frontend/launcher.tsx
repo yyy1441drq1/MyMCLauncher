@@ -2381,27 +2381,16 @@ const actions: Record<string, Action> = {
   'delete-instance': () => {
     const item = currentInstance()
     if (!item) return
-    if (item.external) {
-      confirm(
-        '从列表移除',
-        `只把「${item.name}」从本启动器的列表隐藏，游戏文件仍由原启动器管理。`,
-        '移除',
-        async () => {
-          await apiCall('remove', { id: item.id })
-          go('instances')
-          notify('已从列表移除')
-        },
-      )
-      return
-    }
     confirm(
       '删除实例',
-      `将「${item.name}」的独立实例文件夹移到回收站，并移除启动器中的记录。`,
+      item.external
+        ? `将「${item.name}」的版本目录移到系统回收站（可从回收站恢复），并从列表中移除。`
+        : `将「${item.name}」的独立实例文件夹移到回收站，并移除启动器中的记录。`,
       '删除版本',
       async () => {
         await apiCall('remove', { id: item.id })
         go('instances')
-        notify('实例已删除')
+        notify('实例已移入回收站')
       },
     )
   },
@@ -2410,7 +2399,7 @@ const actions: Record<string, Action> = {
     if (!item) return
     if (!item.external && item.loader === 'optifine' && !(await apiCall('pickOptifine'))) return
     await apiCall('repair', { id: item.id })
-    queued(item.external ? '已加入补齐任务，已有文件不会被覆盖' : '已加入修复任务')
+    queued('已加入修复任务')
   },
   folder: ({ id, type }) => apiCall('openFolder', { id: id || activeInstanceId(), type }),
   'add-files': async ({ type }) => {

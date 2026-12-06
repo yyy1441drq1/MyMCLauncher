@@ -696,8 +696,8 @@ function viewInstanceContent(page: string, item: Instance) {
         ])}{' '}
         {row('实例维护', '', [
           [btn('重命名', 'rename'),
-            btn(item.external ? '补齐缺失文件' : '修复依赖', 'repair', { disabled: item.running })],
-          btn(item.external ? '从列表移除' : '删除版本', 'delete-instance', { disabled: item.running }, 'ghost danger'),
+            btn('修复依赖', 'repair', { disabled: item.running })],
+          btn('删除版本', 'delete-instance', { disabled: item.running }, 'ghost danger'),
         ])}
       </section>
     )
@@ -766,9 +766,7 @@ function viewInstanceContent(page: string, item: Instance) {
           <input type="checkbox" id="include-saves" />
         </div>
         <div class="row">
-          {item.external
-            ? <span class="muted small">导入目录中的版本暂不支持导出为整合包。</span>
-            : btn('导出 ZIP', 'export-pack', { disabled: item.running }, 'primary')}
+          {btn('导出 ZIP', 'export-pack', { disabled: item.running }, 'primary')}
         </div>
       </section>
     )

@@ -2153,7 +2153,7 @@ pub fn delete_instance_file(game_dir: &Path, kind: &str, name: &str) -> Result<(
     if !current.is_file() {
         return Err("文件已不存在".into());
     }
-    fs::remove_file(&current).map_err(|e| format!("删除文件失败: {e}"))
+    crate::toolbox::trash_path(&current)
 }
 
 #[cfg(test)]

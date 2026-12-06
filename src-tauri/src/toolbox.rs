@@ -245,6 +245,48 @@ pub fn backup_saves(game_dir: &Path, output_zip: &Path) -> Result<(), String> {
     atomic_rename(&tmp, output_zip)
 }
 
+pub fn trash_path(target: &Path) -> Result<(), String> {
+    if !target.exists() {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        use base64::Engine;
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let escaped = target.to_string_lossy().replace('\'', "''");
+        let is_dir = target.is_dir();
+        let script = if is_dir {
+            format!(
+                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('{escaped}', 'OnlyErrorDialogs', 'SendToRecycleBin')"
+            )
+        } else {
+            format!(
+                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{escaped}', 'OnlyErrorDialogs', 'SendToRecycleBin')"
+            )
+        };
+        let utf16: Vec<u8> = script
+            .encode_utf16()
+            .flat_map(|c| c.to_le_bytes())
+            .collect();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(utf16);
+        let ok = std::process::Command::new("powershell.exe")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok && !target.exists() {
+            return Ok(());
+        }
+    }
+    if target.is_dir() {
+        fs::remove_dir_all(target).map_err(|e| format!("删除目录失败: {e}"))
+    } else {
+        fs::remove_file(target).map_err(|e| format!("删除文件失败: {e}"))
+    }
+}
+
 pub fn room_info() -> Value {
     let mut local = Vec::new();
     // Outbound UDP socket trick reliably finds the primary active LAN IPv4 without extra crates

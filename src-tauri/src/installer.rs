@@ -1,5 +1,6 @@
 use crate::download::{
-    atomic_rename, download_batch, download_file, make_http_client, sha1_file, DownloadArtifact,
+    atomic_rename, download_batch, download_file, make_http_client, sha1_file, verify_artifact,
+    DownloadArtifact,
 };
 use crate::java;
 use crate::jobs::JobHandle;
@@ -1726,7 +1727,7 @@ pub async fn verify_instance(
     let mut missing = Vec::new();
     let mut kept = 0usize;
     for item in all_items {
-        if item.target.is_file() {
+        if item.target.is_file() && verify_artifact(&item.target, &item).is_ok() {
             kept += 1;
         } else {
             missing.push(item);
@@ -1734,12 +1735,12 @@ pub async fn verify_instance(
     }
 
     if kept > 0 {
-        job.update(format!("保留已有 {kept} 个文件"), Some(10));
+        job.update(format!("已校验 {kept} 个完整文件"), Some(10));
     }
     let repaired_files = missing.len();
     let j = job.clone();
     download_batch(&client, missing, threads, job.token(), move |p| {
-        j.report_transfer(Some("补齐游戏文件"), p.bytes, p.total, p.speed, Some(p.remaining));
+        j.report_transfer(Some("修复游戏文件"), p.bytes, p.total, p.speed, Some(p.remaining));
     })
     .await?;
 
