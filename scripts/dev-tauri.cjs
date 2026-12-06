@@ -2,7 +2,7 @@ const http = require('node:http')
 const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
-const { spawn } = require('node:child_process')
+const { spawn, execFileSync } = require('node:child_process')
 
 const root = path.resolve(__dirname, '..')
 const tauriDir = path.join(root, 'src-tauri')
@@ -174,7 +174,32 @@ server.listen(port, host, () => {
   watchFile('index.html', 'reload')
 
   let tauriStarted = false
-  const startTauri = () => {
+  const probeMockUpdate = () =>
+    new Promise((resolve) => {
+      const req = http.get(
+        { host: '127.0.0.1', port: Number(process.env.PIZZA_MOCK_UPDATE_PORT || 18420), path: '/update-portable.json', timeout: 250 },
+        (res) => {
+          res.resume()
+          resolve(res.statusCode === 200)
+        },
+      )
+      req.on('error', () => resolve(false))
+      req.on('timeout', () => {
+        req.destroy()
+        resolve(false)
+      })
+    })
+
+  const isDebugPizzaRunning = () => {
+    try {
+      const out = execFileSync('tasklist', ['/FI', 'IMAGENAME eq PIZZA.exe', '/NH'], { encoding: 'utf8' })
+      return /PIZZA\.exe/i.test(out)
+    } catch {
+      return false
+    }
+  }
+
+  const startTauri = async () => {
     if (tauriStarted) return
     tauriStarted = true
 
@@ -196,13 +221,39 @@ server.listen(port, host, () => {
       }
     }
 
+    if (!env.PIZZA_UPDATE_FEED && (await probeMockUpdate())) {
+      const mockPort = Number(process.env.PIZZA_MOCK_UPDATE_PORT || 18420)
+      env.PIZZA_UPDATE_FEED = `http://127.0.0.1:${mockPort}/`
+      console.log(`[dev] Detected mock update server: ${env.PIZZA_UPDATE_FEED}`)
+    }
+
     console.log('[dev] Launching Tauri debug preview window...')
     cargoProc = spawn('cargo', ['run'], {
       cwd: tauriDir,
       stdio: 'inherit',
       env,
     })
-    cargoProc.on('exit', (code) => cleanup(code ?? 0))
+    cargoProc.on('exit', (code) => {
+      if (code === 0) {
+        // If PIZZA self-restarted after an update, keep the preview server alive until the new window closes
+        const waitRestart = setInterval(() => {
+          if (!isDebugPizzaRunning()) {
+            clearInterval(waitRestart)
+            cleanup(0)
+          }
+        }, 1200)
+        setTimeout(() => {
+          if (!isDebugPizzaRunning()) {
+            clearInterval(waitRestart)
+            cleanup(0)
+          } else {
+            console.log('[dev] Detected self-restarted PIZZA preview window; keeping dev server alive...')
+          }
+        }, 900)
+        return
+      }
+      cleanup(code ?? 0)
+    })
   }
 
   console.log('[dev] Starting Vite watch...')

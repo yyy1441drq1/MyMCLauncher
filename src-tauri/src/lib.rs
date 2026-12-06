@@ -491,6 +491,14 @@ fn resolve_data_root() -> PathBuf {
     legacy
 }
 
+fn effective_update_feed(stored: &str) -> String {
+    std::env::var("PIZZA_UPDATE_FEED")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| stored.to_string())
+}
+
 fn is_hex_color(s: &str) -> bool {
     let bytes = s.as_bytes();
     bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(|b| b.is_ascii_hexdigit())
@@ -3584,7 +3592,7 @@ async fn launcher_call(
             let (custom_feed, source_pref) = {
                 let g = state_arc.lock().map_err(|_| "状态锁异常")?;
                 (
-                    g.stored.settings.update_feed.clone(),
+                    effective_update_feed(&g.stored.settings.update_feed),
                     g.stored.settings.source.clone(),
                 )
             };
@@ -3701,12 +3709,19 @@ pub fn run() {
                 }
             });
 
-            // Auto-check for updates in background 2.5s after launch if enabled
+            // Auto-check for updates in background after launch if enabled (or if PIZZA_UPDATE_FEED override is set)
             let st_auto = Arc::clone(&state_setup);
+            let env_feed = std::env::var("PIZZA_UPDATE_FEED")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty());
             tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+                let delay_ms = if env_feed.is_some() { 800 } else { 2500 };
+                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
                 let auto_cfg = st_auto.lock().ok().and_then(|g| {
-                    if g.stored.settings.check_updates {
+                    if let Some(ref feed) = env_feed {
+                        Some((feed.clone(), g.stored.settings.source.clone()))
+                    } else if g.stored.settings.check_updates {
                         Some((
                             g.stored.settings.update_feed.clone(),
                             g.stored.settings.source.clone(),
