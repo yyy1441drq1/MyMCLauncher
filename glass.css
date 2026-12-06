@@ -6876,79 +6876,138 @@ pre {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-.se-color-row {
+.se-mini-hint {
+  font-size: 11px;
+  font-weight: 500;
+}
+.se-color-bar {
   display: flex;
   align-items: center;
-  gap: 7px;
-}
-.se-color-native {
-  width: 32px !important;
-  min-height: 32px !important;
-  height: 32px !important;
-  padding: 2px !important;
-  border-radius: 8px;
-  border: 1px solid var(--line);
+  gap: 8px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--divider);
   background: var(--surface);
+  transition: border-color 140ms ease;
+}
+.se-color-bar:focus-within {
+  border-color: var(--neutral-focus);
+}
+.se-color-chip {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
   cursor: pointer;
   flex: none;
+  overflow: hidden;
+  transition: transform 120ms var(--ease-out);
+}
+.se-color-chip:hover {
+  transform: scale(1.06);
+}
+:root[data-theme="dark"] .se-color-chip {
+  border-color: rgba(255, 255, 255, 0.2);
+}
+.se-color-native-hidden {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  opacity: 0;
+  cursor: pointer;
 }
 .se-hex-input {
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 32px !important;
-  height: 32px !important;
-  padding: 0 9px !important;
-  border-radius: 8px;
-  background: var(--surface);
-  border-color: var(--divider);
-  font-weight: 600;
+  min-height: 28px !important;
+  height: 28px !important;
+  padding: 0 6px !important;
+  border: 0 !important;
+  border-radius: 6px;
+  background: transparent !important;
+  font-size: 12.5px !important;
+  font-weight: 650;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 .se-swatch-grid {
   display: grid;
   grid-template-columns: repeat(8, 1fr);
-  gap: 5px;
+  gap: 6px;
 }
 .se-swatch {
   --button-hover-fill: transparent;
   --button-hover-edge: transparent;
+  position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;
   min-height: 0 !important;
   padding: 0 !important;
-  border-radius: 5px !important;
-  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+  border-radius: 7px !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
   cursor: pointer;
-  transition: transform 120ms var(--ease-out), box-shadow 140ms ease;
+  transition: transform 130ms var(--ease-out), box-shadow 150ms ease, border-radius 130ms ease;
 }
+.se-swatch::before,
 .se-swatch::after {
   display: none;
 }
 :root[data-theme="dark"] .se-swatch {
-  border-color: rgba(255, 255, 255, 0.16) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
 }
 .se-swatch:hover {
-  transform: scale(1.1);
-}
-.se-swatch.is-sm {
-  width: 21px;
-  height: 21px;
-  flex: none;
+  transform: translateY(-1px) scale(1.08);
+  z-index: 2;
 }
 .se-swatch.is-active {
   border-color: transparent !important;
-  box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--ink);
+  border-radius: 8px !important;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.9), 0 0 0 1.5px var(--ink);
+  transform: scale(1.04);
+  z-index: 1;
 }
-.se-recent-row {
+.se-swatch.is-active::after {
+  content: "";
+  display: block;
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+.se-swatch.is-active.is-light {
+  box-shadow: inset 0 0 0 2px rgba(15, 23, 42, 0.2), 0 0 0 1.5px var(--ink);
+}
+.se-swatch.is-active.is-light::after {
+  background: #111318;
+  box-shadow: 0 1px 2px rgba(255, 255, 255, 0.45);
+}
+.se-recent-section {
   display: flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+}
+.se-recent-grid .se-swatch.is-recent {
+  border-radius: 999px !important;
+}
+.se-recent-grid .se-swatch.is-recent.is-active {
+  border-radius: 999px !important;
 }
 .se-mini-label {
   font-size: 11px;
   font-weight: 600;
-  margin-inline-end: 2px;
+  line-height: 1.2;
 }
 .se-check {
   display: inline-flex;
