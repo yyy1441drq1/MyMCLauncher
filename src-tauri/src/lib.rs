@@ -1,6 +1,9 @@
 mod accounts;
+mod download;
 mod game_dirs;
+mod installer;
 mod java;
+mod jobs;
 mod launch;
 mod manifest;
 mod servers;
@@ -8,6 +11,8 @@ mod servers;
 use accounts::{Account, LoginStatusView, DEFAULT_MICROSOFT_CLIENT_ID};
 use base64::Engine;
 use game_dirs::{GameDirHint, GameDirSummary, RegisteredGameDir};
+use installer::InstallSpec;
+use jobs::JobManager;
 use launch::{LaunchParams, RunningGames};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -226,6 +231,7 @@ struct AppState {
     game_dir_hints: Vec<GameDirHint>,
     play_started_at: HashMap<String, u64>,
     active_login: Option<ActiveLogin>,
+    optifine_file: Option<PathBuf>,
     sequence: u64,
 }
 
@@ -247,6 +253,7 @@ impl AppState {
             game_dir_hints: Vec::new(),
             play_started_at: HashMap::new(),
             active_login: None,
+            optifine_file: None,
             sequence: 1,
         };
         s.rescan_game_dirs();
@@ -371,7 +378,7 @@ impl AppState {
         self.all_instances().into_iter().find(|i| i.id == id)
     }
 
-    fn snapshot(&self, maximized: bool, running: &RunningGames) -> Value {
+    fn snapshot(&self, maximized: bool, running: &RunningGames, job_mgr: Option<&JobManager>) -> Value {
         let instances_json: Vec<Value> = self
             .all_instances()
             .into_iter()
@@ -405,6 +412,8 @@ impl AppState {
             self.game_dir_hints.clone()
         };
 
+        let (jobs_list, paused) = job_mgr.map(|m| m.snapshot()).unwrap_or_default();
+
         json!({
             "instances": instances_json,
             "gameDirs": self.game_dir_summaries,
@@ -413,8 +422,8 @@ impl AppState {
             "accounts": public_accounts,
             "account": self.stored.account,
             "settings": self.stored.settings,
-            "jobs": [],
-            "paused": false,
+            "jobs": jobs_list,
+            "paused": paused,
             "sequence": self.sequence,
             "launching": !self.play_started_at.is_empty(),
             "version": APP_VERSION,
@@ -624,9 +633,10 @@ fn push_snapshot(app: &AppHandle, state_arc: &Arc<Mutex<AppState>>, running: &Ar
         .get_webview_window("main")
         .and_then(|w| w.is_maximized().ok())
         .unwrap_or(false);
+    let jobs_state = app.try_state::<JobManager>();
     let snap = state_arc
         .lock()
-        .map(|g| g.snapshot(is_max, running))
+        .map(|g| g.snapshot(is_max, running, jobs_state.as_deref()))
         .unwrap_or(json!({}));
     let _ = app.emit("launcher:state", snap.clone());
     snap
@@ -677,8 +687,9 @@ async fn launcher_call(
 
     match action.as_str() {
         "state" => {
+            let jobs_state = app.try_state::<JobManager>();
             let guard = state_arc.lock().map_err(|_| "状态锁异常")?;
-            Ok(guard.snapshot(is_max, &running))
+            Ok(guard.snapshot(is_max, &running, jobs_state.as_deref()))
         }
         "settings" => {
             let key = data.get("key").and_then(|v| v.as_str()).ok_or("缺少设置键名")?;
@@ -1623,7 +1634,541 @@ async fn launcher_call(
             Ok(json!({ "ok": true }))
         }
 
-        // Graceful stubs for M2–M5 modules (download engine, content, skins, updater)
+        // ==================== M2: INSTALLERS & JOB QUEUE ====================
+        "loaderVersions" => {
+            let version = data.get("version").and_then(|v| v.as_str()).unwrap_or("");
+            let loader = data.get("loader").and_then(|v| v.as_str()).unwrap_or("");
+            let prefer_mirror = state_arc
+                .lock()
+                .map(|g| g.stored.settings.source == "mirror")
+                .unwrap_or(false);
+            let list = installer::loader_versions(version, loader, prefer_mirror).await?;
+            Ok(serde_json::to_value(list).unwrap_or(json!([])))
+        }
+        "pickOptifine" => {
+            let picked = rfd::FileDialog::new()
+                .set_title("选择 OptiFine 安装包")
+                .add_filter("OptiFine 安装包", &["jar"])
+                .pick_file();
+            let Some(path) = picked else {
+                return Ok(Value::Null);
+            };
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("OptiFine.jar")
+                .to_string();
+            if let Ok(mut g) = state_arc.lock() {
+                g.optifine_file = Some(path);
+            }
+            Ok(Value::String(name))
+        }
+        "install" => {
+            let job_mgr = app
+                .try_state::<JobManager>()
+                .ok_or("任务管理器未初始化")?
+                .inner()
+                .clone();
+            let version = data
+                .get("version")
+                .and_then(|v| v.as_str())
+                .ok_or("请选择游戏版本")?
+                .to_string();
+            let loader = data
+                .get("loader")
+                .and_then(|v| v.as_str())
+                .unwrap_or("vanilla")
+                .to_string();
+            if !installer::is_valid_loader(&loader) {
+                return Err("加载器无效".into());
+            }
+            let loader_version = data
+                .get("loaderVersion")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let name = data
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("Minecraft {version}"));
+            if name.chars().count() > 60 {
+                return Err("实例名称不能超过 60 字".into());
+            }
+            let use_local_optifine = data
+                .get("useLocalOptifine")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let dir_id = data
+                .get("dirId")
+                .and_then(|v| v.as_str())
+                .map(String::from);
+            let isolation_mode = data
+                .get("isolationMode")
+                .and_then(|v| v.as_str())
+                .map(String::from);
+
+            let (data_root, prefer_mirror, threads, default_java, optifine_file, target_dir, reuse_roots, default_iso) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                if g.stored
+                    .instances
+                    .iter()
+                    .any(|i| i.name.eq_ignore_ascii_case(&name))
+                {
+                    return Err(format!("实例名称「{name}」已存在，请换一个名称"));
+                }
+                let tdir = if let Some(did) = &dir_id {
+                    let row = g
+                        .stored
+                        .settings
+                        .game_dirs
+                        .iter()
+                        .find(|d| &d.id == did)
+                        .ok_or("安装目录未添加，请先在游戏目录中添加")?;
+                    let p = PathBuf::from(&row.path);
+                    let (writable, probe_err) = game_dirs::probe_writable(&p);
+                    if !writable {
+                        return Err(format!(
+                            "安装目录不可写（{}）",
+                            probe_err.unwrap_or_default()
+                        ));
+                    }
+                    Some((row.id.clone(), row.label.clone(), p))
+                } else {
+                    None
+                };
+                let mut reuse = Vec::new();
+                if let Ok(appdata) = std::env::var("APPDATA") {
+                    reuse.push(PathBuf::from(appdata).join(".minecraft"));
+                }
+                for d in &g.stored.settings.game_dirs {
+                    reuse.push(PathBuf::from(&d.path));
+                }
+                (
+                    g.data_root.clone(),
+                    g.stored.settings.source == "mirror",
+                    g.stored.settings.threads as usize,
+                    g.stored.settings.java.clone(),
+                    if loader == "optifine" && use_local_optifine {
+                        g.optifine_file.clone()
+                    } else {
+                        None
+                    },
+                    tdir,
+                    reuse,
+                    g.stored.settings.default_isolation.clone(),
+                )
+            };
+
+            let inst_id = uuid::Uuid::new_v4().to_string();
+            let job_label = format!("安装 {name}");
+            let job_key = Some(format!("install/{}", name.to_lowercase()));
+            let state_ref = Arc::clone(&state_arc);
+            let app_ref = app.clone();
+            let run_ref = Arc::clone(&running);
+
+            let task_id = job_mgr.add(
+                job_label,
+                job_key,
+                None,
+                Arc::new(move |job_handle| {
+                    let version = version.clone();
+                    let loader = loader.clone();
+                    let loader_version = loader_version.clone();
+                    let name = name.clone();
+                    let inst_id = inst_id.clone();
+                    let data_root = data_root.clone();
+                    let default_java = default_java.clone();
+                    let optifine_file = optifine_file.clone();
+                    let target_dir = target_dir.clone();
+                    let reuse_roots = reuse_roots.clone();
+                    let default_iso = default_iso.clone();
+                    let isolation_mode = isolation_mode.clone();
+                    let state_ref = Arc::clone(&state_ref);
+                    let app_ref = app_ref.clone();
+                    let run_ref = Arc::clone(&run_ref);
+
+                    Box::pin(async move {
+                        let spec = InstallSpec {
+                            version: version.clone(),
+                            loader: loader.clone(),
+                            loader_version: loader_version.clone(),
+                            dir_path: target_dir.as_ref().map(|(_, _, p)| p.clone()),
+                            java_override: default_java,
+                            optifine_file,
+                        };
+                        let installed = installer::install_game(
+                            &spec,
+                            &data_root,
+                            &reuse_roots,
+                            prefer_mirror,
+                            threads,
+                            &job_handle,
+                        )
+                        .await?;
+
+                        let iso_mode = isolation_mode.as_deref().unwrap_or(default_iso.as_str());
+                        let isolated = match iso_mode {
+                            "shared" => false,
+                            "modded" => loader != "vanilla",
+                            _ => true,
+                        };
+                        let (mc_root_str, game_dir_path) = if let Some((_, _, ref dir_p)) = target_dir
+                        {
+                            let gd = if isolated {
+                                dir_p.join("versions").join(&installed.profile)
+                            } else {
+                                dir_p.clone()
+                            };
+                            (dir_p.to_string_lossy().to_string(), gd)
+                        } else {
+                            let gd = if isolated {
+                                data_root.join("instances").join(&inst_id)
+                            } else {
+                                data_root.join("shared-game")
+                            };
+                            (
+                                data_root.join("runtime").to_string_lossy().to_string(),
+                                gd,
+                            )
+                        };
+                        let _ = fs::create_dir_all(&game_dir_path);
+
+                        {
+                            let mut g = state_ref.lock().map_err(|_| "状态锁异常".to_string())?;
+                            if !g.stored.instances.iter().any(|i| i.id == inst_id) {
+                                g.stored.instances.push(InstanceRecord {
+                                    id: inst_id.clone(),
+                                    name: name.clone(),
+                                    version: version.clone(),
+                                    loader: loader.clone(),
+                                    loader_version: installed.loader_version.clone(),
+                                    version_id: installed.profile.clone(),
+                                    directory: game_dir_path.to_string_lossy().to_string(),
+                                    mc_root: mc_root_str,
+                                    java: None,
+                                    memory: None,
+                                    isolation: Some(isolated),
+                                    jvm: None,
+                                    game_args: None,
+                                    join_server: None,
+                                    played: None,
+                                    playtime_ms: 0,
+                                    external: false,
+                                    dir_id: target_dir.as_ref().map(|(id, _, _)| id.clone()),
+                                    dir_label: target_dir.as_ref().map(|(_, lbl, _)| lbl.clone()),
+                                });
+                                g.stored.selected = Some(inst_id.clone());
+                                g.sequence += 1;
+                                let _ = g.save();
+                            }
+                        }
+                        push_snapshot(&app_ref, &state_ref, &run_ref);
+                        Ok(Some(inst_id))
+                    })
+                }),
+            );
+            Ok(Value::String(task_id))
+        }
+        "installLoader" => {
+            let job_mgr = app
+                .try_state::<JobManager>()
+                .ok_or("任务管理器未初始化")?
+                .inner()
+                .clone();
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            let loader = data
+                .get("loader")
+                .and_then(|v| v.as_str())
+                .ok_or("缺少加载器类型")?
+                .to_string();
+            let loader_title = match loader.as_str() {
+                "fabric" => "Fabric",
+                "neoforge" => "NeoForge",
+                "forge" => "Forge",
+                "quilt" => "Quilt",
+                _ => return Err("不支持的模组加载器".into()),
+            };
+            if running.is_running(id) {
+                return Err("请先退出游戏".into());
+            }
+            let (inst, data_root, prefer_mirror, threads, default_java, reuse_roots) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.find_instance(id).ok_or("找不到指定实例")?;
+                if inst.external {
+                    return Err("外部游戏目录暂不支持该操作".into());
+                }
+                let mut reuse = Vec::new();
+                if let Ok(appdata) = std::env::var("APPDATA") {
+                    reuse.push(PathBuf::from(appdata).join(".minecraft"));
+                }
+                for d in &g.stored.settings.game_dirs {
+                    reuse.push(PathBuf::from(&d.path));
+                }
+                (
+                    inst,
+                    g.data_root.clone(),
+                    g.stored.settings.source == "mirror",
+                    g.stored.settings.threads as usize,
+                    g.stored.settings.java.clone(),
+                    reuse,
+                )
+            };
+            let mut loader_version = data
+                .get("loaderVersion")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if loader_version.is_empty() {
+                let list = installer::loader_versions(&inst.version, &loader, prefer_mirror).await?;
+                loader_version = list
+                    .first()
+                    .map(|r| r.id.clone())
+                    .ok_or_else(|| format!("Minecraft {} 暂无可用的 {loader_title} 版本", inst.version))?;
+            }
+            let inst_id = inst.id.clone();
+            let label = format!("为 {} 安装 {loader_title}", inst.name);
+            let state_ref = Arc::clone(&state_arc);
+            let app_ref = app.clone();
+            let run_ref = Arc::clone(&running);
+
+            let task_id = job_mgr.add(
+                label,
+                Some(format!("repair/{inst_id}")),
+                None,
+                Arc::new(move |job_handle| {
+                    let inst = inst.clone();
+                    let loader = loader.clone();
+                    let loader_version = loader_version.clone();
+                    let data_root = data_root.clone();
+                    let default_java = default_java.clone();
+                    let reuse_roots = reuse_roots.clone();
+                    let state_ref = Arc::clone(&state_ref);
+                    let app_ref = app_ref.clone();
+                    let run_ref = Arc::clone(&run_ref);
+                    Box::pin(async move {
+                        let spec = InstallSpec {
+                            version: inst.version.clone(),
+                            loader: loader.clone(),
+                            loader_version: loader_version.clone(),
+                            dir_path: if inst.mc_root.is_empty() {
+                                None
+                            } else {
+                                Some(PathBuf::from(&inst.mc_root))
+                            },
+                            java_override: inst.java.clone().unwrap_or(default_java),
+                            optifine_file: None,
+                        };
+                        let installed = installer::install_game(
+                            &spec,
+                            &data_root,
+                            &reuse_roots,
+                            prefer_mirror,
+                            threads,
+                            &job_handle,
+                        )
+                        .await?;
+                        {
+                            let mut g = state_ref.lock().map_err(|_| "状态锁异常".to_string())?;
+                            if let Some(row) = g.stored.instances.iter_mut().find(|i| i.id == inst.id)
+                            {
+                                row.loader = loader;
+                                row.loader_version = installed.loader_version;
+                                row.version_id = installed.profile;
+                                g.sequence += 1;
+                                let _ = g.save();
+                            }
+                        }
+                        push_snapshot(&app_ref, &state_ref, &run_ref);
+                        Ok(Some(inst.id))
+                    })
+                }),
+            );
+            Ok(Value::String(task_id))
+        }
+        "repair" => {
+            let job_mgr = app
+                .try_state::<JobManager>()
+                .ok_or("任务管理器未初始化")?
+                .inner()
+                .clone();
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            if running.is_running(id) {
+                return Err("请先退出游戏".into());
+            }
+            let (inst, data_root, prefer_mirror, threads, default_java, optifine_file, reuse_roots) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.find_instance(id).ok_or("找不到指定实例")?;
+                let mut reuse = Vec::new();
+                if let Ok(appdata) = std::env::var("APPDATA") {
+                    reuse.push(PathBuf::from(appdata).join(".minecraft"));
+                }
+                for d in &g.stored.settings.game_dirs {
+                    reuse.push(PathBuf::from(&d.path));
+                }
+                (
+                    inst,
+                    g.data_root.clone(),
+                    g.stored.settings.source == "mirror",
+                    g.stored.settings.threads as usize,
+                    g.stored.settings.java.clone(),
+                    g.optifine_file.clone(),
+                    reuse,
+                )
+            };
+
+            let state_ref = Arc::clone(&state_arc);
+            let app_ref = app.clone();
+            let run_ref = Arc::clone(&running);
+
+            if inst.external {
+                let label = format!("补齐 {} 的缺失文件", inst.name);
+                let task_id = job_mgr.add(
+                    label,
+                    Some(format!("verify/{}", inst.id)),
+                    None,
+                    Arc::new(move |job_handle| {
+                        let inst = inst.clone();
+                        let reuse_roots = reuse_roots.clone();
+                        Box::pin(async move {
+                            let mc_root = PathBuf::from(&inst.mc_root);
+                            let _ = installer::verify_instance(
+                                &mc_root,
+                                &inst.version_id,
+                                &reuse_roots,
+                                prefer_mirror,
+                                threads,
+                                &job_handle,
+                            )
+                            .await?;
+                            Ok(Some(inst.id))
+                        })
+                    }),
+                );
+                return Ok(Value::String(task_id));
+            }
+
+            let label = format!("修复 {}", inst.name);
+            let task_id = job_mgr.add(
+                label,
+                Some(format!("repair/{}", inst.id)),
+                None,
+                Arc::new(move |job_handle| {
+                    let inst = inst.clone();
+                    let data_root = data_root.clone();
+                    let default_java = default_java.clone();
+                    let optifine_file = optifine_file.clone();
+                    let reuse_roots = reuse_roots.clone();
+                    let state_ref = Arc::clone(&state_ref);
+                    let app_ref = app_ref.clone();
+                    let run_ref = Arc::clone(&run_ref);
+                    Box::pin(async move {
+                        let spec = InstallSpec {
+                            version: inst.version.clone(),
+                            loader: inst.loader.clone(),
+                            loader_version: inst.loader_version.clone(),
+                            dir_path: if inst.mc_root.is_empty() {
+                                None
+                            } else {
+                                Some(PathBuf::from(&inst.mc_root))
+                            },
+                            java_override: inst.java.clone().unwrap_or(default_java),
+                            optifine_file,
+                        };
+                        let installed = installer::install_game(
+                            &spec,
+                            &data_root,
+                            &reuse_roots,
+                            prefer_mirror,
+                            threads,
+                            &job_handle,
+                        )
+                        .await?;
+                        {
+                            let mut g = state_ref.lock().map_err(|_| "状态锁异常".to_string())?;
+                            if let Some(row) = g.stored.instances.iter_mut().find(|i| i.id == inst.id)
+                            {
+                                row.loader_version = installed.loader_version;
+                                row.version_id = installed.profile;
+                                g.sequence += 1;
+                                let _ = g.save();
+                            }
+                        }
+                        push_snapshot(&app_ref, &state_ref, &run_ref);
+                        Ok(Some(inst.id))
+                    })
+                }),
+            );
+            Ok(Value::String(task_id))
+        }
+        "pause" => {
+            if let Some(mgr) = app.try_state::<JobManager>() {
+                let paused = data.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
+                mgr.set_global_pause(paused);
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "pauseTask" => {
+            if let (Some(mgr), Some(id)) = (
+                app.try_state::<JobManager>(),
+                data.get("id").and_then(|v| v.as_str()),
+            ) {
+                mgr.pause_task(id);
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "resumeTask" => {
+            if let (Some(mgr), Some(id)) = (
+                app.try_state::<JobManager>(),
+                data.get("id").and_then(|v| v.as_str()),
+            ) {
+                mgr.resume_task(id);
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "cancelTask" => {
+            if let (Some(mgr), Some(id)) = (
+                app.try_state::<JobManager>(),
+                data.get("id").and_then(|v| v.as_str()),
+            ) {
+                mgr.cancel_task(id);
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "prioritizeTask" => {
+            if let (Some(mgr), Some(id)) = (
+                app.try_state::<JobManager>(),
+                data.get("id").and_then(|v| v.as_str()),
+            ) {
+                mgr.prioritize_task(id);
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "retry" => {
+            let mgr = app.try_state::<JobManager>().ok_or("任务管理器未初始化")?;
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少任务 ID")?;
+            let new_id = mgr.retry_task(id)?;
+            Ok(Value::String(new_id))
+        }
+        "dismissTask" | "removeTask" => {
+            if let (Some(mgr), Some(id)) = (
+                app.try_state::<JobManager>(),
+                data.get("id").and_then(|v| v.as_str()),
+            ) {
+                mgr.dismiss_task(id);
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "clearFinishedTasks" => {
+            if let Some(mgr) = app.try_state::<JobManager>() {
+                mgr.clear_finished();
+            }
+            Ok(json!({ "ok": true }))
+        }
+
+        // Graceful stubs for M3–M5 modules (content, skins, news, updater)
         "cachedNews" | "refreshNews" => Ok(json!({ "items": [], "error": "" })),
         "skinList" => Ok(json!({ "skins": [], "active": null })),
         "serverOverview" => Ok(json!({ "servers": [], "revision": "missing" })),
@@ -1637,7 +2182,7 @@ async fn launcher_call(
             "version": APP_VERSION,
             "url": "https://github.com/yyy1441drq1/MyMCLauncher/releases/latest"
         })),
-        _ => Err(format!("该功能将在后续里程碑（M2–M5）迁移：{action}")),
+        _ => Err(format!("该功能将在后续里程碑（M3–M5）迁移：{action}")),
     }
 }
 
@@ -1646,9 +2191,52 @@ pub fn run() {
     let app_state = Arc::new(Mutex::new(AppState::load()));
     let running = Arc::new(RunningGames::default());
 
+    let state_setup = Arc::clone(&app_state);
+    let run_setup = Arc::clone(&running);
+
     tauri::Builder::default()
         .manage(Arc::clone(&app_state))
         .manage(Arc::clone(&running))
+        .setup(move |app| {
+            let app_change = app.handle().clone();
+            let st_change = Arc::clone(&state_setup);
+            let rn_change = Arc::clone(&run_setup);
+            let app_prog = app.handle().clone();
+            let st_prog = Arc::clone(&state_setup);
+
+            let job_mgr = JobManager::new(
+                Arc::new(move || {
+                    if let Ok(mut g) = st_change.lock() {
+                        g.sequence += 1;
+                    }
+                    push_snapshot(&app_change, &st_change, &rn_change);
+                }),
+                Arc::new(move |ev| {
+                    let seq = st_prog
+                        .lock()
+                        .map(|mut g| {
+                            g.sequence += 1;
+                            g.sequence
+                        })
+                        .unwrap_or(0);
+                    let _ = app_prog.emit(
+                        "launcher:job-progress",
+                        json!({
+                            "sequence": seq,
+                            "id": ev.id,
+                            "progress": ev.progress,
+                            "speed": ev.speed,
+                            "remaining": ev.remaining,
+                            "detail": ev.detail,
+                            "transfer": ev.transfer,
+                            "steps": ev.steps,
+                        }),
+                    );
+                }),
+            );
+            app.manage(job_mgr);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![launcher_call])
         .on_window_event(|window, event| {
             if let WindowEvent::Resized(_) = event {

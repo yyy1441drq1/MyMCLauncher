@@ -133,6 +133,16 @@ fn rule_allows_windows(rules: Option<&Vec<Value>>, features: &HashMap<&str, bool
     allowed
 }
 
+pub fn rules_allow_windows_x64(item: &Value) -> bool {
+    let features = HashMap::new();
+    let rules = item.get("rules").and_then(|v| v.as_array());
+    rule_allows_windows(rules, &features)
+}
+
+pub fn maven_to_path(name: &str) -> Option<String> {
+    maven_to_rel_path(name, None)
+}
+
 fn maven_to_rel_path(name: &str, classifier: Option<&str>) -> Option<String> {
     let parts: Vec<&str> = name.split(':').collect();
     if parts.len() < 3 {
@@ -141,14 +151,15 @@ fn maven_to_rel_path(name: &str, classifier: Option<&str>) -> Option<String> {
     let group = parts[0].replace('.', "/");
     let artifact = parts[1];
     let version = parts[2];
-    let (ver, ext) = if let Some((v, e)) = version.split_once('@') {
+    let (ver, mut ext) = if let Some((v, e)) = version.split_once('@') {
         (v, e)
     } else {
         (version, "jar")
     };
     let extra_cls = if parts.len() >= 4 {
         let c = parts[3];
-        if let Some((cc, _)) = c.split_once('@') {
+        if let Some((cc, e)) = c.split_once('@') {
+            ext = e;
             Some(cc)
         } else {
             Some(c)
