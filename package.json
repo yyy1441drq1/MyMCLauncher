@@ -1,6 +1,6 @@
 {
   "name": "mc-launcher",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Minecraft Java Edition desktop launcher",
   "repository": {
     "type": "git",
@@ -13,7 +13,9 @@
     "prestart": "npm run build:ui",
     "test": "node --test test.cjs",
     "start": "electron .",
-    "dist:win": "npm run build:ui && electron-builder --config electron-builder.json --win portable --x64 --publish never && node scripts/build-portable-manifest.cjs"
+    "dist:win": "npm run build:ui && electron-builder --config electron-builder.json --win portable --x64 --publish never && node scripts/build-portable-manifest.cjs",
+    "dev:tauri": "node scripts/dev-tauri.cjs",
+    "dist:tauri": "npm run build:ui && node scripts/prepare-tauri-web.cjs && node scripts/build-tauri-win.cjs"
   },
   "type": "commonjs",
   "devDependencies": {

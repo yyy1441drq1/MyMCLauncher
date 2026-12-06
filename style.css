@@ -98,6 +98,7 @@
 [data-theme="dark"][data-accent="gray"] { --accent: #b6babd; --accent-text: #e2e5e8; --accent-wash: rgba(182, 186, 189, 0.16); --accent-ink: #000000; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+html, body { overflow: hidden; }
 body { margin: 0; height: 100dvh; display: grid; grid-template-rows: var(--header-height) minmax(0, 1fr); background: var(--bg); color: var(--ink); user-select: none; }
 #app { display: contents; }
 body, button, input, select, textarea { font-family: inherit; }
@@ -607,13 +608,13 @@ button.header-task-name:hover { color: var(--accent-text); text-decoration: unde
 .previous:is(.skin-page-arrow, .skin-page-group-arrow)::before { transform: translateX(2px) rotate(135deg); }
 .skin-pagination-info {
   anchor-name: --skin-page-number;
-  position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%);
+  position: absolute; bottom: 4px; inset-inline: 0; inline-size: fit-content; margin-inline: auto;
   pointer-events: auto; min-height: 0; white-space: nowrap; color: var(--ink); padding: 5px 12px; border-radius: 999px;
   border: 1px solid var(--divider); background: var(--surface); box-shadow: var(--shadow); font-variant-numeric: tabular-nums;
 }
 .skin-page-picker {
   position: fixed; position-anchor: --skin-page-number; inset: auto;
-  bottom: anchor(bottom); left: anchor(center); translate: -50% 0;
+  bottom: calc(anchor(top) + 10px); left: anchor(center); translate: -50% 0;
   width: min(244px, calc(100% - 32px)); margin: 0; padding: 12px;
   color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
   box-shadow: var(--nav-shadow); transform-origin: center bottom;

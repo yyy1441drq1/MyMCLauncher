@@ -127,6 +127,17 @@ const uvFocusKey = ref<'all' | 'head' | 'hat' | 'body' | 'arms' | 'legs'>('all')
 
 const uvZoomPercent = computed(() => Math.round(uvZoom.value * 100) + '%')
 const canApply = computed(() => Boolean(props.account) && !saving.value && !applying.value)
+const isPresetColor = computed(() => PRESET_COLORS.includes(color.value.toLowerCase()))
+
+function isLightSwatch(hex: string) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
+  if (!m) return false
+  const n = parseInt(m[1], 16)
+  const r = (n >> 16) & 255
+  const g = (n >> 8) & 255
+  const b = n & 255
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.72
+}
 
 // Offscreen 64x64 pixel buffer
 const texCanvas = document.createElement('canvas')
@@ -1678,13 +1689,15 @@ onBeforeUnmount(() => {
       <!-- Right Inspector -->
       <aside class="card se-inspector" aria-label="颜色与图层设置">
         <!-- Color Picker -->
-        <div class="se-block">
+        <div class="se-block se-color-block">
           <div class="se-block-head">
             <span>画笔颜色</span>
-            <span class="muted se-mono">{{ colorHexText }}</span>
+            <span class="muted se-mini-hint">自定义 / 吸色</span>
           </div>
-          <div class="se-color-row">
-            <input type="color" :value="color" class="se-color-native" aria-label="选择颜色" @input="setColor(($event.target as HTMLInputElement).value)">
+          <div class="se-color-bar">
+            <label class="se-color-chip" :style="{ background: color }" title="点击打开调色板">
+              <input type="color" :value="color" class="se-color-native-hidden" aria-label="选择颜色" @input="setColor(($event.target as HTMLInputElement).value)">
+            </label>
             <input v-model="colorHexText" type="text" maxlength="7" class="se-hex-input se-mono" aria-label="十六进制色值" @change="onHexCommit">
           </div>
           <div class="se-swatch-grid">
@@ -1693,24 +1706,26 @@ onBeforeUnmount(() => {
               :key="c"
               type="button"
               class="se-swatch"
-              :class="{ 'is-active': color === c }"
+              :class="{ 'is-active': color.toLowerCase() === c, 'is-light': isLightSwatch(c) }"
               :style="{ background: c }"
               :title="c.toUpperCase()"
               @click="setColor(c)"
             ></button>
           </div>
-          <div class="se-recent-row">
-            <span class="muted se-mini-label">最近</span>
-            <button
-              v-for="c in recentColors"
-              :key="'r-' + c"
-              type="button"
-              class="se-swatch is-sm"
-              :class="{ 'is-active': color === c }"
-              :style="{ background: c }"
-              :title="c.toUpperCase()"
-              @click="setColor(c)"
-            ></button>
+          <div class="se-recent-section">
+            <span class="muted se-mini-label">最近使用</span>
+            <div class="se-swatch-grid se-recent-grid">
+              <button
+                v-for="c in recentColors"
+                :key="'r-' + c"
+                type="button"
+                class="se-swatch is-recent"
+                :class="{ 'is-active': !isPresetColor && color.toLowerCase() === c, 'is-light': isLightSwatch(c) }"
+                :style="{ background: c }"
+                :title="c.toUpperCase()"
+                @click="setColor(c)"
+              ></button>
+            </div>
           </div>
         </div>
 

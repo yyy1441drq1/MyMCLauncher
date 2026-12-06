@@ -676,12 +676,34 @@ function viewInstance(page: string) {
 
 function viewInstanceContent(page: string, item: Instance) {
   const folder = (title: string, type: string) => btn(title, 'folder', { 'data-type': type })
+  const installingLoaderJob = state.jobs.find(
+    (j) => j.key === 'repair/' + item.id && (j.status === 'queued' || j.status === 'running' || j.status === 'paused'),
+  )
+  const quickLoaderActions = (['fabric', 'neoforge', 'forge'] as const).map((ld, idx) => (
+    <button
+      key={ld}
+      type="button"
+      class={idx === 0 ? 'primary cd-mini-btn' : 'secondary cd-mini-btn'}
+      data-action="install-instance-loader"
+      data-id={item.id}
+      data-loader={ld}
+      disabled={item.running || Boolean(installingLoaderJob)}
+    >
+      安装 {loaderNames[ld]}
+    </button>
+  ))
   if (page === 'overview') {
     return (
       <section class="card narrow about-card">
         <h2>实例概览</h2>
         {row('游戏版本', item.version, pill(item.running ? '运行中' : '已安装', item.running))}{' '}
-        {row('模组加载器', [loaderNames[item.loader], item.loaderVersion].filter(Boolean).join(' '), '')}{' '}
+        {row(
+          '模组加载器',
+          installingLoaderJob
+            ? `正在安装加载器…${installingLoaderJob.detail ? '（' + installingLoaderJob.detail + '）' : ''}`
+            : [loaderNames[item.loader], item.loaderVersion].filter(Boolean).join(' '),
+          item.loader === 'vanilla' ? quickLoaderActions : '',
+        )}{' '}
         {item.pack && row('整合包版本', item.pack.release || item.pack.releaseId || '本地整合包', [
           item.pack.project && btn(item.packUpdate ? '查看更新' : '更换版本', 'change-pack-version'),
           item.packBackup && btn('恢复备份', 'restore-pack', {
@@ -696,8 +718,8 @@ function viewInstanceContent(page: string, item: Instance) {
         ])}{' '}
         {row('实例维护', '', [
           [btn('重命名', 'rename'),
-            btn(item.external ? '补齐缺失文件' : '修复依赖', 'repair', { disabled: item.running })],
-          btn(item.external ? '从列表移除' : '删除版本', 'delete-instance', { disabled: item.running }, 'ghost danger'),
+            btn('修复依赖', 'repair', { disabled: item.running })],
+          btn('删除版本', 'delete-instance', { disabled: item.running }, 'ghost danger'),
         ])}
       </section>
     )
@@ -766,9 +788,7 @@ function viewInstanceContent(page: string, item: Instance) {
           <input type="checkbox" id="include-saves" />
         </div>
         <div class="row">
-          {item.external
-            ? <span class="muted small">导入目录中的版本暂不支持导出为整合包。</span>
-            : btn('导出 ZIP', 'export-pack', { disabled: item.running }, 'primary')}
+          {btn('导出 ZIP', 'export-pack', { disabled: item.running }, 'primary')}
         </div>
       </section>
     )
@@ -778,6 +798,21 @@ function viewInstanceContent(page: string, item: Instance) {
   const name = resourceNames[type]
   return (
     <>
+      {type === 'mod' && item.loader === 'vanilla' ? (
+        <div class="instance-vanilla-banner">
+          <div class="instance-vanilla-banner-copy">
+            <strong>当前实例为原版（Minecraft {item.version}）</strong>
+            <span class="muted small">
+              {installingLoaderJob
+                ? `正在安装模组加载器…${installingLoaderJob.detail ? '（' + installingLoaderJob.detail + '）' : ''}`
+                : '直接在此为当前实例安装模组加载器（不会更改实例名称或存档）：'}
+            </span>
+          </div>
+          <div class="instance-vanilla-banner-actions">
+            {installingLoaderJob ? pixelLoader('正在安装模组加载器', true) : quickLoaderActions}
+          </div>
+        </div>
+      ) : null}
       <div class="row wrap" style="margin-bottom:12px">
         {searchBox(
           <input
@@ -1990,30 +2025,47 @@ function renderCatalogueDrawer(
           {btn('重试', 'reload-project-drawer', {}, 'secondary cd-mini-btn')}
         </div>
       ) : !drawer.versions.length ? (
-        isVanillaForMod && targetInstance ? (
-          <div class="cd-state cd-state-action">
-            <span class="cd-state-title">
-              实例「{text(targetInstance.name)}」(Minecraft {targetInstance.version}) 未安装模组加载器
-            </span>
-            <span class="muted small">
-              原版游戏无法直接加载 Mod，可直接为当前实例安装兼容的模组加载器：
-            </span>
-            <div class="cd-state-actions">
-              {suggestedLoaders.map((ld, idx) => (
-                <button
-                  key={ld}
-                  type="button"
-                  class={idx === 0 ? 'primary cd-install-loader-btn' : 'secondary cd-install-loader-btn'}
-                  data-action="install-instance-loader"
-                  data-id={targetInstance.id}
-                  data-loader={ld}
-                >
-                  安装 {loaderNames[ld]}
-                </button>
-              ))}
+        isVanillaForMod && targetInstance ? (() => {
+          const loaderJob = state.jobs.find(
+            (j) =>
+              j.key === 'repair/' + targetInstance.id &&
+              (j.status === 'queued' || j.status === 'running' || j.status === 'paused'),
+          )
+          if (loaderJob) {
+            return (
+              <div class="cd-state" role="status">
+                {pixelLoader('正在安装模组加载器', true)}
+                <span class="muted small">
+                  正在为「{text(targetInstance.name)}」安装模组加载器，完成后自动加载兼容版本…
+                </span>
+              </div>
+            )
+          }
+          return (
+            <div class="cd-state cd-state-action">
+              <span class="cd-state-title">
+                实例「{text(targetInstance.name)}」(Minecraft {targetInstance.version}) 未安装模组加载器
+              </span>
+              <span class="muted small">
+                原版游戏无法直接加载 Mod，可直接为当前实例安装兼容的模组加载器：
+              </span>
+              <div class="cd-state-actions">
+                {suggestedLoaders.map((ld, idx) => (
+                  <button
+                    key={ld}
+                    type="button"
+                    class={idx === 0 ? 'primary cd-install-loader-btn' : 'secondary cd-install-loader-btn'}
+                    data-action="install-instance-loader"
+                    data-id={targetInstance.id}
+                    data-loader={ld}
+                  >
+                    安装 {loaderNames[ld]}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-        ) : isLoaderMismatch && targetInstance ? (
+          )
+        })() : isLoaderMismatch && targetInstance ? (
           <div class="cd-state cd-state-action">
             <span class="cd-state-title">
               当前实例加载器不兼容（{loaderNames[targetInstance.loader]}）
@@ -2037,11 +2089,22 @@ function renderCatalogueDrawer(
         )
       ) : (
         <>
-          {drawer.depsLoading || drawer.dependencies.length ? (
+          {drawer.depsLoading || drawer.dependencies.length ? (() => {
+            const depBadgeCount =
+              drawer.dependencies.length ||
+              new Set(
+                drawer.versions
+                  .slice(0, 20)
+                  .flatMap((v) => v.dependencies || [])
+                  .filter((depId) => depId && depId !== drawer.versionSource.id),
+              ).size
+            return (
             <div class="cd-deps">
               <div class="cd-section-head">
-                <span class="cd-section-title">前置资源</span>
-                <span class="cd-section-note">下载时会自动一并安装</span>
+                <div class="cd-section-title-group">
+                  <span class="cd-section-title">前置资源</span>
+                  {depBadgeCount ? <span class="cd-dep-pill">{depBadgeCount} 项前置</span> : null}
+                </div>
               </div>
               {drawer.depsLoading && !drawer.dependencies.length ? (
                 <div class="cd-deps-loading" role="status">
@@ -2052,13 +2115,17 @@ function renderCatalogueDrawer(
                 <div class="cd-dep-list">
                   {drawer.dependencies.map((dep) => {
                     const depType = dep.type || 'mod'
+                    const depKey = dep.platform + ':' + dep.id
+                    const depStatus = drawer.depInstalled?.[depKey]
+                    const isInstalledEnabled = Boolean(depStatus?.installed && depStatus.enabled)
+                    const isInstalledDisabled = Boolean(depStatus?.installed && !depStatus.enabled)
                     const depTags = (dep.tags || [])
                       .filter((tag) => !Object.hasOwn(catalogueLoaders, tag))
                       .map((tag) => categoryNames[tag] || tag)
                       .filter((tag, i, list) => Boolean(tag) && list.indexOf(tag) === i)
                       .slice(0, 2)
                     return (
-                      <div key={dep.platform + ':' + dep.id} class="cd-dep-card">
+                      <div key={depKey} class="cd-dep-card">
                         <span
                           class="download-thumb catalogue-thumb cd-dep-thumb"
                           aria-hidden="true"
@@ -2070,6 +2137,35 @@ function renderCatalogueDrawer(
                           <div class="download-title-row">
                             <strong class="cd-dep-title">{text(dep.title)}</strong>
                             {dep.rawTitle ? <span class="download-subtitle">{text(dep.rawTitle)}</span> : null}
+                            {targetInstance && drawer.depInstalled ? (
+                              isInstalledEnabled ? (
+                                <span
+                                  class="cd-dep-status is-installed"
+                                  title={depStatus?.file ? `已安装：${depStatus.file}` : '当前实例已安装此前置'}
+                                >
+                                  <span>已安装</span>
+                                  {depStatus?.version ? (
+                                    <span class="cd-dep-status-ver">
+                                      {depStatus.version.startsWith('v') ? depStatus.version : 'v' + depStatus.version}
+                                    </span>
+                                  ) : null}
+                                </span>
+                              ) : isInstalledDisabled ? (
+                                <span
+                                  class="cd-dep-status is-disabled"
+                                  title={depStatus?.file ? `已禁用：${depStatus.file}` : '当前实例中此前置已禁用'}
+                                >
+                                  <span>已禁用</span>
+                                  {depStatus?.version ? (
+                                    <span class="cd-dep-status-ver">
+                                      {depStatus.version.startsWith('v') ? depStatus.version : 'v' + depStatus.version}
+                                    </span>
+                                  ) : null}
+                                </span>
+                              ) : (
+                                <span class="cd-dep-status is-missing">未安装</span>
+                              )
+                            ) : null}
                           </div>
                           <div class="project-description">
                             {depTags.length ? (
@@ -2119,14 +2215,18 @@ function renderCatalogueDrawer(
                           {targetInstance ? (
                             <button
                               type="button"
-                              class="primary cd-dl-btn"
+                              class={isInstalledEnabled ? 'secondary cd-dl-btn' : 'primary cd-dl-btn'}
                               data-action="download-drawer-dependency"
                               data-id={dep.id}
                               data-platform={dep.platform}
                               data-type={depType}
-                              title={`下载前置「${dep.title}」到 ${targetInstance.name}`}
+                              title={
+                                isInstalledEnabled
+                                  ? `重新下载前置「${dep.title}」到 ${targetInstance.name}`
+                                  : `下载前置「${dep.title}」到 ${targetInstance.name}`
+                              }
                             >
-                              下载
+                              {isInstalledEnabled ? '重装' : '下载'}
                             </button>
                           ) : null}
                         </div>
@@ -2139,7 +2239,8 @@ function renderCatalogueDrawer(
                 <span class="cd-section-title">版本列表</span>
               </div>
             </div>
-          ) : null}
+            )
+          })() : null}
           <div class="cd-versions" role="list" aria-label="可用版本列表">
             {(() => {
               const sortedDrawerVersions = [...drawer.versions].sort(
@@ -2169,7 +2270,6 @@ function renderCatalogueDrawer(
                   .join(' / ')
                 const dateObj = new Date(item.updated || NaN)
                 const dateText = item.updated && Number.isFinite(dateObj.getTime()) ? catalogueDate.format(dateObj) : ''
-                const depCount = item.dependencies?.length || 0
                 const cannotDownload = requiresInstance && (!targetInstance || (type === 'datapack' && !drawer.worldId))
                 return (
                   <div key={item.id} class="cd-version-row" role="listitem">
@@ -2181,7 +2281,6 @@ function renderCatalogueDrawer(
                       <span class="cd-version-meta">
                         {gamesText ? <span>{gamesText}</span> : null}
                         {loaderText ? <span>{loaderText}</span> : null}
-                        {depCount ? <span class="cd-dep-pill">{depCount} 项前置</span> : null}
                         {dateText ? <span>{dateText}</span> : null}
                         <span>{text(item.source)}</span>
                       </span>
@@ -2969,7 +3068,7 @@ function viewSettingTools(page: string) {
 
     const versionActions = [
       status === 'downloaded'
-        ? btn('立即重启更新', 'update-install', {}, 'primary')
+        ? btn('立即重启', 'update-install', {}, 'primary')
         : status === 'downloading'
           ? btn(`下载中 ${progress}%`, 'update-download', { disabled: true })
           : status === 'available'

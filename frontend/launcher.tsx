@@ -312,6 +312,32 @@ const activeInstanceId = () => {
   return ui.instance
 }
 
+const LAST_RESOURCE_INSTANCE_KEY = 'pizza:last-resource-instance'
+let lastResourceInstanceId = (() => {
+  try {
+    return localStorage.getItem(LAST_RESOURCE_INSTANCE_KEY) || ''
+  } catch {
+    return ''
+  }
+})()
+
+function rememberResourceInstance(id: string | null | undefined) {
+  if (!id) return
+  lastResourceInstanceId = id
+  try {
+    localStorage.setItem(LAST_RESOURCE_INSTANCE_KEY, id)
+  } catch {}
+}
+
+function preferredResourceInstanceId(instances = state.instances) {
+  return (
+    instances.find((item) => item.id === lastResourceInstanceId)?.id ||
+    instances.find((item) => item.id === visibleSelectedId())?.id ||
+    instances[0]?.id ||
+    ''
+  )
+}
+
 const noticeMotions = new WeakMap<HTMLElement, { visible: boolean; animation: Animation }>()
 function setNoticeVisible(element: HTMLElement, visible: boolean) {
   const previous = noticeMotions.get(element)
@@ -1780,10 +1806,12 @@ function currentProjectDialog(project: ResourceProject, type: ResourceType, alte
   const instances =
     type === 'mod' ? state.instances.filter((row) => row.loader !== 'vanilla') : state.instances
   const initial =
+    instances.find((item) => item.id === lastResourceInstanceId)?.id ||
     instances.find(
       (item) => item.id === visibleSelectedId() && (!browsingVersion || item.version === browsingVersion),
     )?.id ||
     instances.find((item) => item.version === browsingVersion)?.id ||
+    instances.find((item) => item.id === visibleSelectedId())?.id ||
     instances[0]?.id ||
     ''
   const typeLabel = resourceNames[type]
@@ -1907,6 +1935,7 @@ function currentProjectDialog(project: ResourceProject, type: ResourceType, alte
         if (!dir) return
         dirId = dir.dirId
       }
+      if (requiresInstance && form.instance) rememberResourceInstance(form.instance)
       await apiCall('downloadProject', {
         name: project.title,
         id: versionSource.id,
@@ -2067,7 +2096,10 @@ function currentProjectDialog(project: ResourceProject, type: ResourceType, alte
   }
   selectVersion.addEventListener('change', updateVersionMeta)
   worldInput?.addEventListener('change', updateVersionMeta)
-  instanceInput?.addEventListener('change', () => void load())
+  instanceInput?.addEventListener('change', () => {
+    rememberResourceInstance(instanceInput.value)
+    void load()
+  })
   void load()
 }
 
@@ -2093,6 +2125,7 @@ async function launchInstance(id: string, address?: string, world?: string) {
 }
 
 async function launchSelected(id: string, address?: string, world?: string) {
+  rememberResourceInstance(id)
   if (visibleSelectedId() !== id) await apiCall('select', { id })
   await launchInstance(id, address, world)
 }
@@ -2159,6 +2192,31 @@ function centerExpandedCatalogueItem() {
   })
 }
 
+function refreshDrawerDepStatus(entry: CatalogueEntry, token?: number) {
+  const drawer = entry.drawer
+  if (!drawer || !drawer.instanceId || !drawer.dependencies.length) return
+  const requestId = token ?? drawer.requestId
+  const payload = {
+    id: drawer.instanceId,
+    deps: drawer.dependencies.map((dep) => ({
+      key: dep.platform + ':' + dep.id,
+      slug: dep.slug || '',
+      title: dep.title || '',
+      rawTitle: dep.rawTitle || '',
+      type: dep.type || 'mod',
+    })),
+  }
+  void apiCall('checkInstalledDeps', payload)
+    .then((found) => {
+      if (entry.drawer !== drawer || drawer.requestId !== requestId) return
+      drawer.depInstalled = found
+      if (catalogueTabs.get(ui.route)?.entry === entry) {
+        updateCatalogueWindow(entry)
+      }
+    })
+    .catch(() => {})
+}
+
 async function loadCatalogueDrawer(entry: CatalogueEntry, type: ResourceType, explicitPlatform = false) {
   const drawer = entry.drawer
   if (!drawer) return
@@ -2179,6 +2237,7 @@ async function loadCatalogueDrawer(entry: CatalogueEntry, type: ResourceType, ex
   drawer.error = ''
   drawer.versions = []
   drawer.dependencies = []
+  drawer.depInstalled = null
   drawer.depsLoading = false
   if (type === 'datapack' && instance) {
     drawer.worldsLoading = true
@@ -2266,6 +2325,7 @@ async function loadCatalogueDrawer(entry: CatalogueEntry, type: ResourceType, ex
           drawer.dependencies = deps
           drawer.depsLoading = false
           sync()
+          refreshDrawerDepStatus(entry, token)
         })
         .catch(() => {
           if (drawer.requestId !== token) return
@@ -2299,9 +2359,11 @@ const actions: Record<string, Action> = {
     )
       return
     if (!pendingInstanceSelection && state.selected === id) {
+      rememberResourceInstance(id)
       go('home')
       return
     }
+    rememberResourceInstance(id)
     const selection = { id }
     setPendingInstanceSelection(selection)
     if (ui.route === 'home') render()
@@ -2381,27 +2443,16 @@ const actions: Record<string, Action> = {
   'delete-instance': () => {
     const item = currentInstance()
     if (!item) return
-    if (item.external) {
-      confirm(
-        '从列表移除',
-        `只把「${item.name}」从本启动器的列表隐藏，游戏文件仍由原启动器管理。`,
-        '移除',
-        async () => {
-          await apiCall('remove', { id: item.id })
-          go('instances')
-          notify('已从列表移除')
-        },
-      )
-      return
-    }
     confirm(
       '删除实例',
-      `将「${item.name}」的独立实例文件夹移到回收站，并移除启动器中的记录。`,
+      item.external
+        ? `将「${item.name}」的版本目录移到系统回收站（可从回收站恢复），并从列表中移除。`
+        : `将「${item.name}」的独立实例文件夹移到回收站，并移除启动器中的记录。`,
       '删除版本',
       async () => {
         await apiCall('remove', { id: item.id })
         go('instances')
-        notify('实例已删除')
+        notify('实例已移入回收站')
       },
     )
   },
@@ -2410,7 +2461,7 @@ const actions: Record<string, Action> = {
     if (!item) return
     if (!item.external && item.loader === 'optifine' && !(await apiCall('pickOptifine'))) return
     await apiCall('repair', { id: item.id })
-    queued(item.external ? '已加入补齐任务，已有文件不会被覆盖' : '已加入修复任务')
+    queued('已加入修复任务')
   },
   folder: ({ id, type }) => apiCall('openFolder', { id: id || activeInstanceId(), type }),
   'add-files': async ({ type }) => {
@@ -2867,8 +2918,7 @@ const actions: Record<string, Action> = {
         : alternate?.platform === 'modrinth'
           ? alternate
           : project
-    const initialInstance =
-      state.instances.find((item) => item.id === visibleSelectedId())?.id || state.instances[0]?.id || ''
+    const initialInstance = preferredResourceInstanceId()
     const drawer: CatalogueDrawerState = {
       key: id,
       project,
@@ -2880,6 +2930,7 @@ const actions: Record<string, Action> = {
       worldsError: '',
       versions: [],
       dependencies: [],
+      depInstalled: null,
       depsLoading: false,
       versionSource: defaultSource,
       loading: true,
@@ -2931,6 +2982,7 @@ const actions: Record<string, Action> = {
     const chosen = drawer.versions.find((row) => row.id === versionId && row.downloadable)
     if (!chosen) throw Error('请选择可直接下载的版本')
     if (type !== 'modpack' && !drawer.instanceId) throw Error('请先安装一个游戏实例')
+    if (type !== 'modpack') rememberResourceInstance(drawer.instanceId)
     if (type === 'datapack' && !drawer.worldId) throw Error('请先选择目标存档')
     let dirId = ''
     if (type === 'modpack') {
@@ -2958,6 +3010,7 @@ const actions: Record<string, Action> = {
     const targetType = (depType && Object.hasOwn(resourceNames, depType) ? depType : 'mod') as ResourceType
     const instance = state.instances.find((item) => item.id === drawer.instanceId)
     if (!instance) throw Error('请先安装一个游戏实例')
+    rememberResourceInstance(instance.id)
     if (targetType === 'mod' && instance.loader === 'vanilla') {
       throw Error(`实例「${instance.name}」未安装模组加载器`)
     }
@@ -3124,7 +3177,9 @@ document.addEventListener('change', (event) => {
     if (field === 'drawerInstance') {
       const tab = catalogueTabs.get(ui.route)
       if (tab?.entry.drawer) {
-        tab.entry.drawer.instanceId = String(value)
+        const nextId = String(value)
+        tab.entry.drawer.instanceId = nextId
+        rememberResourceInstance(nextId)
         await loadCatalogueDrawer(tab.entry, ui.route.slice(9) as ResourceType)
       }
     } else if (field === 'drawerWorld') {
@@ -3424,18 +3479,39 @@ function applySnapshot(next: LauncherState) {
     applyTheme()
     if (!previous) renderNavigation()
     render({ scrollTop: !previous ? 0 : undefined })
-    if (!previous && ui.route === 'home') enterHomePage()
+    if (!previous && ui.route === 'home' && !document.documentElement.dataset.bootOverlay) enterHomePage()
   } else if (ui.route === 'tasks' || ui.route === 'pack-install') {
     updateDownloads()
     renderTasksBadge()
   } else renderTasksBadge()
   const activeTab = catalogueTabs.get(ui.route)
   const activeDrawer = activeTab?.entry.drawer
-  if (activeDrawer && activeDrawer.instanceId && previous) {
-    const prevInst = previous.instances.find((item) => item.id === activeDrawer.instanceId)
-    const nextInst = next.instances.find((item) => item.id === activeDrawer.instanceId)
-    if (prevInst && nextInst && (prevInst.loader !== nextInst.loader || prevInst.version !== nextInst.version)) {
-      void loadCatalogueDrawer(activeTab.entry, ui.route.slice(9) as ResourceType)
+  if (previous) {
+    const newlyCompletedDownload = next.jobs.some((job) => {
+      if (job.status !== 'done') return false
+      const prevJob = previous.jobs.find((p) => p.id === job.id)
+      return !prevJob || prevJob.status !== 'done'
+    })
+    for (const [route, tab] of catalogueTabs) {
+      const dr = tab.entry.drawer
+      if (!dr || !dr.instanceId) continue
+      const prevInst = previous.instances.find((item) => item.id === dr.instanceId)
+      const nextInst = next.instances.find((item) => item.id === dr.instanceId)
+      if (prevInst && nextInst && (prevInst.loader !== nextInst.loader || prevInst.version !== nextInst.version)) {
+        void loadCatalogueDrawer(tab.entry, route.slice(9) as ResourceType)
+        continue
+      }
+      if (newlyCompletedDownload && dr.dependencies.length) {
+        refreshDrawerDepStatus(tab.entry)
+      }
+    }
+    if (activeDrawer && activeDrawer.instanceId && activeTab) {
+      const loaderKey = 'repair/' + activeDrawer.instanceId
+      const prevInstalling = previous.jobs.some((j) => j.key === loaderKey && taskActive(j))
+      const nextInstalling = next.jobs.some((j) => j.key === loaderKey && taskActive(j))
+      if (prevInstalling !== nextInstalling) {
+        updateCatalogueWindow(activeTab.entry)
+      }
     }
   }
   if (accountsChanged || loginChanged) {

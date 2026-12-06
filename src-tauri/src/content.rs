@@ -1,0 +1,2609 @@
+use crate::download::{
+    atomic_rename, download_batch, download_file, make_http_client, DownloadArtifact,
+};
+use crate::installer::{self, InstallSpec};
+use crate::jobs::JobHandle;
+use base64::Engine;
+use flate2::read::GzDecoder;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::UNIX_EPOCH;
+
+const MCIM_MIRROR: &str = "https://mod.mcimirror.top";
+const MOD_CSV_GZ: &[u8] = include_bytes!("../../data/mod.csv.gz");
+const MODPACK_CSV_GZ: &[u8] = include_bytes!("../../data/modpack.csv.gz");
+
+// ==================== OFFLINE CHINESE DICTIONARY ====================
+
+#[derive(Debug, Clone)]
+struct DictEntry {
+    wiki_id: u64,
+    is_modpack: bool,
+    cf_slug: String,
+    mr_slug: String,
+    cn_primary: String,
+    cn_aliases: Vec<String>,
+    en_name: String,
+    abbr_lower: String,
+}
+
+struct DictDb {
+    by_cf: HashMap<String, usize>,
+    by_mr: HashMap<String, usize>,
+    entries: Vec<DictEntry>,
+}
+
+static MOD_DB: OnceLock<DictDb> = OnceLock::new();
+static PACK_DB: OnceLock<DictDb> = OnceLock::new();
+
+fn has_cjk(s: &str) -> bool {
+    s.chars()
+        .any(|c| ('\u{3400}'..='\u{9FFF}').contains(&c) || ('\u{F900}'..='\u{FAFF}').contains(&c))
+}
+
+fn load_dict(gz: &[u8], is_modpack: bool) -> DictDb {
+    let mut dec = GzDecoder::new(gz);
+    let mut raw = String::new();
+    let _ = dec.read_to_string(&mut raw);
+
+    let mut entries = Vec::new();
+    let mut by_cf = HashMap::new();
+    let mut by_mr = HashMap::new();
+
+    for line in raw.lines() {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let cols: Vec<&str> = line.split(',').collect();
+        if cols.len() < 6 {
+            continue;
+        }
+        let wiki_id = cols[0].trim().parse::<u64>().unwrap_or(0);
+        let cf_slug = cols[1].trim().to_lowercase();
+        let mr_slug = cols[2].trim().to_lowercase();
+        let cn_raw = cols[3].trim();
+        let en_name = cols[4].trim().to_string();
+        let abbr_lower = cols[5].trim().to_lowercase();
+
+        let cn_name = if has_cjk(cn_raw) { cn_raw } else { "" };
+        if cn_name.is_empty() && wiki_id == 0 {
+            continue;
+        }
+        let cn_aliases: Vec<String> = cn_name
+            .split('/')
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let cn_primary = cn_name
+            .split('/')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+
+        let idx = entries.len();
+        entries.push(DictEntry {
+            wiki_id,
+            is_modpack,
+            cf_slug: cf_slug.clone(),
+            mr_slug: mr_slug.clone(),
+            cn_primary,
+            cn_aliases,
+            en_name,
+            abbr_lower,
+        });
+        if !cf_slug.is_empty() {
+            by_cf.entry(cf_slug).or_insert(idx);
+        }
+        if !mr_slug.is_empty() {
+            by_mr.entry(mr_slug).or_insert(idx);
+        }
+    }
+
+    DictDb {
+        by_cf,
+        by_mr,
+        entries,
+    }
+}
+
+fn get_dict(kind: &str) -> Option<&'static DictDb> {
+    match kind {
+        "modpack" => Some(PACK_DB.get_or_init(|| load_dict(MODPACK_CSV_GZ, true))),
+        "mod" | "datapack" => Some(MOD_DB.get_or_init(|| load_dict(MOD_CSV_GZ, false))),
+        _ => None,
+    }
+}
+
+fn lookup_dict(kind: &str, platform: &str, slug: &str) -> Option<&'static DictEntry> {
+    let db = get_dict(kind)?;
+    let key = slug.trim().to_lowercase();
+    if key.is_empty() {
+        return None;
+    }
+    let idx = if platform == "curseforge" {
+        db.by_cf.get(&key).or_else(|| db.by_mr.get(&key))
+    } else {
+        db.by_mr.get(&key).or_else(|| db.by_cf.get(&key))
+    };
+    idx.and_then(|&i| db.entries.get(i))
+}
+
+pub fn expand_chinese_query(kind: &str, query: &str, platform: &str) -> String {
+    let q = query.trim();
+    if q.is_empty() || !has_cjk(q) {
+        return q.to_string();
+    }
+    let Some(db) = get_dict(kind) else {
+        return q.to_string();
+    };
+    let lower = q.to_lowercase();
+    // Exact alias match first
+    for entry in &db.entries {
+        if entry.cn_aliases.iter().any(|a| a == &lower) {
+            let slug = if platform == "curseforge" && !entry.cf_slug.is_empty() {
+                &entry.cf_slug
+            } else if !entry.mr_slug.is_empty() {
+                &entry.mr_slug
+            } else {
+                &entry.en_name
+            };
+            if !slug.is_empty() {
+                return slug.replace('-', " ");
+            }
+        }
+    }
+    // Substring match
+    for entry in &db.entries {
+        if entry.cn_aliases.iter().any(|a| a.contains(&lower)) || entry.abbr_lower == lower {
+            if !entry.en_name.is_empty() {
+                return entry.en_name.clone();
+            }
+        }
+    }
+    q.to_string()
+}
+
+pub fn is_valid_wiki_url(url: &str) -> bool {
+    url.starts_with("https://www.mcmod.cn/class/")
+        || url.starts_with("https://www.mcmod.cn/modpack/")
+}
+
+fn url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            b' ' => out.push_str("%20"),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+// ==================== API HELPERS ====================
+
+async fn modrinth_json(client: &reqwest::Client, route: &str, prefer_mirror: bool) -> Result<Value, String> {
+    let official = format!("https://api.modrinth.com/v2{route}");
+    let mirror = format!("{MCIM_MIRROR}/modrinth/v2{route}");
+    let urls = if prefer_mirror {
+        [mirror, official]
+    } else {
+        [official, mirror]
+    };
+    let mut last_err = String::from("Modrinth 请求失败");
+    for u in urls {
+        match client.get(&u).send().await {
+            Ok(resp) if resp.status().is_success() => match resp.json::<Value>().await {
+                Ok(v) => return Ok(v),
+                Err(e) => last_err = e.to_string(),
+            },
+            Ok(resp) => last_err = format!("Modrinth HTTP {}", resp.status().as_u16()),
+            Err(e) => last_err = e.to_string(),
+        }
+    }
+    Err(last_err)
+}
+
+async fn curseforge_request(
+    client: &reqwest::Client,
+    route: &str,
+    post_body: Option<Value>,
+) -> Result<Value, String> {
+    let api_key = std::env::var("CURSEFORGE_API_KEY").ok().filter(|s| !s.is_empty());
+    let mut sources: Vec<(String, Option<String>)> = Vec::new();
+    if let Some(k) = api_key {
+        sources.push((format!("https://api.curseforge.com/v1{route}"), Some(k)));
+    }
+    sources.push((format!("{MCIM_MIRROR}/curseforge/v1{route}"), None));
+
+    let mut last_err = String::from("CurseForge 请求失败");
+    for (url, key) in sources {
+        let mut req = if let Some(ref body) = post_body {
+            client.post(&url).json(body)
+        } else {
+            client.get(&url)
+        };
+        if let Some(k) = key {
+            req = req.header("x-api-key", k);
+        }
+        match req.send().await {
+            Ok(resp) if resp.status().is_success() => match resp.json::<Value>().await {
+                Ok(v) => return Ok(v),
+                Err(e) => last_err = e.to_string(),
+            },
+            Ok(resp) => last_err = format!("CurseForge HTTP {}", resp.status().as_u16()),
+            Err(e) => last_err = e.to_string(),
+        }
+    }
+    Err(last_err)
+}
+
+fn curse_class_id(kind: &str) -> Option<u32> {
+    match kind {
+        "mod" => Some(6),
+        "modpack" => Some(4471),
+        "datapack" => Some(6945),
+        "resourcepack" => Some(12),
+        "shader" => Some(6552),
+        _ => None,
+    }
+}
+
+fn curse_loader_id(loader: &str) -> Option<u32> {
+    match loader {
+        "forge" => Some(1),
+        "liteloader" => Some(3),
+        "fabric" => Some(4),
+        "quilt" => Some(5),
+        "neoforge" => Some(6),
+        _ => None,
+    }
+}
+
+fn curse_loader_name(id: u64) -> Option<&'static str> {
+    match id {
+        1 => Some("forge"),
+        3 => Some("liteloader"),
+        4 => Some("fabric"),
+        5 => Some("quilt"),
+        6 => Some("neoforge"),
+        _ => None,
+    }
+}
+
+fn translate_mr_tag(slug: &str) -> Option<&'static str> {
+    match slug {
+        "adventure" => Some("冒险"),
+        "cursed" => Some("恶搞"),
+        "decoration" => Some("装饰"),
+        "economy" => Some("经济"),
+        "equipment" => Some("装备"),
+        "food" => Some("食物"),
+        "game-mechanics" => Some("机制"),
+        "library" => Some("前置库"),
+        "magic" => Some("魔法"),
+        "management" => Some("管理"),
+        "minigame" => Some("小游戏"),
+        "mobs" => Some("生物"),
+        "optimization" => Some("性能优化"),
+        "social" => Some("服务器"),
+        "storage" => Some("仓储"),
+        "technology" => Some("科技"),
+        "transportation" => Some("运输"),
+        "utility" => Some("实用"),
+        "worldgen" => Some("世界元素"),
+        "challenging" => Some("硬核"),
+        "combat" => Some("战斗"),
+        "kitchen-sink" | "kitchen_sink" => Some("水槽包"),
+        "lightweight" => Some("轻量"),
+        "multiplayer" => Some("多人"),
+        "quests" => Some("任务"),
+        "realistic" => Some("写实风"),
+        "fantasy" => Some("幻想风"),
+        "vanilla-like" => Some("原版风"),
+        "simplistic" => Some("简洁风"),
+        "tweaks" => Some("改良"),
+        "modded" => Some("兼容 Mod"),
+        "16x" => Some("16x"),
+        "32x" => Some("32x"),
+        "64x" => Some("64x"),
+        "128x" => Some("128x"),
+        "256x" => Some("256x"),
+        "512x+" => Some("超高清"),
+        _ => None,
+    }
+}
+
+fn resolve_cf_category_id(kind: &str, cat: &str) -> Option<u32> {
+    match (kind, cat) {
+        ("mod", "technology") => Some(412),
+        ("mod", "magic") => Some(419),
+        ("mod", "adventure") => Some(422),
+        ("mod", "optimization") => Some(6814),
+        ("mod", "utility") => Some(5191),
+        ("mod", "worldgen") => Some(406),
+        ("mod", "decoration") => Some(424),
+        ("mod", "equipment") => Some(434),
+        ("mod", "mobs") => Some(411),
+        ("mod", "food") => Some(436),
+        ("mod", "storage") => Some(420),
+        ("mod", "transportation") => Some(414),
+        ("mod", "game-mechanics") => Some(4773),
+        ("mod", "library") => Some(421),
+        ("mod", "social") => Some(435),
+        ("modpack", "adventure") => Some(4475),
+        ("modpack", "technology") => Some(4472),
+        ("modpack", "magic") => Some(4473),
+        ("modpack", "quests") => Some(4478),
+        ("modpack", "challenging") => Some(4479),
+        ("modpack", "combat") => Some(4483),
+        ("modpack", "multiplayer") => Some(4484),
+        ("modpack", "lightweight") => Some(4481),
+        ("modpack", "optimization") => Some(5128),
+        ("modpack", "kitchen-sink") => Some(4482),
+        ("resourcepack", "vanilla-like") => Some(403),
+        ("resourcepack", "realistic") => Some(400),
+        ("resourcepack", "simplistic") | ("resourcepack", "16x") => Some(393),
+        ("resourcepack", "tweaks") => Some(404),
+        ("resourcepack", "modded") => Some(4465),
+        ("resourcepack", "32x") => Some(394),
+        ("resourcepack", "64x") => Some(395),
+        ("resourcepack", "128x") => Some(396),
+        ("resourcepack", "256x") => Some(397),
+        ("resourcepack", "512x+") => Some(398),
+        ("resourcepack", "fonts") => Some(5244),
+        ("shader", "realistic") | ("shader", "semi-realistic") => Some(6553),
+        ("shader", "fantasy") | ("shader", "cartoon") => Some(6554),
+        ("shader", "vanilla-like") => Some(6555),
+        ("datapack", "adventure") => Some(6948),
+        ("datapack", "technology") => Some(6951),
+        ("datapack", "magic") => Some(6952),
+        ("datapack", "worldgen") => Some(6949),
+        ("datapack", "utility") => Some(6953),
+        ("datapack", "library") => Some(6950),
+        _ => None,
+    }
+}
+
+fn enrich_localized_item(item: &mut Value, kind: &str, platform: &str) {
+    let slug = item.get("slug").and_then(|v| v.as_str()).unwrap_or("");
+    if let Some(entry) = lookup_dict(kind, platform, slug) {
+        if let Some(obj) = item.as_object_mut() {
+            if !entry.cn_primary.is_empty() {
+                obj.insert("zhTitle".into(), json!(entry.cn_primary));
+            }
+            if entry.wiki_id > 0 {
+                let path_seg = if entry.is_modpack { "modpack" } else { "class" };
+                obj.insert(
+                    "wikiUrl".into(),
+                    json!(format!("https://www.mcmod.cn/{path_seg}/{}.html", entry.wiki_id)),
+                );
+            }
+        }
+    }
+}
+
+// ==================== SEARCH & VERSIONS ====================
+
+pub async fn project_search(params: &Value, prefer_mirror: bool) -> Result<Value, String> {
+    let kind = params.get("type").and_then(|v| v.as_str()).unwrap_or("mod");
+    let class_id = curse_class_id(kind).ok_or("项目分类无效")?;
+    let platform = params
+        .get("platform")
+        .and_then(|v| v.as_str())
+        .unwrap_or("modrinth");
+    let raw_query = params
+        .get("query")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(100)
+        .collect::<String>();
+    let version = params
+        .get("version")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let loader = params
+        .get("loader")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let sort = params.get("sort").and_then(|v| v.as_str()).unwrap_or("");
+    let offset = params.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
+
+    let mut cat_keys: Vec<String> = Vec::new();
+    if let Some(arr) = params.get("categories").and_then(|v| v.as_array()) {
+        for c in arr {
+            if let Some(s) = c.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                cat_keys.push(s.to_string());
+            }
+        }
+    } else if let Some(s) = params.get("category").and_then(|v| v.as_str()) {
+        for part in s.split(',') {
+            let t = part.trim();
+            if !t.is_empty() {
+                cat_keys.push(t.to_string());
+            }
+        }
+    }
+
+    let api_query = expand_chinese_query(kind, &raw_query, platform);
+    let client = make_http_client();
+
+    if platform == "curseforge" {
+        if offset >= 10000 {
+            return Ok(json!({ "total": 10000, "consumed": 0, "results": [] }));
+        }
+        let sort_field = match sort {
+            "downloads" => "6",
+            "updated" => "3",
+            "newest" => "11",
+            "follows" => "2",
+            _ => {
+                if api_query.is_empty() {
+                    "6"
+                } else {
+                    "2"
+                }
+            }
+        };
+        let page_size = 12u64.min(10000 - offset);
+        let mut qs = format!(
+            "gameId=432&classId={class_id}&sortField={sort_field}&sortOrder=desc&index={offset}&pageSize={page_size}"
+        );
+        if !api_query.is_empty() {
+            qs.push_str(&format!("&searchFilter={}", url_encode(&api_query)));
+        }
+        if !version.is_empty() {
+            qs.push_str(&format!("&gameVersion={}", url_encode(version)));
+        }
+        if kind != "datapack" {
+            if let Some(lid) = curse_loader_id(loader) {
+                qs.push_str(&format!("&modLoaderType={lid}"));
+            }
+        }
+        let cf_cats: Vec<u32> = cat_keys
+            .iter()
+            .filter_map(|k| resolve_cf_category_id(kind, k))
+            .collect();
+        if cf_cats.len() == 1 {
+            qs.push_str(&format!("&categoryId={}", cf_cats[0]));
+        } else if cf_cats.len() > 1 {
+            let encoded = serde_json::to_string(&cf_cats).unwrap_or_default();
+            qs.push_str(&format!("&categoryIds={}", url_encode(&encoded)));
+        }
+
+        let resp = curseforge_request(&client, &format!("/mods/search?{qs}"), None).await?;
+        let data = resp
+            .get("data")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let total = resp
+            .get("pagination")
+            .and_then(|p| p.get("totalCount"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+            .min(10000);
+        let consumed = data.len();
+
+        let mut results = Vec::new();
+        for proj in data {
+            if proj.get("classId").and_then(|v| v.as_u64()) != Some(class_id as u64) {
+                continue;
+            }
+            let id = proj
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .map(|n| n.to_string())
+                .unwrap_or_default();
+            let logo = proj
+                .get("logo")
+                .and_then(|l| l.get("thumbnailUrl").or_else(|| l.get("url")))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let mut games = Vec::new();
+            let mut loaders = Vec::new();
+            if let Some(idxs) = proj.get("latestFilesIndexes").and_then(|v| v.as_array()) {
+                for row in idxs {
+                    if let Some(gv) = row.get("gameVersion").and_then(|v| v.as_str()) {
+                        if !games.contains(&gv.to_string()) {
+                            games.push(gv.to_string());
+                        }
+                    }
+                    if let Some(ml) = row.get("modLoader").and_then(|v| v.as_u64()) {
+                        if let Some(lname) = curse_loader_name(ml) {
+                            if !loaders.contains(&lname.to_string()) {
+                                loaders.push(lname.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            let mut item = json!({
+                "id": id,
+                "title": proj.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+                "description": proj.get("summary").and_then(|v| v.as_str()).unwrap_or(""),
+                "downloads": proj.get("downloadCount").and_then(|v| v.as_u64()).unwrap_or(0),
+                "slug": proj.get("slug").and_then(|v| v.as_str()).unwrap_or(""),
+                "icon": logo,
+                "updated": proj.get("dateModified").and_then(|v| v.as_str()).unwrap_or(""),
+                "published": proj.get("dateReleased").and_then(|v| v.as_str()).unwrap_or(""),
+                "platform": "curseforge",
+                "source": "CurseForge",
+                "games": games,
+                "tags": [],
+                "categories": loaders,
+            });
+            enrich_localized_item(&mut item, kind, "curseforge");
+            results.push(item);
+        }
+        return Ok(json!({ "total": total, "consumed": consumed, "results": results }));
+    }
+
+    // Modrinth v2 search
+    let mut facets: Vec<Vec<String>> = vec![vec![format!("project_type:{kind}")]];
+    if !version.is_empty() {
+        facets.push(vec![format!("versions:{version}")]);
+    }
+    for c in &cat_keys {
+        facets.push(vec![format!("categories:{c}")]);
+    }
+    if !loader.is_empty() && loader != "vanilla" && kind != "datapack" {
+        facets.push(vec![format!("categories:{loader}")]);
+    }
+    let index = match sort {
+        "downloads" | "updated" | "newest" | "follows" => sort,
+        _ => {
+            if api_query.is_empty() {
+                "downloads"
+            } else {
+                "relevance"
+            }
+        }
+    };
+    let facets_json = serde_json::to_string(&facets).unwrap_or_else(|_| "[]".into());
+    let route = format!(
+        "/search?query={}&facets={}&limit=12&offset={offset}&index={index}",
+        url_encode(&api_query),
+        url_encode(&facets_json)
+    );
+    let data = modrinth_json(&client, &route, prefer_mirror).await?;
+    let total = data.get("total_hits").and_then(|v| v.as_u64()).unwrap_or(0);
+    let hits = data
+        .get("hits")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let consumed = hits.len();
+
+    let mut results = Vec::new();
+    for p in hits {
+        let pid = p.get("project_id").and_then(|v| v.as_str()).unwrap_or("");
+        let icon = p.get("icon_url").and_then(|v| v.as_str()).unwrap_or("");
+        let cats: Vec<String> = p
+            .get("display_categories")
+            .or_else(|| p.get("categories"))
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str())
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let tags: Vec<&str> = cats
+            .iter()
+            .filter_map(|c| translate_mr_tag(c.as_str()))
+            .collect();
+        let mut item = json!({
+            "id": pid,
+            "title": p.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+            "description": p.get("description").and_then(|v| v.as_str()).unwrap_or(""),
+            "downloads": p.get("downloads").and_then(|v| v.as_u64()).unwrap_or(0),
+            "slug": p.get("slug").and_then(|v| v.as_str()).unwrap_or(""),
+            "icon": if icon.starts_with("https://cdn.modrinth.com/data/") { icon } else { "" },
+            "updated": p.get("date_modified").and_then(|v| v.as_str()).unwrap_or(""),
+            "published": p.get("date_created").and_then(|v| v.as_str()).unwrap_or(""),
+            "games": p.get("versions").cloned().unwrap_or(json!([])),
+            "tags": tags,
+            "categories": p.get("categories").cloned().unwrap_or(json!([])),
+            "platform": "modrinth",
+            "source": "Modrinth",
+        });
+        if kind == "modpack" {
+            let mut gallery = Vec::new();
+            if let Some(fg) = p.get("featured_gallery").and_then(|v| v.as_str()) {
+                if fg.starts_with("https://cdn.modrinth.com/") {
+                    gallery.push(fg.to_string());
+                }
+            }
+            if let Some(arr) = p.get("gallery").and_then(|v| v.as_array()) {
+                for g in arr {
+                    if let Some(u) = g.as_str() {
+                        if u.starts_with("https://cdn.modrinth.com/")
+                            && !gallery.contains(&u.to_string())
+                        {
+                            gallery.push(u.to_string());
+                        }
+                    }
+                    if gallery.len() >= 3 {
+                        break;
+                    }
+                }
+            }
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("gallery".into(), json!(gallery));
+                obj.insert(
+                    "follows".into(),
+                    p.get("follows").cloned().unwrap_or(json!(0)),
+                );
+            }
+        }
+        enrich_localized_item(&mut item, kind, "modrinth");
+        results.push(item);
+    }
+
+    Ok(json!({ "total": total, "consumed": consumed, "results": results }))
+}
+
+pub async fn project_versions(params: &Value, prefer_mirror: bool) -> Result<Value, String> {
+    let id = params.get("id").and_then(|v| v.as_str()).ok_or("缺少项目 ID")?;
+    let kind = params.get("type").and_then(|v| v.as_str()).unwrap_or("mod");
+    let platform = params
+        .get("platform")
+        .and_then(|v| v.as_str())
+        .unwrap_or("modrinth");
+    let version = params
+        .get("version")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let loader = params
+        .get("loader")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let client = make_http_client();
+
+    if platform == "curseforge" {
+        let mut qs = String::from("pageSize=50");
+        if !version.is_empty() {
+            qs.push_str(&format!("&gameVersion={}", url_encode(version)));
+        }
+        if kind == "mod" {
+            if let Some(lid) = curse_loader_id(loader) {
+                qs.push_str(&format!("&modLoaderType={lid}"));
+            }
+        }
+        let resp = curseforge_request(&client, &format!("/mods/{id}/files?{qs}"), None).await?;
+        let data = resp
+            .get("data")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let mut out = Vec::new();
+        for row in data {
+            let dl_url = row.get("downloadUrl").and_then(|v| v.as_str()).unwrap_or("");
+            let gvs: Vec<String> = row
+                .get("gameVersions")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str())
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let games: Vec<String> = gvs
+                .iter()
+                .filter(|g| g.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false))
+                .cloned()
+                .collect();
+            let loaders: Vec<String> = gvs
+                .iter()
+                .map(|g| g.to_lowercase())
+                .filter(|g| curse_loader_id(g).is_some())
+                .collect();
+            let deps: Vec<String> = row
+                .get("dependencies")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter(|d| d.get("relationType").and_then(|v| v.as_u64()) == Some(3))
+                        .filter_map(|d| d.get("modId").and_then(|v| v.as_u64()))
+                        .map(|n| n.to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let rel_type = match row.get("releaseType").and_then(|v| v.as_u64()) {
+                Some(1) => "release",
+                Some(2) => "beta",
+                _ => "alpha",
+            };
+            out.push(json!({
+                "id": row.get("id").and_then(|v| v.as_u64()).map(|n| n.to_string()).unwrap_or_default(),
+                "name": row.get("displayName").and_then(|v| v.as_str()).unwrap_or(""),
+                "number": row.get("displayName").or_else(|| row.get("fileName")).and_then(|v| v.as_str()).unwrap_or(""),
+                "type": rel_type,
+                "games": games,
+                "loaders": loaders,
+                "downloads": row.get("downloadCount").and_then(|v| v.as_u64()).unwrap_or(0),
+                "downloadable": !dl_url.is_empty(),
+                "updated": row.get("fileDate").and_then(|v| v.as_str()).unwrap_or(""),
+                "source": "CurseForge",
+                "dependencies": deps,
+            }));
+        }
+        return Ok(Value::Array(out));
+    }
+
+    // Modrinth versions
+    let mut query_parts = Vec::new();
+    if !version.is_empty() {
+        query_parts.push(format!(
+            "game_versions={}",
+            url_encode(&json!([version]).to_string())
+        ));
+    }
+    if kind == "datapack" {
+        query_parts.push(format!(
+            "loaders={}",
+            url_encode(&json!(["datapack"]).to_string())
+        ));
+    } else if !loader.is_empty() && kind == "mod" {
+        query_parts.push(format!(
+            "loaders={}",
+            url_encode(&json!([loader]).to_string())
+        ));
+    }
+    let route = if query_parts.is_empty() {
+        format!("/project/{id}/version")
+    } else {
+        format!("/project/{id}/version?{}", query_parts.join("&"))
+    };
+    let mut list = modrinth_json(&client, &route, prefer_mirror)
+        .await?
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if list.is_empty() && !version.is_empty() && matches!(kind, "datapack" | "resourcepack" | "shader") {
+        let fallback_route = format!("/project/{id}/version");
+        list = modrinth_json(&client, &fallback_route, prefer_mirror)
+            .await?
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+    }
+
+    let mut out = Vec::new();
+    for row in list.into_iter().take(100) {
+        let files_len = row
+            .get("files")
+            .and_then(|v| v.as_array())
+            .map(|a| a.len())
+            .unwrap_or(0);
+        if files_len == 0 {
+            continue;
+        }
+        let deps: Vec<String> = row
+            .get("dependencies")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter(|d| d.get("dependency_type").and_then(|v| v.as_str()) == Some("required"))
+                    .filter_map(|d| d.get("project_id").and_then(|v| v.as_str()))
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.push(json!({
+            "id": row.get("id").and_then(|v| v.as_str()).unwrap_or(""),
+            "name": row.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+            "number": row.get("version_number").and_then(|v| v.as_str()).unwrap_or(""),
+            "type": row.get("version_type").and_then(|v| v.as_str()).unwrap_or("release"),
+            "games": row.get("game_versions").cloned().unwrap_or(json!([])),
+            "loaders": row.get("loaders").cloned().unwrap_or(json!([])),
+            "downloads": row.get("downloads").and_then(|v| v.as_u64()).unwrap_or(0),
+            "downloadable": true,
+            "updated": row.get("date_published").and_then(|v| v.as_str()).unwrap_or(""),
+            "source": "Modrinth",
+            "dependencies": deps,
+        }));
+    }
+    Ok(Value::Array(out))
+}
+
+pub async fn project_dependencies(params: &Value, prefer_mirror: bool) -> Result<Value, String> {
+    let ids: Vec<String> = params
+        .get("ids")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .take(12)
+                .collect()
+        })
+        .unwrap_or_default();
+    if ids.is_empty() {
+        return Ok(json!([]));
+    }
+    let platform = params
+        .get("platform")
+        .and_then(|v| v.as_str())
+        .unwrap_or("modrinth");
+    let client = make_http_client();
+
+    if platform == "curseforge" {
+        let mod_ids: Vec<u64> = ids.iter().filter_map(|s| s.parse::<u64>().ok()).collect();
+        if mod_ids.is_empty() {
+            return Ok(json!([]));
+        }
+        let resp = curseforge_request(&client, "/mods", Some(json!({ "modIds": mod_ids }))).await?;
+        let mut out = Vec::new();
+        if let Some(arr) = resp.get("data").and_then(|v| v.as_array()) {
+            for p in arr {
+                let mut item = json!({
+                    "id": p.get("id").and_then(|v| v.as_u64()).map(|n| n.to_string()).unwrap_or_default(),
+                    "title": p.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+                    "description": p.get("summary").and_then(|v| v.as_str()).unwrap_or(""),
+                    "downloads": p.get("downloadCount").and_then(|v| v.as_u64()).unwrap_or(0),
+                    "slug": p.get("slug").and_then(|v| v.as_str()).unwrap_or(""),
+                    "icon": p.get("logo").and_then(|l| l.get("thumbnailUrl").or_else(|| l.get("url"))).and_then(|v| v.as_str()).unwrap_or(""),
+                    "updated": p.get("dateModified").and_then(|v| v.as_str()).unwrap_or(""),
+                    "platform": "curseforge",
+                    "source": "CurseForge",
+                    "type": "mod",
+                    "tags": [],
+                    "categories": [],
+                });
+                enrich_localized_item(&mut item, "mod", "curseforge");
+                out.push(item);
+            }
+        }
+        return Ok(Value::Array(out));
+    }
+
+    let route = format!(
+        "/projects?ids={}",
+        url_encode(&serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into()))
+    );
+    let list = modrinth_json(&client, &route, prefer_mirror)
+        .await?
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for p in list {
+        let ptype = p
+            .get("project_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("mod");
+        let mut item = json!({
+            "id": p.get("id").and_then(|v| v.as_str()).unwrap_or(""),
+            "title": p.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+            "description": p.get("description").and_then(|v| v.as_str()).unwrap_or(""),
+            "downloads": p.get("downloads").and_then(|v| v.as_u64()).unwrap_or(0),
+            "slug": p.get("slug").and_then(|v| v.as_str()).unwrap_or(""),
+            "icon": p.get("icon_url").and_then(|v| v.as_str()).unwrap_or(""),
+            "updated": p.get("updated").and_then(|v| v.as_str()).unwrap_or(""),
+            "platform": "modrinth",
+            "source": "Modrinth",
+            "type": ptype,
+            "tags": [],
+            "categories": p.get("categories").cloned().unwrap_or(json!([])),
+        });
+        enrich_localized_item(&mut item, ptype, "modrinth");
+        out.push(item);
+    }
+    Ok(Value::Array(out))
+}
+
+pub async fn project_icon_data_url(
+    data_root: &Path,
+    url: &str,
+    alternates: &[String],
+) -> Result<String, String> {
+    let mut candidates = Vec::new();
+    if !url.is_empty() {
+        candidates.push(url.to_string());
+    }
+    for a in alternates {
+        if !a.is_empty() && !candidates.contains(a) {
+            candidates.push(a.clone());
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(String::new());
+    }
+
+    let cache_dir = data_root.join("cache").join("project-icons");
+    let _ = fs::create_dir_all(&cache_dir);
+    let client = make_http_client();
+
+    for cand in candidates {
+        if !cand.starts_with("https://") {
+            continue;
+        }
+        let key = hex::encode(Sha256::digest(cand.as_bytes()));
+        let cache_file = cache_dir.join(&key);
+        let bytes = if let Ok(existing) = fs::read(&cache_file) {
+            if !existing.is_empty() {
+                existing
+            } else {
+                continue;
+            }
+        } else {
+            let Ok(resp) = client.get(&cand).send().await else {
+                continue;
+            };
+            if !resp.status().is_success() {
+                continue;
+            }
+            let Ok(b) = resp.bytes().await else { continue };
+            if b.is_empty() || b.len() > 5 * 1024 * 1024 {
+                continue;
+            }
+            let _ = fs::write(&cache_file, &b);
+            b.to_vec()
+        };
+
+        let mime = detect_image_mime(&bytes);
+        if !mime.is_empty() {
+            return Ok(format!(
+                "data:{mime};base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(&bytes)
+            ));
+        }
+    }
+    Ok(String::new())
+}
+
+fn detect_image_mime(bytes: &[u8]) -> &'static str {
+    if bytes.len() >= 8 && &bytes[..8] == b"\x89PNG\r\n\x1a\n" {
+        "image/png"
+    } else if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        "image/jpeg"
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else if bytes.len() >= 6 && (&bytes[..6] == b"GIF87a" || &bytes[..6] == b"GIF89a") {
+        "image/gif"
+    } else {
+        ""
+    }
+}
+
+// ==================== INSTALL RESOURCE & MODPACK ====================
+
+pub async fn install_resource(
+    params: &Value,
+    game_dir: &Path,
+    prefer_mirror: bool,
+    job: &JobHandle,
+) -> Result<(), String> {
+    let platform = params
+        .get("platform")
+        .and_then(|v| v.as_str())
+        .unwrap_or("modrinth");
+    let kind = params.get("type").and_then(|v| v.as_str()).unwrap_or("mod");
+    let project_id = params.get("id").and_then(|v| v.as_str()).ok_or("缺少项目 ID")?;
+    let version_id = params
+        .get("versionId")
+        .and_then(|v| v.as_str())
+        .ok_or("缺少版本 ID")?;
+
+    let target_dir = match kind {
+        "mod" => game_dir.join("mods"),
+        "resourcepack" => game_dir.join("resourcepacks"),
+        "shader" => game_dir.join("shaderpacks"),
+        "datapack" => {
+            let world = params
+                .get("world")
+                .and_then(|v| v.as_str())
+                .unwrap_or("__instance__");
+            if world == "__instance__" {
+                game_dir.join("datapacks")
+            } else {
+                game_dir.join("saves").join(world).join("datapacks")
+            }
+        }
+        _ => return Err("不支持的资源类型".into()),
+    };
+    fs::create_dir_all(&target_dir).map_err(|e| format!("无法创建目标目录: {e}"))?;
+
+    let client = make_http_client();
+    job.report_percent("获取资源下载信息", 10, 0, None);
+
+    let (filename, urls, sha1, size) = if platform == "curseforge" {
+        let resp = curseforge_request(
+            &client,
+            &format!("/mods/{project_id}/files/{version_id}"),
+            None,
+        )
+        .await?;
+        let file_obj = resp.get("data").ok_or("找不到 CurseForge 文件信息")?;
+        let fname = file_obj
+            .get("fileName")
+            .and_then(|v| v.as_str())
+            .ok_or("缺少文件名")?
+            .to_string();
+        let dl_url = file_obj
+            .get("downloadUrl")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .ok_or("作者未允许第三方下载该文件，请前往 CurseForge 官网手动下载")?
+            .to_string();
+        let sha1 = file_obj
+            .get("hashes")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| {
+                arr.iter()
+                    .find(|h| h.get("algo").and_then(|a| a.as_u64()) == Some(1))
+                    .and_then(|h| h.get("value").and_then(|v| v.as_str()))
+            })
+            .map(String::from);
+        let size = file_obj.get("fileLength").and_then(|v| v.as_u64());
+        (fname, vec![dl_url], sha1, size)
+    } else {
+        let ver = modrinth_json(&client, &format!("/version/{version_id}"), prefer_mirror).await?;
+        let files = ver
+            .get("files")
+            .and_then(|v| v.as_array())
+            .ok_or("版本没有可下载的文件")?;
+        let primary = files
+            .iter()
+            .find(|f| f.get("primary").and_then(|v| v.as_bool()) == Some(true))
+            .or_else(|| files.first())
+            .ok_or("版本文件列表为空")?;
+        let fname = primary
+            .get("filename")
+            .and_then(|v| v.as_str())
+            .ok_or("缺少文件名")?
+            .to_string();
+        let raw_url = primary
+            .get("url")
+            .and_then(|v| v.as_str())
+            .ok_or("缺少下载链接")?;
+        let mut urls = vec![raw_url.to_string()];
+        if let Some(rest) = raw_url.strip_prefix("https://cdn.modrinth.com") {
+            let m = format!("{MCIM_MIRROR}{rest}");
+            if prefer_mirror {
+                urls.insert(0, m);
+            } else {
+                urls.push(m);
+            }
+        }
+        let sha1 = primary
+            .get("hashes")
+            .and_then(|h| h.get("sha1"))
+            .and_then(|v| v.as_str())
+            .map(String::from);
+        let size = primary.get("size").and_then(|v| v.as_u64());
+        (fname, urls, sha1, size)
+    };
+
+    let safe_name = Path::new(&filename)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or("文件名无效")?;
+    let target = target_dir.join(safe_name);
+    let art = DownloadArtifact {
+        urls,
+        target,
+        sha1,
+        sha256: None,
+        size,
+        verify_zip: safe_name.ends_with(".jar") || safe_name.ends_with(".zip"),
+        candidates: vec![],
+    };
+
+    let j = job.clone();
+    download_file(&client, &art, &job.token(), move |cur, tot, _| {
+        j.report_transfer(Some("正在下载资源"), cur, tot, 0, None);
+    })
+    .await?;
+
+    job.report_percent("资源安装完成", 100, 0, Some(0));
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+pub struct InstalledPackInfo {
+    pub name: String,
+    pub version: String,
+    pub loader: String,
+    pub loader_version: String,
+    pub profile: String,
+    pub game_dir: PathBuf,
+    pub mc_root: PathBuf,
+}
+
+/// Download a Modrinth `.mrpack` or CurseForge `.zip` modpack archive to cache and install it as a new instance.
+#[allow(clippy::too_many_arguments)]
+pub async fn install_online_modpack(
+    platform: &str,
+    project_id: &str,
+    version_id: &str,
+    name_hint: &str,
+    instance_id: &str,
+    data_root: &Path,
+    target_dir: Option<&Path>,
+    reuse_roots: &[PathBuf],
+    prefer_mirror: bool,
+    threads: usize,
+    java_override: &str,
+    job: &JobHandle,
+) -> Result<InstalledPackInfo, String> {
+    let client = make_http_client();
+    let cache_dir = data_root.join("cache").join("packs");
+    fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
+    job.report_percent("获取整合包信息", 3, 0, None);
+
+    let (pack_file, urls, sha1, size) = if platform == "curseforge" {
+        let resp = curseforge_request(
+            &client,
+            &format!("/mods/{project_id}/files/{version_id}"),
+            None,
+        )
+        .await?;
+        let file_obj = resp.get("data").ok_or("找不到 CurseForge 整合包文件")?;
+        let fname = file_obj
+            .get("fileName")
+            .and_then(|v| v.as_str())
+            .unwrap_or("modpack.zip");
+        let dl_url = file_obj
+            .get("downloadUrl")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .ok_or("该 CurseForge 整合包不支持第三方直接下载")?
+            .to_string();
+        let sha1 = file_obj
+            .get("hashes")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| {
+                arr.iter()
+                    .find(|h| h.get("algo").and_then(|a| a.as_u64()) == Some(1))
+                    .and_then(|h| h.get("value").and_then(|v| v.as_str()))
+            })
+            .map(String::from);
+        let size = file_obj.get("fileLength").and_then(|v| v.as_u64());
+        (cache_dir.join(format!("cf-{version_id}-{fname}")), vec![dl_url], sha1, size)
+    } else {
+        let ver = modrinth_json(&client, &format!("/version/{version_id}"), prefer_mirror).await?;
+        let files = ver
+            .get("files")
+            .and_then(|v| v.as_array())
+            .ok_or("整合包缺少文件")?;
+        let primary = files
+            .iter()
+            .find(|f| f.get("primary").and_then(|v| v.as_bool()) == Some(true))
+            .or_else(|| files.first())
+            .ok_or("整合包文件列表为空")?;
+        let fname = primary
+            .get("filename")
+            .and_then(|v| v.as_str())
+            .unwrap_or("pack.mrpack");
+        let raw_url = primary
+            .get("url")
+            .and_then(|v| v.as_str())
+            .ok_or("缺少下载链接")?;
+        let mut urls = vec![raw_url.to_string()];
+        if let Some(rest) = raw_url.strip_prefix("https://cdn.modrinth.com") {
+            let m = format!("{MCIM_MIRROR}{rest}");
+            if prefer_mirror {
+                urls.insert(0, m);
+            } else {
+                urls.push(m);
+            }
+        }
+        let sha1 = primary
+            .get("hashes")
+            .and_then(|h| h.get("sha1"))
+            .and_then(|v| v.as_str())
+            .map(String::from);
+        let size = primary.get("size").and_then(|v| v.as_u64());
+        (cache_dir.join(format!("mr-{version_id}-{fname}")), urls, sha1, size)
+    };
+
+    let art = DownloadArtifact {
+        urls,
+        target: pack_file.clone(),
+        sha1,
+        sha256: None,
+        size,
+        verify_zip: true,
+        candidates: vec![],
+    };
+    download_file(&client, &art, &job.token(), |_, _, _| {}).await?;
+
+    install_pack_archive(
+        &pack_file,
+        name_hint,
+        instance_id,
+        data_root,
+        target_dir,
+        reuse_roots,
+        prefer_mirror,
+        threads,
+        java_override,
+        job,
+    )
+    .await
+}
+
+/// Inspect a local `.mrpack` or CurseForge `.zip` pack file and return preview metadata.
+pub fn inspect_pack_file(path: &Path) -> Result<Value, String> {
+    let file = File::open(path).map_err(|e| format!("无法打开整合包文件: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("不是有效的 ZIP/mrpack 压缩包: {e}"))?;
+
+    let fallback_name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("整合包")
+        .to_string();
+
+    if let Ok(mut entry) = archive.by_name("modrinth.index.json") {
+        let mut text = String::new();
+        entry.read_to_string(&mut text).map_err(|e| e.to_string())?;
+        let idx: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let deps = idx.get("dependencies").and_then(|v| v.as_object());
+        let mc = deps
+            .and_then(|d| d.get("minecraft"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let (loader, loader_ver) = extract_mrpack_loader(deps);
+        let name = idx
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&fallback_name)
+            .to_string();
+        let file_count = idx
+            .get("files")
+            .and_then(|v| v.as_array())
+            .map(|a| a.len())
+            .unwrap_or(0);
+        return Ok(json!({
+            "id": uuid::Uuid::new_v4().to_string(),
+            "path": path.to_string_lossy(),
+            "format": "mrpack",
+            "name": name,
+            "version": mc,
+            "loader": loader,
+            "loaderVersion": loader_ver,
+            "fileCount": file_count,
+        }));
+    }
+
+    if let Ok(mut entry) = archive.by_name("manifest.json") {
+        let mut text = String::new();
+        entry.read_to_string(&mut text).map_err(|e| e.to_string())?;
+        let mf: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let mc = mf
+            .get("minecraft")
+            .and_then(|m| m.get("version"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let (loader, loader_ver) = extract_cfpack_loader(&mf);
+        let name = mf
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&fallback_name)
+            .to_string();
+        let file_count = mf
+            .get("files")
+            .and_then(|v| v.as_array())
+            .map(|a| a.len())
+            .unwrap_or(0);
+        return Ok(json!({
+            "id": uuid::Uuid::new_v4().to_string(),
+            "path": path.to_string_lossy(),
+            "format": "curseforge",
+            "name": name,
+            "version": mc,
+            "loader": loader,
+            "loaderVersion": loader_ver,
+            "fileCount": file_count,
+        }));
+    }
+
+    Err("无法识别的整合包格式（需要 modrinth.index.json 或 CurseForge manifest.json）".into())
+}
+
+fn extract_mrpack_loader(deps: Option<&serde_json::Map<String, Value>>) -> (String, String) {
+    let Some(d) = deps else {
+        return ("vanilla".into(), String::new());
+    };
+    for (k, loader) in [
+        ("fabric-loader", "fabric"),
+        ("quilt-loader", "quilt"),
+        ("neoforge", "neoforge"),
+        ("forge", "forge"),
+    ] {
+        if let Some(v) = d.get(k).and_then(|x| x.as_str()) {
+            return (loader.into(), v.to_string());
+        }
+    }
+    ("vanilla".into(), String::new())
+}
+
+fn extract_cfpack_loader(mf: &Value) -> (String, String) {
+    if let Some(arr) = mf
+        .get("minecraft")
+        .and_then(|m| m.get("modLoaders"))
+        .and_then(|v| v.as_array())
+    {
+        let primary = arr
+            .iter()
+            .find(|l| l.get("primary").and_then(|v| v.as_bool()) == Some(true))
+            .or_else(|| arr.first());
+        if let Some(id) = primary.and_then(|l| l.get("id")).and_then(|v| v.as_str()) {
+            for (prefix, loader) in [
+                ("neoforge-", "neoforge"),
+                ("forge-", "forge"),
+                ("fabric-", "fabric"),
+                ("quilt-", "quilt"),
+            ] {
+                if let Some(ver) = id.strip_prefix(prefix) {
+                    return (loader.into(), ver.to_string());
+                }
+            }
+        }
+    }
+    ("vanilla".into(), String::new())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn install_pack_archive(
+    archive_path: &Path,
+    name_hint: &str,
+    instance_id: &str,
+    data_root: &Path,
+    target_dir: Option<&Path>,
+    reuse_roots: &[PathBuf],
+    prefer_mirror: bool,
+    threads: usize,
+    java_override: &str,
+    job: &JobHandle,
+) -> Result<InstalledPackInfo, String> {
+    let meta = inspect_pack_file(archive_path)?;
+    let format = meta.get("format").and_then(|v| v.as_str()).unwrap_or("");
+    let pack_name = if !name_hint.trim().is_empty() {
+        name_hint.trim().to_string()
+    } else {
+        meta.get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("整合包")
+            .to_string()
+    };
+    let mc_version = meta
+        .get("version")
+        .and_then(|v| v.as_str())
+        .ok_or("整合包缺少 Minecraft 版本")?
+        .to_string();
+    let loader = meta
+        .get("loader")
+        .and_then(|v| v.as_str())
+        .unwrap_or("vanilla")
+        .to_string();
+    let loader_ver = meta
+        .get("loaderVersion")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    // Step 1: Install Minecraft + Mod Loader
+    let spec = InstallSpec {
+        version: mc_version.clone(),
+        loader: loader.clone(),
+        loader_version: loader_ver.clone(),
+        dir_path: target_dir.map(|p| p.to_path_buf()),
+        java_override: java_override.to_string(),
+        optifine_file: None,
+    };
+    let installed =
+        installer::install_game(&spec, data_root, reuse_roots, prefer_mirror, threads, job).await?;
+
+    let mc_root = target_dir
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| data_root.join("runtime"));
+    let game_dir = if let Some(td) = target_dir {
+        td.join("versions").join(&installed.profile)
+    } else {
+        data_root.join("instances").join(instance_id)
+    };
+    fs::create_dir_all(&game_dir).map_err(|e| e.to_string())?;
+
+    // Step 2: Download modpack files
+    let client = make_http_client();
+    let mut downloads: Vec<DownloadArtifact> = Vec::new();
+    let mut override_prefixes: Vec<String> = vec!["overrides/".into(), "client-overrides/".into()];
+
+    if format == "mrpack" {
+        let idx: Value = {
+            let f = File::open(archive_path).map_err(|e| e.to_string())?;
+            let mut z = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
+            let mut e = z.by_name("modrinth.index.json").map_err(|e| e.to_string())?;
+            let mut s = String::new();
+            e.read_to_string(&mut s).map_err(|e| e.to_string())?;
+            serde_json::from_str(&s).map_err(|e| e.to_string())?
+        };
+        if let Some(files) = idx.get("files").and_then(|v| v.as_array()) {
+            for f in files {
+                if f.get("env")
+                    .and_then(|e| e.get("client"))
+                    .and_then(|v| v.as_str())
+                    == Some("unsupported")
+                {
+                    continue;
+                }
+                let Some(rel) = f.get("path").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                if rel.contains("..") || Path::new(rel).is_absolute() {
+                    continue;
+                }
+                let mut urls: Vec<String> = f
+                    .get("downloads")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|u| u.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if urls.is_empty() {
+                    continue;
+                }
+                if let Some(first) = urls.first().cloned() {
+                    if let Some(rest) = first.strip_prefix("https://cdn.modrinth.com") {
+                        let m = format!("{MCIM_MIRROR}{rest}");
+                        if prefer_mirror {
+                            urls.insert(0, m);
+                        } else {
+                            urls.push(m);
+                        }
+                    }
+                }
+                downloads.push(DownloadArtifact {
+                    urls,
+                    target: game_dir.join(rel),
+                    sha1: f
+                        .get("hashes")
+                        .and_then(|h| h.get("sha1"))
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
+                    sha256: None,
+                    size: f.get("fileSize").and_then(|v| v.as_u64()),
+                    verify_zip: false,
+                    candidates: vec![],
+                });
+            }
+        }
+    } else if format == "curseforge" {
+        let mf: Value = {
+            let f = File::open(archive_path).map_err(|e| e.to_string())?;
+            let mut z = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
+            let mut e = z.by_name("manifest.json").map_err(|e| e.to_string())?;
+            let mut s = String::new();
+            e.read_to_string(&mut s).map_err(|e| e.to_string())?;
+            serde_json::from_str(&s).map_err(|e| e.to_string())?
+        };
+        if let Some(ov) = mf.get("overrides").and_then(|v| v.as_str()) {
+            let trimmed = ov.trim_matches('/');
+            if !trimmed.is_empty() {
+                override_prefixes = vec![format!("{trimmed}/")];
+            }
+        }
+        let file_ids: Vec<u64> = mf
+            .get("files")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter(|r| r.get("required").and_then(|v| v.as_bool()).unwrap_or(true))
+                    .filter_map(|r| r.get("fileID").and_then(|v| v.as_u64()))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if !file_ids.is_empty() {
+            job.report_percent("解析 CurseForge 整合包文件列表", 65, 0, None);
+            for chunk in file_ids.chunks(80) {
+                let resp = curseforge_request(
+                    &client,
+                    "/mods/files",
+                    Some(json!({ "fileIds": chunk })),
+                )
+                .await?;
+                if let Some(arr) = resp.get("data").and_then(|v| v.as_array()) {
+                    for row in arr {
+                        let Some(fname) = row.get("fileName").and_then(|v| v.as_str()) else {
+                            continue;
+                        };
+                        let dl_url = row
+                            .get("downloadUrl")
+                            .and_then(|v| v.as_str())
+                            .map(String::from)
+                            .or_else(|| {
+                                let fid = row.get("id").and_then(|v| v.as_u64())?;
+                                let hi = fid / 1000;
+                                let lo = fid % 1000;
+                                Some(format!(
+                                    "https://edge.forgecdn.net/files/{hi}/{lo}/{}",
+                                    url_encode(fname)
+                                ))
+                            });
+                        let Some(url) = dl_url else { continue };
+                        let folder = if fname.ends_with(".jar") {
+                            "mods"
+                        } else {
+                            "resourcepacks"
+                        };
+                        let sha1 = row
+                            .get("hashes")
+                            .and_then(|v| v.as_array())
+                            .and_then(|h| {
+                                h.iter()
+                                    .find(|x| x.get("algo").and_then(|a| a.as_u64()) == Some(1))
+                                    .and_then(|x| x.get("value").and_then(|v| v.as_str()))
+                            })
+                            .map(String::from);
+                        downloads.push(DownloadArtifact {
+                            urls: vec![url],
+                            target: game_dir.join(folder).join(fname),
+                            sha1,
+                            sha256: None,
+                            size: row.get("fileLength").and_then(|v| v.as_u64()),
+                            verify_zip: false,
+                            candidates: vec![],
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    if !downloads.is_empty() {
+        let j = job.clone();
+        download_batch(&client, downloads, threads, job.token(), move |p| {
+            j.report_transfer(
+                Some("下载整合包文件"),
+                p.bytes,
+                p.total,
+                p.speed,
+                Some(p.remaining),
+            );
+        })
+        .await?;
+    }
+
+    // Step 3: Extract overrides/ and client-overrides/
+    job.report_percent("解压整合包覆盖文件", 96, 0, None);
+    {
+        let f = File::open(archive_path).map_err(|e| e.to_string())?;
+        let mut archive = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+            if entry.is_dir() {
+                continue;
+            }
+            let name = entry.name().replace('\\', "/");
+            for prefix in &override_prefixes {
+                if let Some(rel) = name.strip_prefix(prefix.as_str()) {
+                    if rel.is_empty() || rel.contains("..") || Path::new(rel).is_absolute() {
+                        continue;
+                    }
+                    let dest = game_dir.join(rel);
+                    if let Some(p) = dest.parent() {
+                        let _ = fs::create_dir_all(p);
+                    }
+                    let mut out = File::create(&dest).map_err(|e| e.to_string())?;
+                    std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+                }
+            }
+        }
+    }
+
+    job.report_percent("整合包安装完成", 100, 0, Some(0));
+    Ok(InstalledPackInfo {
+        name: pack_name,
+        version: mc_version,
+        loader,
+        loader_version: installed.loader_version,
+        profile: installed.profile,
+        game_dir,
+        mc_root,
+    })
+}
+
+// ==================== PUBLIC SERVERS (MODRINTH V3) ====================
+
+pub async fn search_public_servers(params: &Value) -> Result<Value, String> {
+    let query = params
+        .get("query")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(100)
+        .collect::<String>();
+    let version = params.get("version").and_then(|v| v.as_str()).unwrap_or("");
+    let category = params.get("category").and_then(|v| v.as_str()).unwrap_or("");
+    let offset = params.get("offset").and_then(|v| v.as_u64()).unwrap_or(0).min(10000);
+
+    let mut filters = vec!["project_types = minecraft_java_server".to_string()];
+    if !version.is_empty() {
+        filters.push(format!("game_versions IN [{}]", json!(version)));
+    }
+    if matches!(category, "smp" | "pvp" | "skyblock" | "minigames" | "technical") {
+        filters.push(format!("categories IN [{}]", json!(category)));
+    }
+    let index = if query.is_empty() {
+        "minecraft_java_server.verified_plays_2w"
+    } else {
+        "relevance"
+    };
+    let url = format!(
+        "https://api.modrinth.com/v3/search?limit=16&offset={offset}&query={}&index={index}&new_filters={}",
+        url_encode(&query),
+        url_encode(&filters.join(" AND "))
+    );
+    let client = make_http_client();
+    let data: Value = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("公开服目录请求失败: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("解析公开服目录失败: {e}"))?;
+
+    let hits = data
+        .get("hits")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let total = data.get("total_hits").and_then(|v| v.as_u64()).unwrap_or(0);
+    let next = if !hits.is_empty() && offset + (hits.len() as u64) < total {
+        Some(offset + hits.len() as u64)
+    } else {
+        None
+    };
+
+    let results: Vec<Value> = hits.iter().filter_map(map_public_server).collect();
+    Ok(json!({ "results": results, "next": next }))
+}
+
+fn map_public_server(row: &Value) -> Option<Value> {
+    let srv = row.get("minecraft_java_server")?;
+    let content = srv.get("content")?;
+    let kind = content.get("kind").and_then(|v| v.as_str())?;
+    if kind != "vanilla" && kind != "modpack" {
+        return None;
+    }
+    let id = row
+        .get("id")
+        .or_else(|| row.get("project_id"))
+        .and_then(|v| v.as_str())?;
+    let addr = srv.get("address").and_then(|v| v.as_str())?;
+    let slug = row.get("slug").and_then(|v| v.as_str()).unwrap_or(id);
+    let ping = srv.get("ping").and_then(|p| p.get("data"));
+    let games = if kind == "vanilla" {
+        content.get("supported_game_versions")
+    } else {
+        row.get("game_versions")
+    }
+    .cloned()
+    .unwrap_or(json!([]));
+    let pack = if kind == "modpack" {
+        json!({
+            "project": content.get("project_id").and_then(|v| v.as_str()).unwrap_or(""),
+            "version": content.get("version_id").and_then(|v| v.as_str()).unwrap_or(""),
+            "name": content.get("project_name").and_then(|v| v.as_str()).unwrap_or(""),
+        })
+    } else {
+        Value::Null
+    };
+    Some(json!({
+        "id": id,
+        "slug": slug,
+        "url": format!("https://modrinth.com/server/{slug}"),
+        "address": addr,
+        "kind": kind,
+        "name": row.get("name").or_else(|| row.get("title")).and_then(|v| v.as_str()).unwrap_or(id),
+        "summary": row.get("summary").and_then(|v| v.as_str()).unwrap_or(""),
+        "icon": row.get("icon_url").and_then(|v| v.as_str()).unwrap_or(""),
+        "online": ping.and_then(|d| d.get("players_online")).cloned().unwrap_or(Value::Null),
+        "max": ping.and_then(|d| d.get("players_max")).cloned().unwrap_or(Value::Null),
+        "games": games,
+        "recommended": content.get("recommended_game_version").and_then(|v| v.as_str()).unwrap_or(""),
+        "pack": pack,
+    }))
+}
+
+pub async fn public_server_details(id: &str, prefer_mirror: bool) -> Result<Value, String> {
+    let client = make_http_client();
+    let raw: Value = client
+        .get(format!("https://api.modrinth.com/v3/project/{id}"))
+        .send()
+        .await
+        .map_err(|e| format!("获取服务器详情失败: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("解析服务器详情失败: {e}"))?;
+
+    let mut server = map_public_server(&raw).ok_or("该服务器已从目录下架")?;
+    let kind = server.get("kind").and_then(|v| v.as_str()).unwrap_or("vanilla");
+    if kind == "vanilla" {
+        let ver = server
+            .get("recommended")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                server
+                    .get("games")
+                    .and_then(|g| g.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|v| v.as_str())
+            })
+            .unwrap_or("")
+            .to_string();
+        if let Some(obj) = server.as_object_mut() {
+            obj.insert("version".into(), json!(ver));
+            obj.insert("loader".into(), json!("vanilla"));
+            obj.insert("release".into(), json!(""));
+        }
+        return Ok(server);
+    }
+
+    let pack_ver_id = server
+        .get("pack")
+        .and_then(|p| p.get("version"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if let Ok(ver_obj) = modrinth_json(&client, &format!("/version/{pack_ver_id}"), prefer_mirror).await {
+        let mc_ver = ver_obj
+            .get("game_versions")
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first())
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let ldr = ver_obj
+            .get("loaders")
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first())
+            .and_then(|v| v.as_str())
+            .unwrap_or("fabric")
+            .to_string();
+        let rel = ver_obj
+            .get("name")
+            .or_else(|| ver_obj.get("version_number"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if let Some(obj) = server.as_object_mut() {
+            obj.insert("version".into(), json!(mc_ver));
+            obj.insert("loader".into(), json!(ldr));
+            obj.insert("release".into(), json!(rel));
+        }
+    }
+    Ok(server)
+}
+
+// ==================== INSTANCE FILES, MOD METADATA & ARTWORK ====================
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceFileItem {
+    pub name: String,
+    pub size: u64,
+    pub mtime_ms: u64,
+    pub enabled: bool,
+}
+
+pub fn subfolder_for_type(kind: &str) -> Result<&'static str, String> {
+    match kind {
+        "mod" => Ok("mods"),
+        "resourcepack" => Ok("resourcepacks"),
+        "shader" => Ok("shaderpacks"),
+        "saves" => Ok("saves"),
+        "screenshots" => Ok("screenshots"),
+        "crash-reports" => Ok("crash-reports"),
+        "root" => Ok(""),
+        _ => Err("未知实例文件夹".into()),
+    }
+}
+
+fn matches_file_ext(kind: &str, name: &str) -> bool {
+    let lower = name.to_lowercase();
+    match kind {
+        "mod" => lower.ends_with(".jar") || lower.ends_with(".jar.disabled"),
+        "resourcepack" | "shader" => lower.ends_with(".zip") || lower.ends_with(".zip.disabled"),
+        _ => false,
+    }
+}
+
+pub fn list_instance_files(game_dir: &Path, kind: &str) -> Result<Vec<InstanceFileItem>, String> {
+    let sub = subfolder_for_type(kind)?;
+    let dir = game_dir.join(sub);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !matches_file_ext(kind, &name) {
+            continue;
+        }
+        let meta = entry.metadata().ok();
+        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let mtime_ms = meta
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let enabled = !name.to_lowercase().ends_with(".disabled");
+        out.push(InstanceFileItem {
+            name,
+            size,
+            mtime_ms,
+            enabled,
+        });
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(out)
+}
+
+pub fn read_mod_jar_metadata(jar_path: &Path) -> Vec<Value> {
+    let Ok(file) = File::open(jar_path) else {
+        return Vec::new();
+    };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else {
+        return Vec::new();
+    };
+
+    // 1. Fabric: fabric.mod.json
+    if let Ok(mut e) = archive.by_name("fabric.mod.json") {
+        let mut s = String::new();
+        if e.read_to_string(&mut s).is_ok() {
+            if let Ok(v) = serde_json::from_str::<Value>(&s) {
+                let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("");
+                let name = v.get("name").and_then(|x| x.as_str()).unwrap_or(id);
+                let version = v.get("version").and_then(|x| x.as_str()).unwrap_or("");
+                let desc = v.get("description").and_then(|x| x.as_str()).unwrap_or("");
+                let provides: Vec<String> = v
+                    .get("provides")
+                    .and_then(|x| x.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|p| p.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !id.is_empty() || !name.is_empty() {
+                    return vec![json!({
+                        "id": id,
+                        "name": name,
+                        "version": version,
+                        "description": desc,
+                        "provides": provides
+                    })];
+                }
+            }
+        }
+    }
+
+    // 2. Quilt: quilt.mod.json
+    if let Ok(mut e) = archive.by_name("quilt.mod.json") {
+        let mut s = String::new();
+        if e.read_to_string(&mut s).is_ok() {
+            if let Ok(v) = serde_json::from_str::<Value>(&s) {
+                if let Some(ql) = v.get("quilt_loader") {
+                    let id = ql.get("id").and_then(|x| x.as_str()).unwrap_or("");
+                    let ver = ql.get("version").and_then(|x| x.as_str()).unwrap_or("");
+                    let md = ql.get("metadata");
+                    let name = md
+                        .and_then(|m| m.get("name"))
+                        .and_then(|x| x.as_str())
+                        .unwrap_or(id);
+                    let desc = md
+                        .and_then(|m| m.get("description"))
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("");
+                    let provides: Vec<String> = ql
+                        .get("provides")
+                        .and_then(|x| x.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|p| {
+                                    p.as_str()
+                                        .or_else(|| p.get("id").and_then(|i| i.as_str()))
+                                        .map(String::from)
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    return vec![json!({
+                        "id": id,
+                        "name": name,
+                        "version": ver,
+                        "description": desc,
+                        "provides": provides
+                    })];
+                }
+            }
+        }
+    }
+
+    fn read_manifest_impl_version(archive: &mut zip::ZipArchive<File>) -> String {
+        if let Ok(mut mf) = archive.by_name("META-INF/MANIFEST.MF") {
+            let mut s = String::new();
+            if mf.read_to_string(&mut s).is_ok() {
+                for line in s.lines() {
+                    if let Some(rest) = line.strip_prefix("Implementation-Version:") {
+                        let v = rest.trim();
+                        if !v.is_empty() && !v.contains("${") {
+                            return v.to_string();
+                        }
+                    }
+                }
+            }
+        }
+        String::new()
+    }
+
+    // 3. Forge / NeoForge: META-INF/neoforge.mods.toml or META-INF/mods.toml
+    for toml_path in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
+        let content_str = if let Ok(mut e) = archive.by_name(toml_path) {
+            let mut s = String::new();
+            if e.read_to_string(&mut s).is_ok() {
+                Some(s)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(s) = content_str {
+            let mut id = String::new();
+            let mut name = String::new();
+            let mut version = String::new();
+            let mut in_mods = false;
+            for line in s.lines() {
+                let t = line.trim();
+                if t.starts_with("[[mods]]") {
+                    in_mods = true;
+                    continue;
+                }
+                if t.starts_with('[') && !t.starts_with("[[mods]]") {
+                    if in_mods && !id.is_empty() {
+                        break;
+                    }
+                    in_mods = false;
+                }
+                if !in_mods {
+                    continue;
+                }
+                if let Some((k, v)) = t.split_once('=') {
+                    let key = k.trim();
+                    let val = v.trim().trim_matches('"').trim_matches('\'');
+                    match key {
+                        "modId" if id.is_empty() => id = val.to_string(),
+                        "displayName" if name.is_empty() => name = val.to_string(),
+                        "version" if version.is_empty() => version = val.to_string(),
+                        _ => {}
+                    }
+                }
+            }
+            if !id.is_empty() || !name.is_empty() {
+                if name.is_empty() {
+                    name = id.clone();
+                }
+                if version.is_empty() || version.contains("${") {
+                    let resolved = read_manifest_impl_version(&mut archive);
+                    if !resolved.is_empty() {
+                        version = resolved;
+                    } else if version.contains("${") {
+                        version.clear();
+                    }
+                }
+                return vec![json!({ "id": id, "name": name, "version": version, "description": "" })];
+            }
+        }
+    }
+
+    // 4. Legacy Forge: mcmod.info
+    if let Ok(mut e) = archive.by_name("mcmod.info") {
+        let mut s = String::new();
+        if e.read_to_string(&mut s).is_ok() {
+            if let Ok(v) = serde_json::from_str::<Value>(&s) {
+                let arr = v
+                    .as_array()
+                    .or_else(|| v.get("modList").and_then(|x| x.as_array()));
+                if let Some(list) = arr {
+                    let out: Vec<Value> = list
+                        .iter()
+                        .filter_map(|m| {
+                            let id = m.get("modid").and_then(|x| x.as_str())?;
+                            let name = m.get("name").and_then(|x| x.as_str()).unwrap_or(id);
+                            let version = m.get("version").and_then(|x| x.as_str()).unwrap_or("");
+                            let desc = m.get("description").and_then(|x| x.as_str()).unwrap_or("");
+                            Some(json!({ "id": id, "name": name, "version": version, "description": desc }))
+                        })
+                        .collect();
+                    if !out.is_empty() {
+                        return out;
+                    }
+                }
+            }
+        }
+    }
+
+    Vec::new()
+}
+
+pub fn read_archive_artwork(path: &Path, kind: &str) -> String {
+    let Ok(file) = File::open(path) else {
+        return String::new();
+    };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else {
+        return String::new();
+    };
+
+    let mut icon_candidates: Vec<String> = Vec::new();
+    if kind == "resourcepack" || kind == "shader" {
+        icon_candidates.push("pack.png".into());
+    } else if kind == "mod" {
+        if let Ok(mut e) = archive.by_name("fabric.mod.json") {
+            let mut s = String::new();
+            if e.read_to_string(&mut s).is_ok() {
+                if let Ok(v) = serde_json::from_str::<Value>(&s) {
+                    if let Some(icon) = v.get("icon").and_then(|x| x.as_str()) {
+                        icon_candidates.push(icon.trim_start_matches('/').to_string());
+                    }
+                }
+            }
+        }
+        icon_candidates.push("icon.png".into());
+        icon_candidates.push("logo.png".into());
+    }
+
+    for cand in icon_candidates {
+        if let Ok(e) = archive.by_name(&cand) {
+            let mut buf = Vec::new();
+            if e.take(1024 * 1024).read_to_end(&mut buf).is_ok() {
+                let mime = detect_image_mime(&buf);
+                if !mime.is_empty() {
+                    return format!(
+                        "data:{mime};base64,{}",
+                        base64::engine::general_purpose::STANDARD.encode(&buf)
+                    );
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+pub fn read_instance_artwork(game_dir: &Path) -> String {
+    for name in ["icon.png", "pack.png", "cover.png", "cover.jpg", "cover.webp"] {
+        let p = game_dir.join(name);
+        if let Ok(bytes) = fs::read(&p) {
+            if bytes.len() <= 4 * 1024 * 1024 {
+                let mime = detect_image_mime(&bytes);
+                if !mime.is_empty() {
+                    return format!(
+                        "data:{mime};base64,{}",
+                        base64::engine::general_purpose::STANDARD.encode(&bytes)
+                    );
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+pub fn export_instance_zip(game_dir: &Path, output_zip: &Path, include_saves: bool) -> Result<(), String> {
+    let mut folders = vec![
+        "mods",
+        "resourcepacks",
+        "shaderpacks",
+        "config",
+        "defaultconfigs",
+        "kubejs",
+        "scripts",
+    ];
+    if include_saves {
+        folders.push("saves");
+    }
+
+    let tmp = output_zip.with_extension("zip.tmp");
+    let file = File::create(&tmp).map_err(|e| format!("无法创建导出文件: {e}"))?;
+    let mut writer = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+
+    for folder in folders {
+        let dir = game_dir.join(folder);
+        if dir.is_dir() {
+            add_dir_to_zip(&mut writer, &dir, folder, options)?;
+        }
+    }
+    writer.finish().map_err(|e| format!("完成压缩失败: {e}"))?;
+    atomic_rename(&tmp, output_zip)
+}
+
+pub fn add_dir_to_zip(
+    writer: &mut zip::ZipWriter<File>,
+    dir: &Path,
+    prefix: &str,
+    options: zip::write::SimpleFileOptions,
+) -> Result<(), String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        let zip_name = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
+        if path.is_dir() {
+            add_dir_to_zip(writer, &path, &zip_name, options)?;
+        } else if path.is_file() {
+            writer
+                .start_file(&zip_name, options)
+                .map_err(|e| e.to_string())?;
+            let mut f = File::open(&path).map_err(|e| e.to_string())?;
+            std::io::copy(&mut f, writer).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn enable_instance_file(
+    game_dir: &Path,
+    kind: &str,
+    name: &str,
+    enabled: bool,
+) -> Result<(), String> {
+    if !matches_file_ext(kind, name) || name.contains('/') || name.contains('\\') {
+        return Err("文件类型或名称无效".into());
+    }
+    let dir = game_dir.join(subfolder_for_type(kind)?);
+    let current = dir.join(name);
+    if !current.is_file() {
+        return Err("文件已不存在".into());
+    }
+    let is_disabled = name.to_lowercase().ends_with(".disabled");
+    if is_disabled != enabled {
+        return Ok(());
+    }
+    let next_name = if enabled {
+        name[..name.len() - 9].to_string()
+    } else {
+        format!("{name}.disabled")
+    };
+    let target = dir.join(next_name);
+    if target.exists() {
+        return Err("同名目标文件已存在".into());
+    }
+    fs::rename(&current, &target).map_err(|e| format!("重命名文件失败: {e}"))
+}
+
+pub fn delete_instance_file(game_dir: &Path, kind: &str, name: &str) -> Result<(), String> {
+    if !matches_file_ext(kind, name) || name.contains('/') || name.contains('\\') {
+        return Err("文件类型或名称无效".into());
+    }
+    let dir = game_dir.join(subfolder_for_type(kind)?);
+    let current = dir.join(name);
+    if !current.is_file() {
+        return Err("文件已不存在".into());
+    }
+    crate::toolbox::trash_path(&current)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DepCheckInput {
+    pub key: String,
+    #[serde(default)]
+    pub slug: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub raw_title: String,
+    #[serde(default)]
+    pub r#type: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledDepStatus {
+    pub installed: bool,
+    pub enabled: bool,
+    pub version: String,
+    pub file: String,
+}
+
+fn norm_mod_key(input: &str) -> String {
+    input
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn strip_mod_suffixes(norm: &str) -> String {
+    let mut s = norm.to_string();
+    for suf in [
+        "neoforge",
+        "fabric",
+        "forge",
+        "quilt",
+        "library",
+        "api",
+        "lib",
+        "mod",
+    ] {
+        if let Some(rest) = s.strip_suffix(suf) {
+            if rest.len() >= 3 {
+                s = rest.to_string();
+            }
+        }
+    }
+    s
+}
+
+fn strip_filename_ext(name: &str) -> String {
+    let mut base = name;
+    for ext in [".disabled", ".jar", ".zip"] {
+        if let Some(rest) = base.strip_suffix(ext) {
+            base = rest;
+        }
+    }
+    base.to_string()
+}
+
+fn split_filename_stem_and_version(name: &str) -> (String, String) {
+    let base = strip_filename_ext(name);
+    let bytes = base.as_bytes();
+    for i in 1..bytes.len() {
+        let sep = matches!(bytes[i - 1], b'-' | b'_' | b'+' | b' ');
+        let next_is_ver = bytes[i].is_ascii_digit()
+            || (bytes[i] == b'v' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit());
+        if sep && next_is_ver {
+            let stem = base[..i - 1].trim();
+            let ver = base[i..].trim().trim_start_matches(['v', 'V']);
+            return (stem.to_string(), ver.to_string());
+        }
+    }
+    (base, String::new())
+}
+
+struct ScannedFileRecord {
+    file: String,
+    enabled: bool,
+    version: String,
+    keys: Vec<String>,
+    stripped_keys: Vec<String>,
+}
+
+fn scan_installed_records(game_dir: &Path, kind: &str) -> Vec<ScannedFileRecord> {
+    let Ok(sub) = subfolder_for_type(kind) else {
+        return Vec::new();
+    };
+    let dir = game_dir.join(sub);
+    let Ok(files) = list_instance_files(game_dir, kind) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in files {
+        let path = dir.join(&item.name);
+        let (stem, fname_ver) = split_filename_stem_and_version(&item.name);
+        let mut keys = Vec::new();
+        let mut version = String::new();
+
+        if kind == "mod" {
+            let metas = read_mod_jar_metadata(&path);
+            for m in &metas {
+                if let Some(id) = m.get("id").and_then(|v| v.as_str()) {
+                    let k = norm_mod_key(id);
+                    if !k.is_empty() {
+                        keys.push(k);
+                    }
+                }
+                if let Some(name) = m.get("name").and_then(|v| v.as_str()) {
+                    let k = norm_mod_key(name);
+                    if !k.is_empty() {
+                        keys.push(k);
+                    }
+                }
+                if let Some(arr) = m.get("provides").and_then(|v| v.as_array()) {
+                    for p in arr {
+                        if let Some(ps) = p.as_str() {
+                            let k = norm_mod_key(ps);
+                            if !k.is_empty() {
+                                keys.push(k);
+                            }
+                        }
+                    }
+                }
+                if version.is_empty() {
+                    if let Some(ver) = m.get("version").and_then(|v| v.as_str()) {
+                        let clean = ver.trim();
+                        if !clean.is_empty() && !clean.contains("${") {
+                            version = clean.to_string();
+                        }
+                    }
+                }
+            }
+        }
+
+        let stem_key = norm_mod_key(&stem);
+        if !stem_key.is_empty() {
+            keys.push(stem_key);
+        }
+        if version.is_empty() {
+            version = fname_ver;
+        }
+        keys.sort();
+        keys.dedup();
+        let mut stripped_keys: Vec<String> = keys
+            .iter()
+            .map(|k| strip_mod_suffixes(k))
+            .filter(|k| k.len() >= 3)
+            .collect();
+        stripped_keys.sort();
+        stripped_keys.dedup();
+
+        out.push(ScannedFileRecord {
+            file: item.name,
+            enabled: item.enabled,
+            version,
+            keys,
+            stripped_keys,
+        });
+    }
+    out
+}
+
+pub fn check_installed_deps(
+    game_dir: &Path,
+    deps: &[DepCheckInput],
+) -> HashMap<String, InstalledDepStatus> {
+    let mut cache: HashMap<String, Vec<ScannedFileRecord>> = HashMap::new();
+    let mut result: HashMap<String, InstalledDepStatus> = HashMap::new();
+
+    for dep in deps {
+        let kind = match dep.r#type.as_str() {
+            "resourcepack" | "shader" => dep.r#type.as_str(),
+            _ => "mod",
+        };
+        let records = cache
+            .entry(kind.to_string())
+            .or_insert_with(|| scan_installed_records(game_dir, kind));
+
+        let mut want_keys: Vec<String> = Vec::new();
+        for raw in [&dep.slug, &dep.raw_title, &dep.title] {
+            let k = norm_mod_key(raw);
+            if k.len() >= 2 {
+                want_keys.push(k);
+            }
+        }
+        want_keys.sort();
+        want_keys.dedup();
+        let want_stripped: Vec<String> = want_keys
+            .iter()
+            .map(|k| strip_mod_suffixes(k))
+            .filter(|k| k.len() >= 3)
+            .collect();
+
+        let mut best: Option<(u8, &ScannedFileRecord)> = None;
+        for rec in records.iter() {
+            let mut score: u8 = 0;
+            if want_keys.iter().any(|w| rec.keys.iter().any(|r| r == w)) {
+                score = 3;
+            } else if want_stripped
+                .iter()
+                .any(|w| rec.stripped_keys.iter().any(|r| r == w))
+            {
+                score = 2;
+            } else if want_stripped.iter().any(|w| {
+                w.len() >= 6
+                    && rec
+                        .stripped_keys
+                        .iter()
+                        .any(|r| r.len() >= 6 && (r.starts_with(w) || w.starts_with(r)))
+            }) {
+                score = 1;
+            }
+            if score == 0 {
+                continue;
+            }
+            let replace = match best {
+                None => true,
+                Some((prev_score, prev_rec)) => {
+                    score > prev_score || (score == prev_score && rec.enabled && !prev_rec.enabled)
+                }
+            };
+            if replace {
+                best = Some((score, rec));
+            }
+        }
+
+        if let Some((_, rec)) = best {
+            result.insert(
+                dep.key.clone(),
+                InstalledDepStatus {
+                    installed: true,
+                    enabled: rec.enabled,
+                    version: rec.version.clone(),
+                    file: rec.file.clone(),
+                },
+            );
+        }
+    }
+
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn checks_installed_dependencies_and_extracts_versions() {
+        let tmp = std::env::temp_dir().join(format!("pizza-deps-{}", uuid::Uuid::new_v4()));
+        let mods = tmp.join("mods");
+        fs::create_dir_all(&mods).unwrap();
+
+        // 1. Fabric mod with provides + version
+        {
+            let f = File::create(mods.join("fabric-api-0.115.0+1.21.1.jar")).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("fabric.mod.json", opts).unwrap();
+            z.write_all(br#"{"id":"fabric-api","name":"Fabric API","version":"0.115.0+1.21.1","provides":["fabric"]}"#)
+                .unwrap();
+            z.finish().unwrap();
+        }
+
+        // 2. NeoForge mod with ${file.jarVersion} resolved from MANIFEST.MF
+        {
+            let f = File::create(mods.join("sodium-neoforge-0.6.13.jar")).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("META-INF/neoforge.mods.toml", opts).unwrap();
+            z.write_all(b"[[mods]]\nmodId=\"sodium\"\ndisplayName=\"Sodium\"\nversion=\"${file.jarVersion}\"\n")
+                .unwrap();
+            z.start_file("META-INF/MANIFEST.MF", opts).unwrap();
+            z.write_all(b"Manifest-Version: 1.0\nImplementation-Version: 0.6.13+mc1.21.1\n")
+                .unwrap();
+            z.finish().unwrap();
+        }
+
+        // 3. Disabled mod matched via suffix stripping (architectury-api -> architectury)
+        {
+            let f = File::create(mods.join("architectury-13.0.8-fabric.jar.disabled")).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("fabric.mod.json", opts).unwrap();
+            z.write_all(br#"{"id":"architectury","name":"Architectury","version":"13.0.8"}"#)
+                .unwrap();
+            z.finish().unwrap();
+        }
+
+        let deps = vec![
+            DepCheckInput {
+                key: "modrinth:P7dR8mSH".into(),
+                slug: "fabric-api".into(),
+                title: "Fabric API".into(),
+                raw_title: "Fabric API".into(),
+                r#type: "mod".into(),
+            },
+            DepCheckInput {
+                key: "modrinth:AANobbMI".into(),
+                slug: "sodium".into(),
+                title: "钠 / Sodium".into(),
+                raw_title: "Sodium".into(),
+                r#type: "mod".into(),
+            },
+            DepCheckInput {
+                key: "modrinth:lhGA9TYQ".into(),
+                slug: "architectury-api".into(),
+                title: "Architectury API".into(),
+                raw_title: "Architectury API".into(),
+                r#type: "mod".into(),
+            },
+            DepCheckInput {
+                key: "modrinth:missing".into(),
+                slug: "cloth-config".into(),
+                title: "Cloth Config".into(),
+                raw_title: "Cloth Config API".into(),
+                r#type: "mod".into(),
+            },
+        ];
+
+        let found = check_installed_deps(&tmp, &deps);
+        assert_eq!(found["modrinth:P7dR8mSH"].version, "0.115.0+1.21.1");
+        assert!(found["modrinth:P7dR8mSH"].enabled);
+        assert_eq!(found["modrinth:AANobbMI"].version, "0.6.13+mc1.21.1");
+        assert!(found["modrinth:AANobbMI"].enabled);
+        assert_eq!(found["modrinth:lhGA9TYQ"].version, "13.0.8");
+        assert!(!found["modrinth:lhGA9TYQ"].enabled);
+        assert!(!found.contains_key("modrinth:missing"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn loads_embedded_chinese_mod_dictionary_and_expands_query() {
+        let db = get_dict("mod").unwrap();
+        assert!(db.entries.len() > 1000, "mod dictionary should contain >1000 entries");
+        let expanded = expand_chinese_query("mod", "钠", "modrinth");
+        assert!(
+            expanded.to_lowercase().contains("sodium"),
+            "expected sodium, got {expanded}"
+        );
+    }
+
+    #[test]
+    fn reads_fabric_mod_metadata_from_jar() {
+        let tmp = std::env::temp_dir().join(format!("pizza-modmeta-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let jar = tmp.join("sodium.jar");
+        {
+            let f = File::create(&jar).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("fabric.mod.json", opts).unwrap();
+            z.write_all(br#"{"id":"sodium","name":"Sodium","version":"0.6.0","description":"Fast renderer"}"#)
+                .unwrap();
+            z.finish().unwrap();
+        }
+        let meta = read_mod_jar_metadata(&jar);
+        assert_eq!(meta.len(), 1);
+        assert_eq!(meta[0]["id"], "sodium");
+        assert_eq!(meta[0]["name"], "Sodium");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn enables_and_disables_mod_files() {
+        let tmp = std::env::temp_dir().join(format!("pizza-files-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(tmp.join("mods")).unwrap();
+        fs::write(tmp.join("mods").join("demo.jar"), b"jar").unwrap();
+
+        enable_instance_file(&tmp, "mod", "demo.jar", false).unwrap();
+        assert!(tmp.join("mods").join("demo.jar.disabled").is_file());
+
+        let list = list_instance_files(&tmp, "mod").unwrap();
+        assert_eq!(list.len(), 1);
+        assert!(!list[0].enabled);
+
+        enable_instance_file(&tmp, "mod", "demo.jar.disabled", true).unwrap();
+        assert!(tmp.join("mods").join("demo.jar").is_file());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

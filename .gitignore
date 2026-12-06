@@ -1,5 +1,9 @@
 node_modules/
 dist/
+tauri-dist/
+.tauri-dev-webview/
+src-tauri/target/
+src-tauri/gen/
 *.log
 .DS_Store
 Thumbs.db
