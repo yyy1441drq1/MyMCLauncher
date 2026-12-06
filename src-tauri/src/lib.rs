@@ -267,6 +267,9 @@ impl AppState {
             sequence: 1,
         };
         s.rescan_game_dirs();
+        if !s.stored.settings.game_dir_hints_dismissed {
+            s.game_dir_hints = game_dirs::detect_known_game_dirs(&s.stored.settings.game_dirs);
+        }
         s
     }
 
@@ -786,7 +789,7 @@ async fn launcher_call(
                 .get("items")
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
-            {
+            let summaries = {
                 let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
                 let mut existing_keys: HashSet<String> = guard
                     .stored
@@ -796,24 +799,45 @@ async fn launcher_call(
                     .map(|d| game_dirs::path_key(&d.path))
                     .collect();
                 for item in items {
+                    let p = PathBuf::from(&item.path);
+                    if game_dirs::detect_game_dir(&p).is_none() {
+                        continue;
+                    }
                     let key = game_dirs::path_key(&item.path);
                     if existing_keys.insert(key) {
+                        let fallback_label = p
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| item.path.clone());
+                        let label_src = if item.label.trim().is_empty() {
+                            fallback_label
+                        } else {
+                            item.label
+                        };
                         guard.stored.settings.game_dirs.push(RegisteredGameDir {
                             id: game_dirs::dir_id_for(&item.path),
                             path: item.path,
-                            label: item.label.chars().take(40).collect(),
+                            label: label_src.chars().take(40).collect(),
                             added_at: chrono::Utc::now().to_rfc3339(),
                         });
                     }
                 }
                 guard.rescan_game_dirs();
+                guard.game_dir_hints =
+                    game_dirs::detect_known_game_dirs(&guard.stored.settings.game_dirs);
                 guard.sequence += 1;
                 guard.save()?;
-            }
-            Ok(push_snapshot(&app, &state_arc, &running))
+                guard.game_dir_summaries.clone()
+            };
+            push_snapshot(&app, &state_arc, &running);
+            Ok(serde_json::to_value(summaries).unwrap_or(json!([])))
         }
         "addGameDir" => {
-            let picked = rfd::FileDialog::new().set_title("选择游戏目录").pick_folder();
+            let picked = tokio::task::spawn_blocking(|| {
+                rfd::FileDialog::new().set_title("选择游戏目录").pick_folder()
+            })
+            .await
+            .map_err(|e| e.to_string())?;
             let Some(folder) = picked else {
                 return Ok(Value::Null);
             };
@@ -848,6 +872,8 @@ async fn launcher_call(
                     added_at: chrono::Utc::now().to_rfc3339(),
                 });
                 guard.rescan_game_dirs();
+                guard.game_dir_hints =
+                    game_dirs::detect_known_game_dirs(&guard.stored.settings.game_dirs);
                 guard.sequence += 1;
                 guard.save()?;
                 guard.game_dir_summaries.iter().find(|s| s.id == id).cloned()

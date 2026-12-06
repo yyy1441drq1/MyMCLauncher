@@ -50,8 +50,11 @@ pub struct GameDirSummary {
 #[serde(rename_all = "camelCase")]
 pub struct GameDirHint {
     pub path: String,
+    #[serde(default)]
     pub label: String,
+    #[serde(default)]
     pub count: usize,
+    #[serde(default)]
     pub roots: usize,
 }
 
@@ -136,7 +139,7 @@ pub fn detect_game_dir(dir: &Path) -> Option<DetectedGameDir> {
     }
     let mut roots = Vec::new();
     let beside = dir.join(".minecraft");
-    if is_minecraft_root(&beside, true) {
+    if is_minecraft_root(&beside, false) {
         roots.push(beside);
     }
     for child in child_directories(dir, MAX_ROOTS_PER_PARENT) {
@@ -172,7 +175,7 @@ fn read_version_profile(folder: &Path) -> Option<Value> {
             .find(|p| p.extension().and_then(|e| e.to_str()) == Some("json") && p.is_file())?
     };
     let text = fs::read_to_string(target).ok()?;
-    let val: Value = serde_json::from_str(&text).ok()?;
+    let val: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
     val.is_object().then_some(val)
 }
 
@@ -349,22 +352,199 @@ pub fn probe_writable(dir: &Path) -> (bool, Option<String>) {
     }
 }
 
+/// Parse Windows ShellLink (.lnk) binary format to extract LocalBasePath (Unicode or ANSI) with zero subprocesses.
+pub fn resolve_lnk_target(lnk_path: &Path) -> Option<PathBuf> {
+    let data = fs::read(lnk_path).ok()?;
+    if data.len() < 76 {
+        return None;
+    }
+    let header_size = u32::from_le_bytes(data[0..4].try_into().ok()?);
+    if header_size != 0x4C {
+        return None;
+    }
+    let flags = u32::from_le_bytes(data[20..24].try_into().ok()?);
+    let mut off = 76usize;
+
+    // Bit 0: HasLinkTargetIDList
+    if (flags & 0x01) != 0 {
+        if off + 2 > data.len() {
+            return None;
+        }
+        let id_list_size = u16::from_le_bytes(data[off..off + 2].try_into().ok()?) as usize;
+        off = off.checked_add(2 + id_list_size)?;
+    }
+
+    // Bit 1: HasLinkInfo
+    if (flags & 0x02) != 0 && off + 28 <= data.len() {
+        let li_size = u32::from_le_bytes(data[off..off + 4].try_into().ok()?) as usize;
+        let li_header_size = u32::from_le_bytes(data[off + 4..off + 8].try_into().ok()?) as usize;
+        let li_flags = u32::from_le_bytes(data[off + 8..off + 12].try_into().ok()?);
+        let local_base_off = u32::from_le_bytes(data[off + 16..off + 20].try_into().ok()?) as usize;
+        let li_end = off.saturating_add(li_size).min(data.len());
+
+        // VolumeIDAndLocalBasePath flag (0x01)
+        if (li_flags & 0x01) != 0 {
+            // Prefer Unicode LocalBasePath when LinkInfoHeaderSize >= 0x24
+            if li_header_size >= 0x24 && off + 32 <= li_end {
+                let uni_off = u32::from_le_bytes(data[off + 28..off + 32].try_into().ok()?) as usize;
+                if uni_off > 0 {
+                    let start = off.saturating_add(uni_off);
+                    if start < li_end {
+                        let mut u16s = Vec::new();
+                        let mut i = start;
+                        while i + 1 < li_end {
+                            let code = u16::from_le_bytes([data[i], data[i + 1]]);
+                            if code == 0 {
+                                break;
+                            }
+                            u16s.push(code);
+                            i += 2;
+                        }
+                        if !u16s.is_empty() {
+                            let s = String::from_utf16_lossy(&u16s);
+                            let p = PathBuf::from(s.trim());
+                            if p.is_absolute() {
+                                return Some(p);
+                            }
+                        }
+                    }
+                }
+            }
+            if local_base_off > 0 {
+                let start = off.saturating_add(local_base_off);
+                if start < li_end {
+                    let end = data[start..li_end]
+                        .iter()
+                        .position(|&b| b == 0)
+                        .map(|p| start + p)
+                        .unwrap_or(li_end);
+                    let s = String::from_utf8_lossy(&data[start..end]);
+                    let p = PathBuf::from(s.trim());
+                    if p.is_absolute() {
+                        return Some(p);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn collect_pcl_candidates(home: &str) -> Vec<(PathBuf, String)> {
+    let mut out = Vec::new();
+    let mut desktop_dirs = Vec::new();
+    if !home.is_empty() {
+        desktop_dirs.push(PathBuf::from(home).join("Desktop"));
+        desktop_dirs.push(PathBuf::from(home).join("OneDrive").join("Desktop"));
+        desktop_dirs.push(PathBuf::from(home).join("OneDrive").join("桌面"));
+    }
+    desktop_dirs.push(PathBuf::from(r"C:\Users\Public\Desktop"));
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        desktop_dirs.push(
+            PathBuf::from(&appdata)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Start Menu")
+                .join("Programs"),
+        );
+    }
+
+    for dir in desktop_dirs {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if ext != "lnk" {
+                continue;
+            }
+            let name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let is_pcl = name.contains("plain craft launcher")
+                || name == "pcl"
+                || name == "pcl2"
+                || name.starts_with("pcl ")
+                || name.starts_with("pcl2");
+            if !is_pcl {
+                continue;
+            }
+            if let Some(target) = resolve_lnk_target(&path) {
+                if let Some(parent) = target.parent() {
+                    let mc = parent.join(".minecraft");
+                    out.push((mc, "PCL2".into()));
+                }
+            }
+        }
+    }
+
+    // Also read PCL2's configured LaunchFolders from HKCU\Software\PCL (format: "Label>Path|...")
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if let Ok(res) = std::process::Command::new("reg")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(["query", r"HKCU\Software\PCL", "/v", "LaunchFolders"])
+            .output()
+        {
+            if res.status.success() {
+                let text = String::from_utf8_lossy(&res.stdout);
+                for line in text.lines() {
+                    if let Some(idx) = line.find("REG_SZ") {
+                        let val = line[idx + 6..].trim();
+                        for part in val.split('|') {
+                            let part = part.trim();
+                            if part.is_empty() {
+                                continue;
+                            }
+                            let (lbl, folder) = match part.split_once('>') {
+                                Some((l, p)) => (l.trim(), p.trim()),
+                                None => ("PCL2", part),
+                            };
+                            let p = PathBuf::from(folder);
+                            if p.is_absolute() {
+                                let label = if lbl.is_empty() {
+                                    "PCL2".to_string()
+                                } else {
+                                    format!("PCL2 · {lbl}")
+                                };
+                                out.push((p, label));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    out
+}
+
 pub fn detect_known_game_dirs(existing: &[RegisteredGameDir]) -> Vec<GameDirHint> {
     let app_data = std::env::var("APPDATA").unwrap_or_default();
     let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_default();
     let home = std::env::var("USERPROFILE").unwrap_or_default();
 
-    let candidates = [
-        (PathBuf::from(&app_data).join(".minecraft"), "官方版 .minecraft"),
-        (PathBuf::from(&app_data).join("PrismLauncher").join("instances"), "Prism Launcher"),
-        (PathBuf::from(&local_app_data).join("PrismLauncher").join("instances"), "Prism Launcher"),
-        (PathBuf::from(&app_data).join("ModrinthApp").join("projects"), "Modrinth App"),
-        (PathBuf::from(&app_data).join("MultiMC").join("instances"), "MultiMC"),
-        (PathBuf::from(&app_data).join("hmcl"), "HMCL"),
-        (PathBuf::from(&home).join(".minecraft"), "用户目录 .minecraft"),
-        (PathBuf::from(&home).join("Desktop").join(".minecraft"), "桌面 .minecraft"),
-        (PathBuf::from(&home).join("Downloads").join(".minecraft"), "下载目录 .minecraft"),
+    let mut candidates: Vec<(PathBuf, String)> = vec![
+        (PathBuf::from(&app_data).join(".minecraft"), "官方版 .minecraft".into()),
+        (PathBuf::from(&app_data).join("PrismLauncher").join("instances"), "Prism Launcher".into()),
+        (PathBuf::from(&local_app_data).join("PrismLauncher").join("instances"), "Prism Launcher".into()),
+        (PathBuf::from(&app_data).join("ModrinthApp").join("projects"), "Modrinth App".into()),
+        (PathBuf::from(&app_data).join("MultiMC").join("instances"), "MultiMC".into()),
+        (PathBuf::from(&app_data).join("hmcl"), "HMCL".into()),
+        (PathBuf::from(&home).join(".minecraft"), "用户目录 .minecraft".into()),
+        (PathBuf::from(&home).join("Desktop").join(".minecraft"), "桌面 .minecraft".into()),
+        (PathBuf::from(&home).join("Downloads").join(".minecraft"), "下载目录 .minecraft".into()),
     ];
+    candidates.extend(collect_pcl_candidates(&home));
 
     let registered: HashSet<String> = existing.iter().map(|d| path_key(&d.path)).collect();
     let mut seen = HashSet::new();
@@ -388,10 +568,13 @@ pub fn detect_known_game_dirs(existing: &[RegisteredGameDir]) -> Vec<GameDirHint
         }
         hints.push(GameDirHint {
             path: path_str,
-            label: label.to_string(),
+            label,
             count,
             roots: detected.roots.len(),
         });
+        if hints.len() >= 12 {
+            break;
+        }
     }
     hints
 }
@@ -418,6 +601,31 @@ mod tests {
         assert_eq!(list[0].version, "1.21.4");
         assert_eq!(list[0].loader, "fabric");
         assert_eq!(list[0].loader_version, "0.16.10");
+        assert!(list[0].isolated);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn detects_parent_dir_with_beside_dot_minecraft_and_chinese_version_names() {
+        let tmp = std::env::temp_dir().join(format!("pizza-pcl-test-{}", uuid::Uuid::new_v4()));
+        let mc = tmp.join(".minecraft");
+        let ver_dir = mc.join("versions").join("你好，新蒸程！V1.8 正式版");
+        fs::create_dir_all(ver_dir.join("mods")).unwrap();
+        fs::write(
+            ver_dir.join("你好，新蒸程！V1.8 正式版.json"),
+            r#"{"id":"你好，新蒸程！V1.8 正式版","clientVersion":"1.21.1","mainClass":"cpw.mods.bootstraplauncher.BootstrapLauncher","libraries":[{"name":"net.neoforged:neoforge:21.1.1"}]}"#,
+        )
+        .unwrap();
+
+        let detected = detect_game_dir(&tmp).expect("should detect .minecraft beside PCL dir");
+        assert_eq!(detected.kind, "parent");
+        assert_eq!(detected.roots.len(), 1);
+        let list = scan_root(&detected.roots[0]);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "你好，新蒸程！V1.8 正式版");
+        assert_eq!(list[0].version, "1.21.1");
+        assert_eq!(list[0].loader, "neoforge");
         assert!(list[0].isolated);
 
         let _ = fs::remove_dir_all(&tmp);
