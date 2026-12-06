@@ -146,9 +146,14 @@ pub fn detect_game_dir(dir: &Path) -> Option<DetectedGameDir> {
         if is_minecraft_root(&child, true) {
             roots.push(child);
         } else {
-            let nested = child.join(".minecraft");
-            if is_minecraft_root(&nested, true) {
-                roots.push(nested);
+            let nested_dot = child.join(".minecraft");
+            if is_minecraft_root(&nested_dot, true) {
+                roots.push(nested_dot);
+            } else {
+                let nested_plain = child.join("minecraft");
+                if is_minecraft_root(&nested_plain, true) {
+                    roots.push(nested_plain);
+                }
             }
         }
     }
@@ -430,18 +435,53 @@ pub fn resolve_lnk_target(lnk_path: &Path) -> Option<PathBuf> {
     None
 }
 
-fn collect_pcl_candidates(home: &str) -> Vec<(PathBuf, String)> {
+fn read_hmcl_config_dirs(hmcl_json: &Path, base_dir: &Path) -> Vec<(PathBuf, String)> {
     let mut out = Vec::new();
-    let mut desktop_dirs = Vec::new();
-    if !home.is_empty() {
-        desktop_dirs.push(PathBuf::from(home).join("Desktop"));
-        desktop_dirs.push(PathBuf::from(home).join("OneDrive").join("Desktop"));
-        desktop_dirs.push(PathBuf::from(home).join("OneDrive").join("桌面"));
+    let Ok(raw) = fs::read_to_string(hmcl_json) else {
+        return out;
+    };
+    let Ok(val) = serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')) else {
+        return out;
+    };
+    let Some(confs) = val.get("configurations").and_then(|v| v.as_object()) else {
+        return out;
+    };
+    for (cfg_name, cfg) in confs {
+        let Some(gd) = cfg.get("gameDir").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let gd = gd.trim();
+        if gd.is_empty() {
+            continue;
+        }
+        let p = PathBuf::from(gd);
+        let resolved = if p.is_absolute() {
+            p
+        } else {
+            base_dir.join(p)
+        };
+        let label = if cfg_name.eq_ignore_ascii_case("default") || cfg_name.eq_ignore_ascii_case("global") {
+            "HMCL".to_string()
+        } else {
+            format!("HMCL · {cfg_name}")
+        };
+        out.push((resolved, label));
     }
-    desktop_dirs.push(PathBuf::from(r"C:\Users\Public\Desktop"));
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        desktop_dirs.push(
-            PathBuf::from(&appdata)
+    out
+}
+
+fn collect_launcher_shortcut_and_config_candidates(home: &str, app_data: &str) -> Vec<(PathBuf, String)> {
+    let mut out = Vec::new();
+    let mut shortcut_dirs = Vec::new();
+    if !home.is_empty() {
+        shortcut_dirs.push(PathBuf::from(home).join("Desktop"));
+        shortcut_dirs.push(PathBuf::from(home).join("OneDrive").join("Desktop"));
+        shortcut_dirs.push(PathBuf::from(home).join("OneDrive").join("桌面"));
+    }
+    shortcut_dirs.push(PathBuf::from(r"C:\Users\Public\Desktop"));
+    if !app_data.is_empty() {
+        shortcut_dirs.push(
+            PathBuf::from(app_data)
                 .join("Microsoft")
                 .join("Windows")
                 .join("Start Menu")
@@ -449,7 +489,7 @@ fn collect_pcl_candidates(home: &str) -> Vec<(PathBuf, String)> {
         );
     }
 
-    for dir in desktop_dirs {
+    for dir in shortcut_dirs {
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
@@ -468,24 +508,53 @@ fn collect_pcl_candidates(home: &str) -> Vec<(PathBuf, String)> {
                 .and_then(|s| s.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            let is_pcl = name.contains("plain craft launcher")
+
+            let matched: Option<(&str, &str)> = if name.contains("plain craft launcher")
                 || name == "pcl"
                 || name == "pcl2"
                 || name.starts_with("pcl ")
-                || name.starts_with("pcl2");
-            if !is_pcl {
+                || name.starts_with("pcl2")
+            {
+                Some(("PCL2", ".minecraft"))
+            } else if name.contains("hmcl") || name.contains("hello minecraft") {
+                Some(("HMCL", ".minecraft"))
+            } else if name.contains("bakaxl") {
+                Some(("BakaXL", ".minecraft"))
+            } else if name.contains("prism") && name.contains("launcher") {
+                Some(("Prism Launcher", "instances"))
+            } else if name.contains("multimc") {
+                Some(("MultiMC", "instances"))
+            } else if name.contains("atlauncher") {
+                Some(("ATLauncher", "instances"))
+            } else {
+                None
+            };
+
+            let Some((label, sub)) = matched else {
                 continue;
-            }
+            };
             if let Some(target) = resolve_lnk_target(&path) {
                 if let Some(parent) = target.parent() {
-                    let mc = parent.join(".minecraft");
-                    out.push((mc, "PCL2".into()));
+                    out.push((parent.join(sub), label.into()));
+                    if label == "HMCL" {
+                        out.extend(read_hmcl_config_dirs(&parent.join("hmcl.json"), parent));
+                    }
                 }
             }
         }
     }
 
-    // Also read PCL2's configured LaunchFolders from HKCU\Software\PCL (format: "Label>Path|...")
+    // Read HMCL user-level hmcl.json configs
+    if !app_data.is_empty() {
+        let hmcl_dir = PathBuf::from(app_data).join(".hmcl");
+        out.extend(read_hmcl_config_dirs(&hmcl_dir.join("hmcl.json"), &hmcl_dir));
+    }
+    if !home.is_empty() {
+        let hmcl_dir = PathBuf::from(home).join(".hmcl");
+        out.extend(read_hmcl_config_dirs(&hmcl_dir.join("hmcl.json"), &hmcl_dir));
+    }
+
+    // Read PCL2's configured LaunchFolders from HKCU\Software\PCL (format: "Label>Path|...")
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -537,14 +606,21 @@ pub fn detect_known_game_dirs(existing: &[RegisteredGameDir]) -> Vec<GameDirHint
         (PathBuf::from(&app_data).join(".minecraft"), "官方版 .minecraft".into()),
         (PathBuf::from(&app_data).join("PrismLauncher").join("instances"), "Prism Launcher".into()),
         (PathBuf::from(&local_app_data).join("PrismLauncher").join("instances"), "Prism Launcher".into()),
+        (PathBuf::from(&app_data).join("ModrinthApp").join("profiles"), "Modrinth App".into()),
         (PathBuf::from(&app_data).join("ModrinthApp").join("projects"), "Modrinth App".into()),
         (PathBuf::from(&app_data).join("MultiMC").join("instances"), "MultiMC".into()),
         (PathBuf::from(&app_data).join("hmcl"), "HMCL".into()),
+        (PathBuf::from(&app_data).join(".hmcl").join(".minecraft"), "HMCL".into()),
+        (PathBuf::from(&app_data).join("BakaXL"), "BakaXL".into()),
+        (PathBuf::from(&app_data).join("BakaXL").join(".minecraft"), "BakaXL".into()),
+        (PathBuf::from(&home).join("curseforge").join("minecraft").join("Install"), "CurseForge App".into()),
+        (PathBuf::from(&home).join("curseforge").join("minecraft").join("Instances"), "CurseForge App".into()),
+        (PathBuf::from(&app_data).join("ATLauncher").join("instances"), "ATLauncher".into()),
         (PathBuf::from(&home).join(".minecraft"), "用户目录 .minecraft".into()),
         (PathBuf::from(&home).join("Desktop").join(".minecraft"), "桌面 .minecraft".into()),
         (PathBuf::from(&home).join("Downloads").join(".minecraft"), "下载目录 .minecraft".into()),
     ];
-    candidates.extend(collect_pcl_candidates(&home));
+    candidates.extend(collect_launcher_shortcut_and_config_candidates(&home, &app_data));
 
     let registered: HashSet<String> = existing.iter().map(|d| path_key(&d.path)).collect();
     let mut seen = HashSet::new();
@@ -572,7 +648,7 @@ pub fn detect_known_game_dirs(existing: &[RegisteredGameDir]) -> Vec<GameDirHint
             count,
             roots: detected.roots.len(),
         });
-        if hints.len() >= 12 {
+        if hints.len() >= 16 {
             break;
         }
     }
@@ -627,6 +703,37 @@ mod tests {
         assert_eq!(list[0].version, "1.21.1");
         assert_eq!(list[0].loader, "neoforge");
         assert!(list[0].isolated);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn parses_hmcl_config_and_multimc_plain_minecraft_subfolder() {
+        let tmp = std::env::temp_dir().join(format!("pizza-hmcl-test-{}", uuid::Uuid::new_v4()));
+        let hmcl_json = tmp.join("hmcl.json");
+        let custom_mc = tmp.join("CustomMC");
+        fs::create_dir_all(custom_mc.join("versions")).unwrap();
+        fs::write(
+            &hmcl_json,
+            format!(
+                r#"{{"configurations":{{"Default":{{"gameDir":".minecraft"}},"ModpackA":{{"gameDir":{}}}}}}}"#,
+                serde_json::to_string(&custom_mc.to_string_lossy()).unwrap()
+            ),
+        )
+        .unwrap();
+
+        let found = read_hmcl_config_dirs(&hmcl_json, &tmp);
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().any(|(_, l)| l == "HMCL · ModpackA"));
+
+        // Prism/MultiMC plain `minecraft` subfolder (without leading dot)
+        let instances = tmp.join("instances");
+        let pack_mc = instances.join("MyPack").join("minecraft");
+        fs::create_dir_all(pack_mc.join("versions")).unwrap();
+        fs::write(pack_mc.join("options.txt"), b"").unwrap();
+        let det = detect_game_dir(&instances).expect("should detect instances/MyPack/minecraft");
+        assert_eq!(det.kind, "parent");
+        assert_eq!(det.roots.len(), 1);
 
         let _ = fs::remove_dir_all(&tmp);
     }
