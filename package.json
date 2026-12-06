@@ -13,7 +13,8 @@
     "prestart": "npm run build:ui",
     "test": "node --test test.cjs",
     "start": "electron .",
-    "dist:win": "npm run build:ui && electron-builder --config electron-builder.json --win portable --x64 --publish never && node scripts/build-portable-manifest.cjs"
+    "dist:win": "npm run build:ui && electron-builder --config electron-builder.json --win portable --x64 --publish never && node scripts/build-portable-manifest.cjs",
+    "dist:tauri": "npm run build:ui && node scripts/prepare-tauri-web.cjs && node scripts/build-tauri-win.cjs"
   },
   "type": "commonjs",
   "devDependencies": {

@@ -12,6 +12,7 @@ mod news;
 mod servers;
 mod skins;
 mod toolbox;
+mod updater;
 
 use accounts::{Account, LoginStatusView, DEFAULT_MICROSOFT_CLIENT_ID};
 use base64::Engine;
@@ -387,7 +388,13 @@ impl AppState {
         self.all_instances().into_iter().find(|i| i.id == id)
     }
 
-    fn snapshot(&self, maximized: bool, running: &RunningGames, job_mgr: Option<&JobManager>) -> Value {
+    fn snapshot(
+        &self,
+        maximized: bool,
+        running: &RunningGames,
+        job_mgr: Option<&JobManager>,
+        app_upd: Option<&updater::AppUpdater>,
+    ) -> Value {
         let instances_json: Vec<Value> = self
             .all_instances()
             .into_iter()
@@ -422,6 +429,9 @@ impl AppState {
         };
 
         let (jobs_list, paused) = job_mgr.map(|m| m.snapshot()).unwrap_or_default();
+        let update_info = app_upd
+            .map(|u| u.snapshot())
+            .unwrap_or_else(|| updater::UpdateSnapshot::idle(APP_VERSION));
 
         json!({
             "instances": instances_json,
@@ -437,13 +447,7 @@ impl AppState {
             "launching": !self.play_started_at.is_empty(),
             "version": APP_VERSION,
             "windowMaximized": maximized,
-            "updateInfo": {
-                "configured": true,
-                "status": "idle",
-                "available": false,
-                "canAutoInstall": true,
-                "url": "https://github.com/yyy1441drq1/MyMCLauncher/releases/latest"
-            },
+            "updateInfo": update_info,
             "login": self.active_login.as_ref().map(|l| &l.view),
         })
     }
@@ -643,9 +647,10 @@ fn push_snapshot(app: &AppHandle, state_arc: &Arc<Mutex<AppState>>, running: &Ar
         .and_then(|w| w.is_maximized().ok())
         .unwrap_or(false);
     let jobs_state = app.try_state::<JobManager>();
+    let upd_state = app.try_state::<updater::AppUpdater>();
     let snap = state_arc
         .lock()
-        .map(|g| g.snapshot(is_max, running, jobs_state.as_deref()))
+        .map(|g| g.snapshot(is_max, running, jobs_state.as_deref(), upd_state.as_deref()))
         .unwrap_or(json!({}));
     let _ = app.emit("launcher:state", snap.clone());
     snap
@@ -697,17 +702,26 @@ async fn launcher_call(
     match action.as_str() {
         "state" => {
             let jobs_state = app.try_state::<JobManager>();
+            let upd_state = app.try_state::<updater::AppUpdater>();
             let guard = state_arc.lock().map_err(|_| "状态锁异常")?;
-            Ok(guard.snapshot(is_max, &running, jobs_state.as_deref()))
+            Ok(guard.snapshot(is_max, &running, jobs_state.as_deref(), upd_state.as_deref()))
         }
         "settings" => {
             let key = data.get("key").and_then(|v| v.as_str()).ok_or("缺少设置键名")?;
             let value = data.get("value").cloned().unwrap_or(Value::Null);
-            {
+            let reset_upd = {
                 let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let old_feed = guard.stored.settings.update_feed.clone();
                 apply_setting(&mut guard.stored.settings, key, &value)?;
+                let changed_feed = key == "updateFeed" && guard.stored.settings.update_feed != old_feed;
                 guard.sequence += 1;
                 guard.save()?;
+                changed_feed
+            };
+            if reset_upd {
+                if let Some(upd) = app.try_state::<updater::AppUpdater>() {
+                    upd.reset_for_feed_change();
+                }
             }
             Ok(push_snapshot(&app, &state_arc, &running))
         }
@@ -1632,8 +1646,8 @@ async fn launcher_call(
         "open" => {
             let key = data.get("key").and_then(|v| v.as_str()).unwrap_or("");
             let url = match key {
-                "github" => "https://github.com/yyy1441drq1/MyMCLauncher",
-                "releases" => "https://github.com/yyy1441drq1/MyMCLauncher/releases/latest",
+                "github" => updater::GITHUB_REPO_URL,
+                "releases" | "update" => updater::GITHUB_RELEASES_PAGE,
                 "help" => "https://help.minecraft.net/hc/zh-cn",
                 "optifine" => "https://optifine.net/downloads",
                 "microsoft" => "https://www.microsoft.com/link",
@@ -3517,22 +3531,61 @@ async fn launcher_call(
             Ok(json!({ "ok": true }))
         }
 
-        // Stub for M5 self-updater
-        "update" => Ok(json!({
-            "configured": true,
-            "status": "up-to-date",
-            "available": false,
-            "canAutoInstall": true,
-            "version": APP_VERSION,
-            "url": "https://github.com/yyy1441drq1/MyMCLauncher/releases/latest"
-        })),
+        // ==================== M5: NATIVE SINGLE-EXE SELF-UPDATER ====================
+        "update" => {
+            let upd = app
+                .try_state::<updater::AppUpdater>()
+                .ok_or("更新器未初始化")?
+                .inner()
+                .clone();
+            let (custom_feed, source_pref) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                (
+                    g.stored.settings.update_feed.clone(),
+                    g.stored.settings.source.clone(),
+                )
+            };
+            let snap = upd.check(&custom_feed, &source_pref).await?;
+            Ok(serde_json::to_value(snap).unwrap_or(Value::Null))
+        }
+        "updateDownload" => {
+            let upd = app
+                .try_state::<updater::AppUpdater>()
+                .ok_or("更新器未初始化")?
+                .inner()
+                .clone();
+            let data_root = state_arc
+                .lock()
+                .map(|g| g.data_root.clone())
+                .map_err(|_| "状态锁异常")?;
+            let snap = upd.download(&data_root).await?;
+            Ok(serde_json::to_value(snap).unwrap_or(Value::Null))
+        }
+        "updateInstall" => {
+            let upd = app
+                .try_state::<updater::AppUpdater>()
+                .ok_or("更新器未初始化")?
+                .inner()
+                .clone();
+            upd.apply_and_relaunch()?;
+            let app_exit = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                app_exit.exit(0);
+            });
+            Ok(json!({ "ok": true }))
+        }
         _ => Err(format!("未知操作：{action}")),
     }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    updater::cleanup_old_exe_on_startup();
     let app_state = Arc::new(Mutex::new(AppState::load()));
+    if let Ok(g) = app_state.lock() {
+        toolbox::append_launcher_log(&g.data_root, &format!("PIZZA {APP_VERSION} (Tauri v2) 已启动"));
+    }
     let running = Arc::new(RunningGames::default());
 
     let state_setup = Arc::clone(&app_state);
@@ -3579,6 +3632,40 @@ pub fn run() {
                 }),
             );
             app.manage(job_mgr);
+
+            let app_upd = app.handle().clone();
+            let st_upd = Arc::clone(&state_setup);
+            let rn_upd = Arc::clone(&run_setup);
+            let app_updater = updater::AppUpdater::new(
+                APP_VERSION,
+                Arc::new(move || {
+                    if let Ok(mut g) = st_upd.lock() {
+                        g.sequence += 1;
+                    }
+                    push_snapshot(&app_upd, &st_upd, &rn_upd);
+                }),
+            );
+            app.manage(app_updater.clone());
+
+            // Auto-check for updates in background 2.5s after launch if enabled
+            let st_auto = Arc::clone(&state_setup);
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+                let auto_cfg = st_auto.lock().ok().and_then(|g| {
+                    if g.stored.settings.check_updates {
+                        Some((
+                            g.stored.settings.update_feed.clone(),
+                            g.stored.settings.source.clone(),
+                        ))
+                    } else {
+                        None
+                    }
+                });
+                if let Some((feed, source_pref)) = auto_cfg {
+                    let _ = app_updater.check(&feed, &source_pref).await;
+                }
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![launcher_call])

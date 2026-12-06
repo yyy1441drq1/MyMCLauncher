@@ -41,6 +41,7 @@ pub struct InstallSpec {
     pub optifine_file: Option<PathBuf>,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct InstallResult {
     pub profile: String,

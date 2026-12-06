@@ -283,6 +283,7 @@ impl JobManager {
             .unwrap_or(false)
     }
 
+    #[allow(dead_code)]
     pub fn has_instance_job(&self, instance_id: &str) -> bool {
         let suffix = format!("/{instance_id}");
         self.inner

@@ -19,6 +19,7 @@ pub struct DownloadArtifact {
     pub candidates: Vec<PathBuf>,
 }
 
+#[allow(dead_code)]
 impl DownloadArtifact {
     pub fn simple(urls: Vec<String>, target: PathBuf) -> Self {
         Self {
@@ -438,6 +439,7 @@ where
     Err(format!("{name}: {last_err}"))
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy)]
 pub struct BatchProgress {
     pub bytes: u64,
