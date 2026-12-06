@@ -1873,6 +1873,10 @@ async fn launcher_call(
                     let run_ref = Arc::clone(&run_ref);
 
                     Box::pin(async move {
+                        let base_existed = target_dir
+                            .as_ref()
+                            .map(|(_, _, p)| p.join("versions").join(&version).exists())
+                            .unwrap_or(true);
                         let spec = InstallSpec {
                             version: version.clone(),
                             loader: loader.clone(),
@@ -1891,6 +1895,20 @@ async fn launcher_call(
                         )
                         .await?;
 
+                        let final_profile = if let Some((_, _, ref dir_p)) = target_dir {
+                            installer::materialize_named_profile(
+                                dir_p,
+                                &name,
+                                &installed.profile,
+                                &version,
+                                loader == "vanilla",
+                                !base_existed,
+                            )
+                            .unwrap_or_else(|_| installed.profile.clone())
+                        } else {
+                            installed.profile.clone()
+                        };
+
                         let iso_mode = isolation_mode.as_deref().unwrap_or(default_iso.as_str());
                         let isolated = match iso_mode {
                             "shared" => false,
@@ -1900,7 +1918,7 @@ async fn launcher_call(
                         let (mc_root_str, game_dir_path) = if let Some((_, _, ref dir_p)) = target_dir
                         {
                             let gd = if isolated {
-                                dir_p.join("versions").join(&installed.profile)
+                                dir_p.join("versions").join(&final_profile)
                             } else {
                                 dir_p.clone()
                             };
@@ -1927,7 +1945,7 @@ async fn launcher_call(
                                     version: version.clone(),
                                     loader: loader.clone(),
                                     loader_version: installed.loader_version.clone(),
-                                    version_id: installed.profile.clone(),
+                                    version_id: final_profile.clone(),
                                     directory: game_dir_path.to_string_lossy().to_string(),
                                     mc_root: mc_root_str,
                                     java: None,

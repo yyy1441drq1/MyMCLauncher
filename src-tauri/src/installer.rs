@@ -1931,6 +1931,91 @@ pub fn merge_loader_profile_in_place(
     Ok(())
 }
 
+fn is_safe_folder_name(name: &str) -> bool {
+    let t = name.trim();
+    if t.is_empty() || t.chars().count() > 60 || t == "." || t == ".." {
+        return false;
+    }
+    if t.ends_with('.') || t.ends_with(' ') {
+        return false;
+    }
+    !t.chars()
+        .any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control())
+}
+
+fn link_or_copy_file(src: &Path, dst: &Path) -> Result<(), String> {
+    if src == dst || !src.is_file() {
+        return Ok(());
+    }
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    if dst.exists() {
+        let _ = fs::remove_file(dst);
+    }
+    if fs::hard_link(src, dst).is_ok() {
+        return Ok(());
+    }
+    fs::copy(src, dst)
+        .map(|_| ())
+        .map_err(|e| format!("复制游戏主程序失败: {e}"))
+}
+
+/// Materialize a newly installed game version into `versions/<target_name>/`
+/// following PCL2's self-contained version folder convention (`<name>.json` + `<name>.jar`),
+/// avoiding ugly internal profile IDs like `fabric-loader-0.20.1-26.1.2`.
+pub fn materialize_named_profile(
+    mc_root: &Path,
+    target_name: &str,
+    installed_profile: &str,
+    mc_version: &str,
+    is_vanilla: bool,
+    remove_temp_vanilla: bool,
+) -> Result<String, String> {
+    let clean_name = target_name.trim();
+    if !is_safe_folder_name(clean_name) || clean_name == installed_profile {
+        return Ok(installed_profile.to_string());
+    }
+
+    let versions_dir = mc_root.join("versions");
+    let target_dir = versions_dir.join(clean_name);
+    if target_dir.exists() {
+        return Ok(installed_profile.to_string());
+    }
+
+    let base_dir = versions_dir.join(mc_version);
+    let base_jar = base_dir.join(format!("{mc_version}.jar"));
+    let target_jar = target_dir.join(format!("{clean_name}.jar"));
+    fs::create_dir_all(&target_dir).map_err(|e| format!("创建版本目录失败: {e}"))?;
+    let _ = link_or_copy_file(&base_jar, &target_jar);
+
+    if is_vanilla {
+        let base_json_path = base_dir.join(format!("{mc_version}.json"));
+        let raw = fs::read_to_string(&base_json_path)
+            .map_err(|e| format!("读取原版配置失败: {e}"))?;
+        let mut val: Value =
+            serde_json::from_str(&raw).map_err(|e| format!("解析原版配置失败: {e}"))?;
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert("id".into(), Value::String(clean_name.to_string()));
+            obj.insert("clientVersion".into(), Value::String(mc_version.to_string()));
+            if target_jar.is_file() {
+                obj.insert("jar".into(), Value::String(clean_name.to_string()));
+            } else {
+                obj.insert("jar".into(), Value::String(mc_version.to_string()));
+            }
+        }
+        write_version_json(mc_root, clean_name, &val)?;
+    } else {
+        merge_loader_profile_in_place(mc_root, clean_name, installed_profile, mc_version)?;
+    }
+
+    if remove_temp_vanilla && clean_name != mc_version {
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    Ok(clean_name.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

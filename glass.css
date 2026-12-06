@@ -3691,7 +3691,7 @@ button.cd-install-loader-btn.primary:enabled:active {
   font-weight: 700;
   color: var(--ink);
   min-width: 0;
-  max-width: 240px;
+  max-width: 340px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

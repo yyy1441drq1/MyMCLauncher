@@ -1512,7 +1512,38 @@ function pickerVersions(filter: VersionFilter = ui.versionFilter) {
 }
 
 function autoName() {
-  return ui.version ? ui.version + (ui.loader === 'vanilla' ? '' : '-' + loaderNames[ui.loader]) : ''
+  const mc = ui.version.trim()
+  if (!mc) return ''
+  let base = mc
+  if (ui.loader !== 'vanilla') {
+    const rawVer = (ui.loaderVersion || ui.loaderVersions?.[0]?.id || '').trim()
+    const beforePlus = rawVer.split('+')[0].trim()
+    if (ui.loader === 'fabric') {
+      base = beforePlus ? `${mc}-Fabric ${beforePlus}` : `${mc}-Fabric`
+    } else if (ui.loader === 'quilt') {
+      base = beforePlus ? `${mc}-Quilt ${beforePlus}` : `${mc}-Quilt`
+    } else if (ui.loader === 'neoforge') {
+      const cleanNeo = beforePlus.replace(new RegExp('^' + mc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '-'), '')
+      base = cleanNeo ? `${mc}-NeoForge_${cleanNeo}` : `${mc}-NeoForge`
+    } else if (ui.loader === 'forge') {
+      const cleanForge = rawVer.replace(new RegExp('^' + mc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '-'), '')
+      base = cleanForge ? `${mc}-Forge_${cleanForge}` : `${mc}-Forge`
+    } else if (ui.loader === 'optifine') {
+      const cleanOf = rawVer
+        .replace(new RegExp('^' + mc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[_\\s-]+'), '')
+        .replace(/\s+/g, '_')
+      base = cleanOf ? `${mc}-OptiFine_${cleanOf}` : `${mc}-OptiFine`
+    } else {
+      base = `${mc}-${loaderNames[ui.loader]}`
+    }
+  }
+  const existing = new Set((state?.instances || []).map((item) => item.name.trim().toLowerCase()))
+  if (!existing.has(base.toLowerCase())) return base
+  for (let i = 2; i < 100; i++) {
+    const cand = `${base} (${i})`
+    if (!existing.has(cand.toLowerCase())) return cand
+  }
+  return base
 }
 
 function viewDownload(page: string) {
@@ -1837,6 +1868,24 @@ const versionTypeLabels: Record<string, [string, string]> = {
   release: ['正式', 'is-release'],
   beta: ['测试', 'is-beta'],
   alpha: ['预览', 'is-alpha'],
+}
+
+function effectiveResourceVersionType(item: ResourceVersion): 'release' | 'beta' | 'alpha' {
+  const probe = `${item.number || ''} ${item.name || ''}`.toLowerCase()
+  if (/(?:^|[-_.+\s])alpha(?:\d|[-_.+\s]|$)/.test(probe)) return 'alpha'
+  if (/(?:^|[-_.+\s])(?:beta|rc|pre|snapshot|dev)(?:\d|[-_.+\s]|$)/.test(probe)) {
+    return item.type === 'alpha' ? 'alpha' : 'beta'
+  }
+  return item.type === 'alpha' || item.type === 'beta' ? item.type : 'release'
+}
+
+function displayResourceVersionName(item: ResourceVersion): string {
+  const rawName = (item.name || '').trim().replace(/\.(?:jar|zip|mrpack)$/i, '')
+  const rawNum = (item.number || '').trim().replace(/\.(?:jar|zip|mrpack)$/i, '')
+  if (rawName && rawName !== rawNum && rawName.length <= 52 && !/^[0-9a-f]{16,}$/i.test(rawName)) {
+    return rawName
+  }
+  return rawNum || rawName
 }
 
 const drawerLoaderIcons: Record<string, { src: string; pixel?: boolean }> = {
@@ -2278,20 +2327,24 @@ function renderCatalogueDrawer(
                                   const sortedDepVersions = [...drawer.depPicker.versions].sort(
                                     (a, b) => (Date.parse(b.updated || '') || 0) - (Date.parse(a.updated || '') || 0),
                                   )
-                                  const latestRelId = sortedDepVersions.find((v) => v.type === 'release')?.id
+                                  const latestRelId = sortedDepVersions.find(
+                                    (v) => effectiveResourceVersionType(v) === 'release',
+                                  )?.id
                                   const latestTestId = sortedDepVersions.find(
-                                    (v) => v.type === 'beta' || v.type === 'alpha',
+                                    (v) => effectiveResourceVersionType(v) !== 'release',
                                   )?.id
                                   return sortedDepVersions.slice(0, 20).map((ver) => {
+                                    const effType = effectiveResourceVersionType(ver)
                                     const isLatestRel = ver.id === latestRelId
                                     const isLatestTest = !isLatestRel && ver.id === latestTestId
-                                    const [baseLabel, baseClass] = versionTypeLabels[ver.type] || ['正式', 'is-release']
+                                    const [baseLabel, baseClass] = versionTypeLabels[effType] || ['正式', 'is-release']
                                     const vLabel = isLatestRel ? '最新正式' : isLatestTest ? '最新测试' : baseLabel
                                     const vClass = isLatestRel
                                       ? 'is-release is-latest-release'
                                       : isLatestTest
                                         ? 'is-beta is-latest-test'
                                         : baseClass
+                                    const verDisplay = displayResourceVersionName(ver)
                                     const verNumNorm = (ver.number || '').trim().replace(/^v/i, '').toLowerCase()
                                     const isCurrentVer =
                                       Boolean(installedVerNorm) &&
@@ -2314,8 +2367,8 @@ function renderCatalogueDrawer(
                                       <div key={ver.id} class="cd-version-row" role="listitem">
                                         <div class="cd-version-main">
                                           <span class={'cd-type-badge ' + vClass}>{vLabel}</span>
-                                          <strong class="cd-version-name" title={text(ver.name || ver.number)}>
-                                            {text(ver.number || ver.name)}
+                                          <strong class="cd-version-name" title={text(ver.number || ver.name)}>
+                                            {text(verDisplay)}
                                           </strong>
                                           {isCurrentVer ? (
                                             <span class="cd-dep-status is-installed">当前</span>
@@ -2379,18 +2432,24 @@ function renderCatalogueDrawer(
               const sortedDrawerVersions = [...drawer.versions].sort(
                 (a, b) => (Date.parse(b.updated || '') || 0) - (Date.parse(a.updated || '') || 0),
               )
-              const latestReleaseId = sortedDrawerVersions.find((v) => v.type === 'release')?.id
-              const latestTestId = sortedDrawerVersions.find((v) => v.type === 'beta' || v.type === 'alpha')?.id
+              const latestReleaseId = sortedDrawerVersions.find(
+                (v) => effectiveResourceVersionType(v) === 'release',
+              )?.id
+              const latestTestId = sortedDrawerVersions.find(
+                (v) => effectiveResourceVersionType(v) !== 'release',
+              )?.id
               return sortedDrawerVersions.slice(0, 40).map((item) => {
+                const effType = effectiveResourceVersionType(item)
                 const isLatestRelease = item.id === latestReleaseId
                 const isLatestTest = !isLatestRelease && item.id === latestTestId
-                const [baseLabel, baseClass] = versionTypeLabels[item.type] || ['正式', 'is-release']
+                const [baseLabel, baseClass] = versionTypeLabels[effType] || ['正式', 'is-release']
                 const typeLabel = isLatestRelease ? '最新正式' : isLatestTest ? '最新测试' : baseLabel
                 const typeClass = isLatestRelease
                   ? 'is-release is-latest-release'
                   : isLatestTest
                     ? 'is-beta is-latest-test'
                     : baseClass
+                const versionDisplay = displayResourceVersionName(item)
                 const games =
                   game && item.games.includes(game)
                     ? [game, ...item.games.filter((v) => v !== game)]
@@ -2408,8 +2467,8 @@ function renderCatalogueDrawer(
                   <div key={item.id} class="cd-version-row" role="listitem">
                     <div class="cd-version-main">
                       <span class={'cd-type-badge ' + typeClass}>{typeLabel}</span>
-                      <strong class="cd-version-name" title={text(item.name || item.number)}>
-                        {text(item.number || item.name)}
+                      <strong class="cd-version-name" title={text(item.number || item.name)}>
+                        {text(versionDisplay)}
                       </strong>
                       <span class="cd-version-meta">
                         {gamesText ? <span>{gamesText}</span> : null}
