@@ -2967,7 +2967,7 @@ function viewSettingTools(page: string) {
 
     const versionActions = [
       status === 'downloaded'
-        ? btn('立即重启更新', 'update-install', {}, 'primary')
+        ? btn('立即重启', 'update-install', {}, 'primary')
         : status === 'downloading'
           ? btn(`下载中 ${progress}%`, 'update-download', { disabled: true })
           : status === 'available'

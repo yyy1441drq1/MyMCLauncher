@@ -15,7 +15,7 @@ const env = {
 }
 
 console.log('[tauri] Building release single-EXE...')
-execFileSync('cargo', ['build', '--release'], { cwd: tauriDir, stdio: 'inherit', env })
+execFileSync('cargo', ['build', '--release', '--features', 'custom-protocol'], { cwd: tauriDir, stdio: 'inherit', env })
 
 const builtExe = path.join(tauriDir, 'target', 'release', 'PIZZA.exe')
 if (!fs.existsSync(builtExe)) {

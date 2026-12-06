@@ -50,11 +50,11 @@ pub struct UpdateSnapshot {
     pub release_date: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub release_notes: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(rename = "activeSource", skip_serializing_if = "String::is_empty")]
     pub source_label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "bytesPerSecond", skip_serializing_if = "Option::is_none")]
     pub speed: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transferred: Option<u64>,
@@ -400,6 +400,9 @@ impl AppUpdater {
     pub async fn download(&self, data_root: &Path) -> Result<UpdateSnapshot, String> {
         let (manifest, feeds) = {
             let mut g = self.inner.lock().map_err(|_| "更新器状态锁异常")?;
+            if g.snapshot.status == "downloading" || g.snapshot.status == "downloaded" {
+                return Ok(g.snapshot.clone());
+            }
             let mf = g.manifest.clone().ok_or("请先检查更新")?;
             if !g.snapshot.available {
                 return Err("当前已是最新版本".into());
