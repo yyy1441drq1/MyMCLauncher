@@ -1,0 +1,1669 @@
+mod accounts;
+mod game_dirs;
+mod java;
+mod launch;
+mod manifest;
+mod servers;
+
+use accounts::{Account, LoginStatusView, DEFAULT_MICROSOFT_CLIENT_ID};
+use base64::Engine;
+use game_dirs::{GameDirHint, GameDirSummary, RegisteredGameDir};
+use launch::{LaunchParams, RunningGames};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchSettings {
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    #[serde(default = "default_accent")]
+    pub accent: String,
+    #[serde(default = "default_background")]
+    pub background: String,
+    #[serde(default = "default_bg_motion")]
+    pub bg_motion: String,
+    #[serde(default = "default_nav_position")]
+    pub nav_position: String,
+    #[serde(default)]
+    pub onboarding_done: bool,
+    #[serde(default)]
+    pub game_dir_hints_dismissed: bool,
+    #[serde(default)]
+    pub game_dirs: Vec<RegisteredGameDir>,
+    #[serde(default)]
+    pub home_title: String,
+    #[serde(default = "default_source")]
+    pub source: String,
+    #[serde(default = "default_threads")]
+    pub threads: u32,
+    #[serde(default = "default_true")]
+    pub check_updates: bool,
+    #[serde(default)]
+    pub update_feed: String,
+    #[serde(default)]
+    pub java: String,
+    #[serde(default)]
+    pub install_root: String,
+    #[serde(default = "default_memory_mode")]
+    pub memory_mode: String,
+    #[serde(default = "default_memory")]
+    pub memory: u32,
+    #[serde(default = "default_window_mode")]
+    pub window_mode: String,
+    #[serde(default = "default_window_width")]
+    pub window_width: u32,
+    #[serde(default = "default_window_height")]
+    pub window_height: u32,
+    #[serde(default = "default_launch_visibility")]
+    pub launch_visibility: String,
+    #[serde(default = "default_isolation")]
+    pub default_isolation: String,
+    #[serde(default = "default_priority")]
+    pub launch_priority: String,
+    #[serde(default)]
+    pub jvm: String,
+    #[serde(default)]
+    pub game_args: String,
+    #[serde(default = "default_msa_client")]
+    pub microsoft_client_id: String,
+}
+
+fn default_theme() -> String { "light".into() }
+fn default_accent() -> String { "papaya".into() }
+fn default_background() -> String { "glass".into() }
+fn default_bg_motion() -> String { "drs".into() }
+fn default_nav_position() -> String { "top".into() }
+fn default_source() -> String { "official".into() }
+fn default_threads() -> u32 { 64 }
+fn default_true() -> bool { true }
+fn default_memory_mode() -> String { "auto".into() }
+fn default_memory() -> u32 { 4 }
+fn default_window_mode() -> String { "default".into() }
+fn default_window_width() -> u32 { 854 }
+fn default_window_height() -> u32 { 480 }
+fn default_launch_visibility() -> String { "keep".into() }
+fn default_isolation() -> String { "all".into() }
+fn default_priority() -> String { "normal".into() }
+fn default_msa_client() -> String { DEFAULT_MICROSOFT_CLIENT_ID.into() }
+
+impl Default for LaunchSettings {
+    fn default() -> Self {
+        Self {
+            theme: default_theme(),
+            accent: default_accent(),
+            background: default_background(),
+            bg_motion: default_bg_motion(),
+            nav_position: default_nav_position(),
+            onboarding_done: false,
+            game_dir_hints_dismissed: false,
+            game_dirs: Vec::new(),
+            home_title: String::new(),
+            source: default_source(),
+            threads: default_threads(),
+            check_updates: true,
+            update_feed: String::new(),
+            java: String::new(),
+            install_root: String::new(),
+            memory_mode: default_memory_mode(),
+            memory: default_memory(),
+            window_mode: default_window_mode(),
+            window_width: default_window_width(),
+            window_height: default_window_height(),
+            launch_visibility: default_launch_visibility(),
+            default_isolation: default_isolation(),
+            launch_priority: default_priority(),
+            jvm: String::new(),
+            game_args: String::new(),
+            microsoft_client_id: default_msa_client(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceRecord {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub loader: String,
+    #[serde(default)]
+    pub loader_version: String,
+    #[serde(default)]
+    pub version_id: String,
+    #[serde(default)]
+    pub directory: String,
+    #[serde(default)]
+    pub mc_root: String,
+    #[serde(default)]
+    pub java: Option<String>,
+    #[serde(default)]
+    pub memory: Option<u32>,
+    #[serde(default)]
+    pub isolation: Option<bool>,
+    #[serde(default)]
+    pub jvm: Option<String>,
+    #[serde(default)]
+    pub game_args: Option<String>,
+    #[serde(default)]
+    pub join_server: Option<String>,
+    #[serde(default)]
+    pub played: Option<String>,
+    #[serde(default)]
+    pub playtime_ms: u64,
+    #[serde(default)]
+    pub external: bool,
+    #[serde(default)]
+    pub dir_id: Option<String>,
+    #[serde(default)]
+    pub dir_label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct ExternalOverride {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    java: Option<String>,
+    #[serde(default)]
+    memory: Option<u32>,
+    #[serde(default)]
+    isolation: Option<bool>,
+    #[serde(default)]
+    jvm: Option<String>,
+    #[serde(default)]
+    game_args: Option<String>,
+    #[serde(default)]
+    join_server: Option<String>,
+    #[serde(default)]
+    played: Option<String>,
+    #[serde(default)]
+    playtime_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct StoredState {
+    #[serde(default)]
+    settings: LaunchSettings,
+    #[serde(default)]
+    instances: Vec<InstanceRecord>,
+    #[serde(default)]
+    hidden_external: Vec<String>,
+    #[serde(default)]
+    external_settings: HashMap<String, ExternalOverride>,
+    #[serde(default)]
+    selected: Option<String>,
+    #[serde(default)]
+    accounts: Vec<Account>,
+    #[serde(default)]
+    account: Option<String>,
+    #[serde(default)]
+    background_file: String,
+}
+
+struct ActiveLogin {
+    view: LoginStatusView,
+    link: String,
+    abort: Option<tokio::task::AbortHandle>,
+}
+
+struct AppState {
+    data_root: PathBuf,
+    state_file: PathBuf,
+    stored: StoredState,
+    game_dir_summaries: Vec<GameDirSummary>,
+    external_instances: Vec<InstanceRecord>,
+    game_dir_hints: Vec<GameDirHint>,
+    play_started_at: HashMap<String, u64>,
+    active_login: Option<ActiveLogin>,
+    sequence: u64,
+}
+
+impl AppState {
+    fn load() -> Self {
+        let data_root = resolve_data_root();
+        let _ = fs::create_dir_all(&data_root);
+        let state_file = data_root.join("launcher.json");
+        let stored = fs::read_to_string(&state_file)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<StoredState>(&raw).ok())
+            .unwrap_or_default();
+        let mut s = Self {
+            data_root,
+            state_file,
+            stored,
+            game_dir_summaries: Vec::new(),
+            external_instances: Vec::new(),
+            game_dir_hints: Vec::new(),
+            play_started_at: HashMap::new(),
+            active_login: None,
+            sequence: 1,
+        };
+        s.rescan_game_dirs();
+        s
+    }
+
+    fn save(&self) -> Result<(), String> {
+        fs::create_dir_all(&self.data_root).map_err(|e| e.to_string())?;
+        let tmp = self.data_root.join("launcher.json.tmp");
+        let text = serde_json::to_string_pretty(&self.stored).map_err(|e| e.to_string())?;
+        fs::write(&tmp, text).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, &self.state_file).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    fn rescan_game_dirs(&mut self) {
+        let hidden: HashSet<&str> = self
+            .stored
+            .hidden_external
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let mut summaries = Vec::new();
+        let mut ext_instances = Vec::new();
+
+        for reg in &self.stored.settings.game_dirs {
+            let folder = PathBuf::from(&reg.path);
+            if !folder.is_dir() {
+                summaries.push(GameDirSummary {
+                    id: reg.id.clone(),
+                    path: reg.path.clone(),
+                    label: reg.label.clone(),
+                    error: Some("目录不存在或无法访问".into()),
+                    kind: "empty".into(),
+                    shared: false,
+                    count: 0,
+                    roots: 0,
+                });
+                continue;
+            }
+            if let Some(detected) = game_dirs::detect_game_dir(&folder) {
+                let mut total_count = 0usize;
+                for root in &detected.roots {
+                    let scanned = game_dirs::scan_root(root);
+                    total_count += scanned.len();
+                    for item in scanned {
+                        let id = format!(
+                            "ext-{}-{}",
+                            reg.id,
+                            &game_dirs::dir_id_for(&format!("{}/{}", item.root_dir, item.version_id))[3..]
+                        );
+                        if hidden.contains(id.as_str()) {
+                            continue;
+                        }
+                        let ov = self.stored.external_settings.get(&id);
+                        ext_instances.push(InstanceRecord {
+                            id: id.clone(),
+                            name: ov.and_then(|o| o.name.clone()).unwrap_or(item.name),
+                            version: item.version,
+                            loader: item.loader,
+                            loader_version: item.loader_version,
+                            version_id: item.version_id,
+                            directory: item.game_dir,
+                            mc_root: item.root_dir,
+                            java: ov.and_then(|o| o.java.clone()),
+                            memory: ov.and_then(|o| o.memory),
+                            isolation: ov.and_then(|o| o.isolation).or(Some(item.isolated)),
+                            jvm: ov.and_then(|o| o.jvm.clone()),
+                            game_args: ov.and_then(|o| o.game_args.clone()),
+                            join_server: ov.and_then(|o| o.join_server.clone()),
+                            played: ov.and_then(|o| o.played.clone()),
+                            playtime_ms: ov.map(|o| o.playtime_ms).unwrap_or(0),
+                            external: true,
+                            dir_id: Some(reg.id.clone()),
+                            dir_label: Some(reg.label.clone()),
+                        });
+                    }
+                }
+                summaries.push(GameDirSummary {
+                    id: reg.id.clone(),
+                    path: reg.path.clone(),
+                    label: reg.label.clone(),
+                    error: None,
+                    kind: detected.kind.into(),
+                    shared: game_dirs::root_uses_shared_data(&folder),
+                    count: total_count,
+                    roots: detected.roots.len(),
+                });
+            } else {
+                summaries.push(GameDirSummary {
+                    id: reg.id.clone(),
+                    path: reg.path.clone(),
+                    label: reg.label.clone(),
+                    error: None,
+                    kind: "empty".into(),
+                    shared: false,
+                    count: 0,
+                    roots: 0,
+                });
+            }
+        }
+
+        self.game_dir_summaries = summaries;
+        self.external_instances = ext_instances;
+        if self.stored.selected.is_none() {
+            self.stored.selected = self
+                .stored
+                .instances
+                .first()
+                .or_else(|| self.external_instances.first())
+                .map(|i| i.id.clone());
+        }
+    }
+
+    fn all_instances(&self) -> Vec<InstanceRecord> {
+        let mut all = self.stored.instances.clone();
+        all.extend(self.external_instances.iter().cloned());
+        all
+    }
+
+    fn find_instance(&self, id: &str) -> Option<InstanceRecord> {
+        self.all_instances().into_iter().find(|i| i.id == id)
+    }
+
+    fn snapshot(&self, maximized: bool, running: &RunningGames) -> Value {
+        let instances_json: Vec<Value> = self
+            .all_instances()
+            .into_iter()
+            .map(|inst| {
+                let is_running = running.is_running(&inst.id);
+                let started = self.play_started_at.get(&inst.id).copied();
+                let mut val = serde_json::to_value(&inst).unwrap_or(json!({}));
+                if let Some(obj) = val.as_object_mut() {
+                    obj.insert("running".into(), json!(is_running));
+                    obj.insert("playStartedAt".into(), json!(started));
+                }
+                val
+            })
+            .collect();
+
+        // Never expose DPAPI secret ciphertext to WebView frontend
+        let public_accounts: Vec<Value> = self
+            .stored
+            .accounts
+            .iter()
+            .map(|a| {
+                let mut c = a.clone();
+                c.secret = None;
+                serde_json::to_value(c).unwrap_or(json!({}))
+            })
+            .collect();
+
+        let hints = if self.stored.settings.game_dir_hints_dismissed {
+            Vec::new()
+        } else {
+            self.game_dir_hints.clone()
+        };
+
+        json!({
+            "instances": instances_json,
+            "gameDirs": self.game_dir_summaries,
+            "gameDirHints": hints,
+            "selected": self.stored.selected,
+            "accounts": public_accounts,
+            "account": self.stored.account,
+            "settings": self.stored.settings,
+            "jobs": [],
+            "paused": false,
+            "sequence": self.sequence,
+            "launching": !self.play_started_at.is_empty(),
+            "version": APP_VERSION,
+            "windowMaximized": maximized,
+            "updateInfo": {
+                "configured": true,
+                "status": "idle",
+                "available": false,
+                "canAutoInstall": true,
+                "url": "https://github.com/yyy1441drq1/MyMCLauncher/releases/latest"
+            },
+            "login": self.active_login.as_ref().map(|l| &l.view),
+        })
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn resolve_data_root() -> PathBuf {
+    if let Ok(override_dir) = std::env::var("MC_LAUNCHER_DATA") {
+        let trimmed = override_dir.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    let app_data = std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let legacy = app_data.join("MC Launcher");
+
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            let probe = exe_dir.join(format!(".pizza-wcheck-{}", std::process::id()));
+            if fs::write(&probe, b"").is_ok() {
+                let _ = fs::remove_file(&probe);
+                let candidate = exe_dir.join("MC Launcher");
+                if !candidate.exists() && legacy.join("launcher.json").exists() {
+                    return legacy;
+                }
+                return candidate;
+            }
+        }
+    }
+    legacy
+}
+
+fn is_hex_color(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(|b| b.is_ascii_hexdigit())
+}
+
+fn apply_setting(settings: &mut LaunchSettings, key: &str, value: &Value) -> Result<(), String> {
+    let as_str = || value.as_str().unwrap_or("").trim().to_string();
+    match key {
+        "theme" => {
+            let v = as_str();
+            if matches!(v.as_str(), "light" | "dark" | "system") {
+                settings.theme = v;
+            } else {
+                return Err("无效的主题选项".into());
+            }
+        }
+        "accent" => {
+            let v = as_str();
+            if matches!(v.as_str(), "papaya" | "blue" | "green" | "pink" | "orange" | "gray") || is_hex_color(&v) {
+                settings.accent = v.to_lowercase();
+            } else {
+                return Err("无效的强调色".into());
+            }
+        }
+        "background" => {
+            let v = as_str();
+            if matches!(v.as_str(), "glass" | "solid" | "image") {
+                settings.background = v;
+            } else {
+                return Err("无效的背景类型".into());
+            }
+        }
+        "bgMotion" => {
+            let v = as_str();
+            if matches!(v.as_str(), "drs" | "matrix" | "aero" | "dual" | "warp" | "static") {
+                settings.bg_motion = v;
+            } else {
+                return Err("无效的点阵动效".into());
+            }
+        }
+        "navPosition" => {
+            let v = as_str();
+            if matches!(v.as_str(), "top" | "bottom") {
+                settings.nav_position = v;
+            } else {
+                return Err("无效的导航栏位置".into());
+            }
+        }
+        "onboardingDone" => settings.onboarding_done = value.as_bool().unwrap_or(false),
+        "source" => {
+            let v = as_str();
+            if matches!(v.as_str(), "official" | "mirror") {
+                settings.source = v;
+            } else {
+                return Err("无效的下载源".into());
+            }
+        }
+        "threads" => {
+            let n = value.as_u64().ok_or("线程数格式无效")?;
+            if !(1..=64).contains(&n) {
+                return Err("线程数需在 1–64 之间".into());
+            }
+            settings.threads = n as u32;
+        }
+        "checkUpdates" => settings.check_updates = value.as_bool().unwrap_or(true),
+        "homeTitle" => settings.home_title = as_str().chars().take(60).collect(),
+        "updateFeed" => settings.update_feed = as_str().chars().take(300).collect(),
+        "memoryMode" => {
+            let v = as_str();
+            if matches!(v.as_str(), "auto" | "manual") {
+                settings.memory_mode = v;
+            }
+        }
+        "memory" => {
+            let n = value.as_u64().ok_or("内存数值无效")?;
+            if !(1..=128).contains(&n) {
+                return Err("内存范围无效".into());
+            }
+            settings.memory = n as u32;
+        }
+        "windowMode" => {
+            let v = as_str();
+            if matches!(v.as_str(), "default" | "custom" | "launcher" | "fullscreen") {
+                settings.window_mode = v;
+            }
+        }
+        "windowWidth" => {
+            let n = value.as_u64().ok_or("窗口宽度无效")?;
+            if (100..=8192).contains(&n) {
+                settings.window_width = n as u32;
+            }
+        }
+        "windowHeight" => {
+            let n = value.as_u64().ok_or("窗口高度无效")?;
+            if (100..=8192).contains(&n) {
+                settings.window_height = n as u32;
+            }
+        }
+        "launchVisibility" => {
+            let v = as_str();
+            if matches!(v.as_str(), "keep" | "minimize" | "hide") {
+                settings.launch_visibility = v;
+            }
+        }
+        "defaultIsolation" => {
+            let v = as_str();
+            if matches!(v.as_str(), "all" | "modded" | "preview" | "modded-preview" | "shared") {
+                settings.default_isolation = v;
+            }
+        }
+        "launchPriority" => {
+            let v = as_str();
+            if matches!(v.as_str(), "low" | "normal" | "high") {
+                settings.launch_priority = v;
+            }
+        }
+        "jvm" => settings.jvm = as_str().chars().take(2000).collect(),
+        "gameArgs" => settings.game_args = as_str().chars().take(2000).collect(),
+        "java" => {
+            let v = as_str();
+            if !v.is_empty() {
+                java::java_info(Path::new(&v))?;
+            }
+            settings.java = v;
+        }
+        "installRoot" => settings.install_root = as_str(),
+        _ => return Err(format!("暂不支持设置项：{key}")),
+    }
+    Ok(())
+}
+
+fn read_background_data_url(path_str: &str) -> String {
+    if path_str.is_empty() {
+        return String::new();
+    }
+    let path = Path::new(path_str);
+    let Ok(bytes) = fs::read(path) else {
+        return String::new();
+    };
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("png")
+        .to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => "image/png",
+    };
+    format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+fn push_snapshot(app: &AppHandle, state_arc: &Arc<Mutex<AppState>>, running: &Arc<RunningGames>) -> Value {
+    let is_max = app
+        .get_webview_window("main")
+        .and_then(|w| w.is_maximized().ok())
+        .unwrap_or(false);
+    let snap = state_arc
+        .lock()
+        .map(|g| g.snapshot(is_max, running))
+        .unwrap_or(json!({}));
+    let _ = app.emit("launcher:state", snap.clone());
+    snap
+}
+
+fn list_worlds_in_dir(game_dir: &Path) -> Vec<Value> {
+    let saves = game_dir.join("saves");
+    let Ok(entries) = fs::read_dir(&saves) else {
+        return Vec::new();
+    };
+    let mut rows: Vec<(u64, String)> = Vec::new();
+    for entry in entries.flatten() {
+        if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let level = entry.path().join("level.dat");
+        if let Ok(meta) = fs::metadata(&level) {
+            if meta.is_file() {
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                rows.push((mtime, entry.file_name().to_string_lossy().to_string()));
+            }
+        }
+    }
+    rows.sort_by(|a, b| b.0.cmp(&a.0));
+    rows.into_iter()
+        .map(|(_, id)| json!({ "id": id, "name": id }))
+        .collect()
+}
+
+#[tauri::command]
+async fn launcher_call(
+    app: AppHandle,
+    state_arc: State<'_, Arc<Mutex<AppState>>>,
+    running: State<'_, Arc<RunningGames>>,
+    action: String,
+    payload: Option<Value>,
+) -> Result<Value, String> {
+    let data = payload.unwrap_or(Value::Null);
+    let win = app.get_webview_window("main");
+    let is_max = win.as_ref().and_then(|w| w.is_maximized().ok()).unwrap_or(false);
+    let state_arc = Arc::clone(&state_arc);
+    let running = Arc::clone(&running);
+
+    match action.as_str() {
+        "state" => {
+            let guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+            Ok(guard.snapshot(is_max, &running))
+        }
+        "settings" => {
+            let key = data.get("key").and_then(|v| v.as_str()).ok_or("缺少设置键名")?;
+            let value = data.get("value").cloned().unwrap_or(Value::Null);
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                apply_setting(&mut guard.stored.settings, key, &value)?;
+                guard.sequence += 1;
+                guard.save()?;
+            }
+            Ok(push_snapshot(&app, &state_arc, &running))
+        }
+        "resetSettings" => {
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let kept_onboarding = guard.stored.settings.onboarding_done;
+                let kept_dirs = guard.stored.settings.game_dirs.clone();
+                guard.stored.settings = LaunchSettings::default();
+                guard.stored.settings.onboarding_done = kept_onboarding;
+                guard.stored.settings.game_dirs = kept_dirs;
+                guard.sequence += 1;
+                guard.save()?;
+            }
+            Ok(push_snapshot(&app, &state_arc, &running))
+        }
+        "windowControl" => {
+            let cmd = data.get("command").and_then(|v| v.as_str()).unwrap_or("");
+            if let Some(w) = win.as_ref() {
+                match cmd {
+                    "minimize" => { let _ = w.minimize(); }
+                    "toggle-maximize" => {
+                        if w.is_maximized().unwrap_or(false) {
+                            let _ = w.unmaximize();
+                        } else {
+                            let _ = w.maximize();
+                        }
+                    }
+                    "close" => { let _ = w.close(); }
+                    _ => {}
+                }
+            }
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                guard.sequence += 1;
+            }
+            Ok(push_snapshot(&app, &state_arc, &running))
+        }
+
+        // ==================== EXTERNAL GAME DIRS ====================
+        "detectGameDirs" => {
+            let existing = state_arc
+                .lock()
+                .map_err(|_| "状态锁异常")?
+                .stored
+                .settings
+                .game_dirs
+                .clone();
+            let hints = tokio::task::spawn_blocking(move || game_dirs::detect_known_game_dirs(&existing))
+                .await
+                .map_err(|e| e.to_string())?;
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                guard.game_dir_hints = hints.clone();
+                guard.sequence += 1;
+            }
+            push_snapshot(&app, &state_arc, &running);
+            Ok(serde_json::to_value(hints).unwrap_or(json!([])))
+        }
+        "mountGameDirs" => {
+            let items: Vec<GameDirHint> = data
+                .get("items")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let mut existing_keys: HashSet<String> = guard
+                    .stored
+                    .settings
+                    .game_dirs
+                    .iter()
+                    .map(|d| game_dirs::path_key(&d.path))
+                    .collect();
+                for item in items {
+                    let key = game_dirs::path_key(&item.path);
+                    if existing_keys.insert(key) {
+                        guard.stored.settings.game_dirs.push(RegisteredGameDir {
+                            id: game_dirs::dir_id_for(&item.path),
+                            path: item.path,
+                            label: item.label.chars().take(40).collect(),
+                            added_at: chrono::Utc::now().to_rfc3339(),
+                        });
+                    }
+                }
+                guard.rescan_game_dirs();
+                guard.sequence += 1;
+                guard.save()?;
+            }
+            Ok(push_snapshot(&app, &state_arc, &running))
+        }
+        "addGameDir" => {
+            let picked = rfd::FileDialog::new().set_title("选择游戏目录").pick_folder();
+            let Some(folder) = picked else {
+                return Ok(Value::Null);
+            };
+            if game_dirs::detect_game_dir(&folder).is_none() {
+                return Err("这个文件夹里没有 versions 目录，不是 Minecraft 游戏目录".into());
+            }
+            let folder_str = folder.to_string_lossy().to_string();
+            let key = game_dirs::path_key(&folder_str);
+            let added_summary = {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                if guard
+                    .stored
+                    .settings
+                    .game_dirs
+                    .iter()
+                    .any(|d| game_dirs::path_key(&d.path) == key)
+                {
+                    return Err("该游戏目录已添加".into());
+                }
+                let id = game_dirs::dir_id_for(&folder_str);
+                let label = folder
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| folder_str.clone())
+                    .chars()
+                    .take(40)
+                    .collect();
+                guard.stored.settings.game_dirs.push(RegisteredGameDir {
+                    id: id.clone(),
+                    path: folder_str,
+                    label,
+                    added_at: chrono::Utc::now().to_rfc3339(),
+                });
+                guard.rescan_game_dirs();
+                guard.sequence += 1;
+                guard.save()?;
+                guard.game_dir_summaries.iter().find(|s| s.id == id).cloned()
+            };
+            push_snapshot(&app, &state_arc, &running);
+            Ok(serde_json::to_value(added_summary).unwrap_or(Value::Null))
+        }
+        "rescanGameDirs" => {
+            let summaries = {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                guard.rescan_game_dirs();
+                guard.game_dir_hints = game_dirs::detect_known_game_dirs(&guard.stored.settings.game_dirs);
+                guard.sequence += 1;
+                guard.game_dir_summaries.clone()
+            };
+            push_snapshot(&app, &state_arc, &running);
+            Ok(serde_json::to_value(summaries).unwrap_or(json!([])))
+        }
+        "probeGameDir" => {
+            let folder = data.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let (writable, err) = game_dirs::probe_writable(Path::new(folder));
+            Ok(json!({ "writable": writable, "error": err }))
+        }
+        "pickInstallDir" | "pickInstallRoot" => {
+            let picked = rfd::FileDialog::new().set_title("选择安装目录").pick_folder();
+            let Some(folder) = picked else {
+                return Ok(Value::Null);
+            };
+            let (writable, err) = game_dirs::probe_writable(&folder);
+            if !writable {
+                return Err(format!("这个目录不可写（{}），请检查权限", err.unwrap_or_default()));
+            }
+            let folder_str = folder.to_string_lossy().to_string();
+            let key = game_dirs::path_key(&folder_str);
+            let summary = {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                if !guard
+                    .stored
+                    .settings
+                    .game_dirs
+                    .iter()
+                    .any(|d| game_dirs::path_key(&d.path) == key)
+                {
+                    let id = game_dirs::dir_id_for(&folder_str);
+                    let label = folder
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| folder_str.clone())
+                        .chars()
+                        .take(40)
+                        .collect();
+                    guard.stored.settings.game_dirs.push(RegisteredGameDir {
+                        id,
+                        path: folder_str.clone(),
+                        label,
+                        added_at: chrono::Utc::now().to_rfc3339(),
+                    });
+                    guard.rescan_game_dirs();
+                }
+                if action == "pickInstallRoot" {
+                    guard.stored.settings.install_root = folder_str;
+                }
+                guard.sequence += 1;
+                guard.save()?;
+                guard
+                    .game_dir_summaries
+                    .iter()
+                    .find(|s| game_dirs::path_key(&s.path) == key)
+                    .cloned()
+            };
+            push_snapshot(&app, &state_arc, &running);
+            Ok(serde_json::to_value(summary).unwrap_or(Value::Null))
+        }
+        "dismissGameDirHints" => {
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                guard.stored.settings.game_dir_hints_dismissed = true;
+                guard.sequence += 1;
+                guard.save()?;
+            }
+            Ok(push_snapshot(&app, &state_arc, &running))
+        }
+        "renameGameDir" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少目录 ID")?;
+            let label: String = data
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(40)
+                .collect();
+            if label.is_empty() {
+                return Err("请输入目录名称".into());
+            }
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                if let Some(row) = guard.stored.settings.game_dirs.iter_mut().find(|d| d.id == id) {
+                    row.label = label;
+                }
+                guard.rescan_game_dirs();
+                guard.sequence += 1;
+                guard.save()?;
+            }
+            Ok(push_snapshot(&app, &state_arc, &running))
+        }
+        "openGameDir" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少目录 ID")?;
+            let dir = {
+                let guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                guard
+                    .stored
+                    .settings
+                    .game_dirs
+                    .iter()
+                    .find(|d| d.id == id)
+                    .map(|d| d.path.clone())
+                    .ok_or("未找到该游戏目录")?
+            };
+            open::that(dir).map_err(|e| e.to_string())?;
+            Ok(json!({ "ok": true }))
+        }
+        "removeGameDir" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少目录 ID")?;
+            let summaries = {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                guard.stored.settings.game_dirs.retain(|d| d.id != id);
+                let prefix = format!("ext-{id}-");
+                guard.stored.hidden_external.retain(|v| !v.starts_with(&prefix));
+                guard.stored.external_settings.retain(|k, _| !k.starts_with(&prefix));
+                guard.rescan_game_dirs();
+                if let Some(ref sel) = guard.stored.selected {
+                    if guard.find_instance(sel).is_none() {
+                        guard.stored.selected = guard.all_instances().first().map(|i| i.id.clone());
+                    }
+                }
+                guard.sequence += 1;
+                guard.save()?;
+                guard.game_dir_summaries.clone()
+            };
+            push_snapshot(&app, &state_arc, &running);
+            Ok(serde_json::to_value(summaries).unwrap_or(json!([])))
+        }
+
+        // ==================== INSTANCES ====================
+        "select" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                if guard.find_instance(id).is_none() {
+                    return Err("未找到指定实例".into());
+                }
+                guard.stored.selected = Some(id.to_string());
+                guard.sequence += 1;
+                guard.save()?;
+            }
+            Ok(push_snapshot(&app, &state_arc, &running))
+        }
+        "rename" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            let name = data.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if name.is_empty() || name.chars().count() > 60 {
+                return Err("请输入 1–60 字的名称".into());
+            }
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                if let Some(inst) = guard.stored.instances.iter_mut().find(|i| i.id == id) {
+                    inst.name = name.to_string();
+                } else if guard.external_instances.iter().any(|i| i.id == id) {
+                    guard.stored.external_settings.entry(id.to_string()).or_default().name =
+                        Some(name.to_string());
+                    guard.rescan_game_dirs();
+                } else {
+                    return Err("未找到指定实例".into());
+                }
+                guard.sequence += 1;
+                guard.save()?;
+            }
+            Ok(push_snapshot(&app, &state_arc, &running))
+        }
+        "remove" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            if running.is_running(id) {
+                return Err("请先退出正在运行的游戏".into());
+            }
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                if guard.external_instances.iter().any(|i| i.id == id) {
+                    if !guard.stored.hidden_external.contains(&id.to_string()) {
+                        guard.stored.hidden_external.push(id.to_string());
+                    }
+                    guard.stored.external_settings.remove(id);
+                    guard.rescan_game_dirs();
+                } else {
+                    guard.stored.instances.retain(|i| i.id != id);
+                }
+                if guard.stored.selected.as_deref() == Some(id) {
+                    guard.stored.selected = guard.all_instances().first().map(|i| i.id.clone());
+                }
+                guard.sequence += 1;
+                guard.save()?;
+            }
+            Ok(push_snapshot(&app, &state_arc, &running))
+        }
+        "instanceSettings" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            let key = data.get("key").and_then(|v| v.as_str()).ok_or("缺少设置键")?;
+            let val = data.get("value").cloned().unwrap_or(Value::Null);
+            if key == "java" {
+                let p = val.as_str().unwrap_or("").trim();
+                if !p.is_empty() {
+                    java::java_info(Path::new(p))?;
+                }
+            }
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let is_ext = guard.external_instances.iter().any(|i| i.id == id);
+                if is_ext {
+                    let ov = guard.stored.external_settings.entry(id.to_string()).or_default();
+                    match key {
+                        "java" => ov.java = Some(val.as_str().unwrap_or("").to_string()),
+                        "memory" => ov.memory = val.as_u64().map(|n| n as u32),
+                        "isolation" => ov.isolation = val.as_bool(),
+                        "jvm" => ov.jvm = Some(val.as_str().unwrap_or("").to_string()),
+                        "gameArgs" => ov.game_args = Some(val.as_str().unwrap_or("").to_string()),
+                        "joinServer" => ov.join_server = Some(val.as_str().unwrap_or("").to_string()),
+                        _ => return Err("实例设置无效".into()),
+                    }
+                    guard.rescan_game_dirs();
+                } else if let Some(inst) = guard.stored.instances.iter_mut().find(|i| i.id == id) {
+                    match key {
+                        "java" => inst.java = Some(val.as_str().unwrap_or("").to_string()),
+                        "memory" => inst.memory = val.as_u64().map(|n| n as u32),
+                        "isolation" => inst.isolation = val.as_bool(),
+                        "jvm" => inst.jvm = Some(val.as_str().unwrap_or("").to_string()),
+                        "gameArgs" => inst.game_args = Some(val.as_str().unwrap_or("").to_string()),
+                        "joinServer" => inst.join_server = Some(val.as_str().unwrap_or("").to_string()),
+                        _ => return Err("实例设置无效".into()),
+                    }
+                } else {
+                    return Err("未找到指定实例".into());
+                }
+                guard.sequence += 1;
+                guard.save()?;
+            }
+            Ok(push_snapshot(&app, &state_arc, &running))
+        }
+        "openFolder" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            let kind = data.get("type").and_then(|v| v.as_str()).unwrap_or("root");
+            let base = {
+                let guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = guard.find_instance(id).ok_or("未找到实例")?;
+                PathBuf::from(inst.directory)
+            };
+            let target = match kind {
+                "mod" | "mods" => base.join("mods"),
+                "resourcepack" | "resourcepacks" => base.join("resourcepacks"),
+                "shader" | "shaderpacks" => base.join("shaderpacks"),
+                "saves" | "datapack" => base.join("saves"),
+                "screenshots" => base.join("screenshots"),
+                "logs" => base.join("logs"),
+                _ => base,
+            };
+            let _ = fs::create_dir_all(&target);
+            open::that(target).map_err(|e| e.to_string())?;
+            Ok(json!({ "ok": true }))
+        }
+        "instanceWorlds" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            let dir = {
+                let guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = guard.find_instance(id).ok_or("未找到实例")?;
+                PathBuf::from(inst.directory)
+            };
+            Ok(Value::Array(list_worlds_in_dir(&dir)))
+        }
+
+        // ==================== ACCOUNTS ====================
+        "addOffline" => {
+            let name = data.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let acc = accounts::offline_account(name)?;
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                guard.stored.accounts.retain(|a| a.id != acc.id);
+                guard.stored.account = Some(acc.id.clone());
+                guard.stored.accounts.push(acc);
+                guard.sequence += 1;
+                guard.save()?;
+            }
+            Ok(push_snapshot(&app, &state_arc, &running))
+        }
+        "renameOffline" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少账号 ID")?;
+            let name = data.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let fresh = accounts::offline_account(name)?;
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                if guard
+                    .stored
+                    .accounts
+                    .iter()
+                    .any(|a| a.id != id && a.account_type == "offline" && a.profile_id == fresh.profile_id)
+                {
+                    return Err("已有同名离线账号".into());
+                }
+                let player = guard
+                    .stored
+                    .accounts
+                    .iter_mut()
+                    .find(|a| a.id == id && a.account_type == "offline")
+                    .ok_or("离线账号已不存在")?;
+                player.name = fresh.name;
+                player.profile_id = fresh.profile_id;
+                guard.sequence += 1;
+                guard.save()?;
+            }
+            Ok(push_snapshot(&app, &state_arc, &running))
+        }
+        "addThird" => {
+            let address = data.get("address").and_then(|v| v.as_str()).unwrap_or("");
+            let username = data.get("username").and_then(|v| v.as_str()).unwrap_or("");
+            let password = data.get("password").and_then(|v| v.as_str()).unwrap_or("");
+            let acc = accounts::third_party_login(address, username, password).await?;
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                guard.stored.account = Some(acc.id.clone());
+                guard.stored.accounts.push(acc);
+                guard.sequence += 1;
+                guard.save()?;
+            }
+            Ok(push_snapshot(&app, &state_arc, &running))
+        }
+        "selectAccount" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少账号 ID")?;
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                if !guard.stored.accounts.iter().any(|a| a.id == id) {
+                    return Err("账号不存在".into());
+                }
+                guard.stored.account = Some(id.to_string());
+                guard.sequence += 1;
+                guard.save()?;
+            }
+            Ok(push_snapshot(&app, &state_arc, &running))
+        }
+        "deleteAccount" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少账号 ID")?;
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                guard.stored.accounts.retain(|a| a.id != id);
+                if guard.stored.account.as_deref() == Some(id) {
+                    guard.stored.account = guard.stored.accounts.first().map(|a| a.id.clone());
+                }
+                guard.sequence += 1;
+                guard.save()?;
+            }
+            Ok(push_snapshot(&app, &state_arc, &running))
+        }
+        "beginMicrosoft" => {
+            let login_id = uuid::Uuid::new_v4().to_string();
+            let client_id = {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                if let Some(prev) = guard.active_login.take() {
+                    if let Some(h) = prev.abort {
+                        h.abort();
+                    }
+                }
+                guard.active_login = Some(ActiveLogin {
+                    view: LoginStatusView {
+                        id: login_id.clone(),
+                        status: "starting".into(),
+                        code: None,
+                        url: None,
+                        error: None,
+                    },
+                    link: String::new(),
+                    abort: None,
+                });
+                guard.sequence += 1;
+                guard.stored.settings.microsoft_client_id.clone()
+            };
+            push_snapshot(&app, &state_arc, &running);
+
+            let app_bg = app.clone();
+            let state_bg = Arc::clone(&state_arc);
+            let run_bg = Arc::clone(&running);
+            let lid = login_id.clone();
+
+            let handle = tokio::spawn(async move {
+                let st_url = Arc::clone(&state_bg);
+                let app_url = app_bg.clone();
+                let run_url = Arc::clone(&run_bg);
+                let lid_url = lid.clone();
+
+                let st_ver = Arc::clone(&state_bg);
+                let app_ver = app_bg.clone();
+                let run_ver = Arc::clone(&run_bg);
+                let lid_ver = lid.clone();
+
+                let result = accounts::run_microsoft_browser_login(
+                    &client_id,
+                    move |url| {
+                        if let Ok(mut g) = st_url.lock() {
+                            if let Some(ref mut active) = g.active_login {
+                                if active.view.id == lid_url {
+                                    active.view.status = "waiting".into();
+                                    active.view.url = Some(url.clone());
+                                    active.link = url;
+                                    g.sequence += 1;
+                                }
+                            }
+                        }
+                        push_snapshot(&app_url, &st_url, &run_url);
+                    },
+                    move || {
+                        if let Ok(mut g) = st_ver.lock() {
+                            if let Some(ref mut active) = g.active_login {
+                                if active.view.id == lid_ver {
+                                    active.view.status = "verifying".into();
+                                    g.sequence += 1;
+                                }
+                            }
+                        }
+                        push_snapshot(&app_ver, &st_ver, &run_ver);
+                    },
+                )
+                .await;
+
+                if let Ok(mut g) = state_bg.lock() {
+                    match result {
+                        Ok(acc) => {
+                            g.stored.accounts.retain(|a| a.id != acc.id);
+                            g.stored.account = Some(acc.id.clone());
+                            g.stored.accounts.push(acc);
+                            let _ = g.save();
+                            g.active_login = Some(ActiveLogin {
+                                view: LoginStatusView {
+                                    id: lid,
+                                    status: "done".into(),
+                                    code: None,
+                                    url: None,
+                                    error: None,
+                                },
+                                link: String::new(),
+                                abort: None,
+                            });
+                        }
+                        Err(err) => {
+                            g.active_login = Some(ActiveLogin {
+                                view: LoginStatusView {
+                                    id: lid,
+                                    status: "failed".into(),
+                                    code: None,
+                                    url: None,
+                                    error: Some(err),
+                                },
+                                link: String::new(),
+                                abort: None,
+                            });
+                        }
+                    }
+                    g.sequence += 1;
+                }
+                push_snapshot(&app_bg, &state_bg, &run_bg);
+            });
+
+            if let Ok(mut g) = state_arc.lock() {
+                if let Some(ref mut active) = g.active_login {
+                    if active.view.id == login_id {
+                        active.abort = Some(handle.abort_handle());
+                    }
+                }
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "cancelMicrosoft" => {
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                if let Some(prev) = guard.active_login.take() {
+                    if let Some(h) = prev.abort {
+                        h.abort();
+                    }
+                }
+                guard.sequence += 1;
+            }
+            Ok(push_snapshot(&app, &state_arc, &running))
+        }
+        "openMicrosoft" => {
+            let link = {
+                let guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                guard
+                    .active_login
+                    .as_ref()
+                    .map(|l| l.link.clone())
+                    .filter(|s| !s.is_empty())
+                    .ok_or("当前没有等待中的 Microsoft 授权")?
+            };
+            open::that(link).map_err(|e| e.to_string())?;
+            Ok(json!({ "ok": true }))
+        }
+
+        // ==================== JAVA & MEMORY & MANIFEST ====================
+        "launchInfo" => {
+            let id = data.get("id").and_then(|v| v.as_str());
+            let modded = {
+                let guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let target_id = id.or(guard.stored.selected.as_deref());
+                target_id
+                    .and_then(|i| guard.find_instance(i))
+                    .map(|inst| inst.loader != "vanilla")
+                    .unwrap_or(false)
+            };
+            Ok(serde_json::to_value(java::memory_info(modded)).unwrap_or(json!({})))
+        }
+        "listJava" => {
+            let (extras, root) = {
+                let guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let mut extras = vec![guard.stored.settings.java.clone()];
+                for inst in guard.all_instances() {
+                    if let Some(j) = inst.java {
+                        extras.push(j);
+                    }
+                }
+                (extras, guard.data_root.clone())
+            };
+            let list = tokio::task::spawn_blocking(move || java::list_java(&extras, &root))
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(serde_json::to_value(list).unwrap_or(json!([])))
+        }
+        "pickJava" => {
+            let inst_id = data.get("instance").and_then(|v| v.as_str()).map(String::from);
+            let picked = rfd::FileDialog::new()
+                .set_title("选择 Java 可执行文件 (java.exe)")
+                .add_filter("Java 可执行文件", &["exe"])
+                .pick_file();
+            let Some(file) = picked else {
+                return Ok(Value::Bool(false));
+            };
+            let fname = file
+                .file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            if fname != "java.exe" && fname != "javaw.exe" {
+                return Err("请选择 java.exe".into());
+            }
+            let console_java = file.parent().unwrap_or(&file).join("java.exe");
+            java::java_info(&console_java)?;
+            let java_str = console_java.to_string_lossy().to_string();
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                if let Some(id) = inst_id {
+                    if guard.external_instances.iter().any(|i| i.id == id) {
+                        guard.stored.external_settings.entry(id).or_default().java = Some(java_str);
+                        guard.rescan_game_dirs();
+                    } else if let Some(inst) = guard.stored.instances.iter_mut().find(|i| i.id == id) {
+                        inst.java = Some(java_str);
+                    }
+                } else {
+                    guard.stored.settings.java = java_str;
+                }
+                guard.sequence += 1;
+                guard.save()?;
+            }
+            push_snapshot(&app, &state_arc, &running);
+            Ok(Value::Bool(true))
+        }
+        "manifest" => {
+            let force = data.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+            let (root, source) = {
+                let guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                (guard.data_root.clone(), guard.stored.settings.source.clone())
+            };
+            let m = manifest::fetch_manifest(&root, &source, force).await?;
+            Ok(json!({
+                "latest": m.latest,
+                "versions": m.versions.into_iter().map(|v| json!({
+                    "id": v.id,
+                    "type": v.version_type,
+                    "releaseTime": v.release_time
+                })).collect::<Vec<_>>()
+            }))
+        }
+
+        // ==================== LAUNCH & STOP MINECRAFT ====================
+        "launch" => {
+            let id = data
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+                .or_else(|| state_arc.lock().ok().and_then(|g| g.stored.selected.clone()))
+                .ok_or("请先选择一个游戏实例")?;
+            if running.is_running(&id) {
+                return Err("该实例已在运行中".into());
+            }
+
+            let (inst, settings, acc, data_root) = {
+                let guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = guard.find_instance(&id).ok_or("未找到指定游戏实例")?;
+                let acc_id = guard.stored.account.as_deref().ok_or("请先添加并选择账号")?;
+                let acc = guard
+                    .stored
+                    .accounts
+                    .iter()
+                    .find(|a| a.id == acc_id)
+                    .cloned()
+                    .ok_or("所选账号不存在")?;
+                (inst, guard.stored.settings.clone(), acc, guard.data_root.clone())
+            };
+
+            let (session, maybe_updated_acc) = accounts::authorize_account(&acc).await?;
+            if let Some(updated) = maybe_updated_acc {
+                if let Ok(mut g) = state_arc.lock() {
+                    if let Some(slot) = g.stored.accounts.iter_mut().find(|a| a.id == updated.id) {
+                        *slot = updated;
+                    }
+                    let _ = g.save();
+                }
+            }
+
+            // Pick Java: instance override -> global setting -> best auto-detected Java
+            let java_exe = inst
+                .java
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or_else(|| (!settings.java.is_empty()).then_some(settings.java.as_str()))
+                .map(PathBuf::from)
+                .or_else(|| {
+                    let found = java::list_java(&[], &data_root);
+                    found.first().map(|j| PathBuf::from(&j.path))
+                })
+                .ok_or("未检测到可用的 Java，请在「设置 → 启动」中选择 java.exe")?;
+
+            let memory_mib = if let Some(m) = inst.memory.filter(|&v| v > 0) {
+                (m as u64) * 1024
+            } else if settings.memory_mode == "auto" {
+                java::memory_info(inst.loader != "vanilla").recommended
+            } else {
+                (settings.memory.max(1) as u64) * 1024
+            };
+
+            let (fullscreen, width, height) = match settings.window_mode.as_str() {
+                "fullscreen" => (true, None, None),
+                "custom" => (false, Some(settings.window_width), Some(settings.window_height)),
+                _ => (false, None, None),
+            };
+
+            let join_address = data
+                .get("address")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .or_else(|| inst.join_server.clone().filter(|s| !s.is_empty()));
+            let join_world = data
+                .get("world")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+
+            let mc_root = if inst.mc_root.is_empty() {
+                PathBuf::from(&inst.directory)
+            } else {
+                PathBuf::from(&inst.mc_root)
+            };
+            let version_id = if inst.version_id.is_empty() {
+                inst.version.clone()
+            } else {
+                inst.version_id.clone()
+            };
+
+            let mut child = launch::spawn_minecraft(LaunchParams {
+                instance_id: id.clone(),
+                version_id,
+                mc_root,
+                game_dir: PathBuf::from(&inst.directory),
+                java_exe,
+                memory_mib,
+                fullscreen,
+                width,
+                height,
+                extra_jvm: format!(
+                    "{} {}",
+                    settings.jvm,
+                    inst.jvm.clone().unwrap_or_default()
+                ),
+                extra_game: format!(
+                    "{} {}",
+                    settings.game_args,
+                    inst.game_args.clone().unwrap_or_default()
+                ),
+                join_address,
+                join_world,
+                session,
+                log_file: data_root.join("logs").join(format!("game-{id}.log")),
+                launcher_version: APP_VERSION.into(),
+            })?;
+
+            let pid = child.id();
+            let started_at = now_ms();
+            running.insert(id.clone(), pid);
+            {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                guard.play_started_at.insert(id.clone(), started_at);
+                let iso_now = chrono::Utc::now().to_rfc3339();
+                if inst.external {
+                    guard.stored.external_settings.entry(id.clone()).or_default().played = Some(iso_now);
+                    guard.rescan_game_dirs();
+                } else if let Some(row) = guard.stored.instances.iter_mut().find(|i| i.id == id) {
+                    row.played = Some(iso_now);
+                }
+                guard.sequence += 1;
+                let _ = guard.save();
+            }
+            push_snapshot(&app, &state_arc, &running);
+
+            if settings.launch_visibility == "minimize" {
+                if let Some(w) = win.as_ref() {
+                    let _ = w.minimize();
+                }
+            }
+
+            // Monitor game exit asynchronously
+            let app_exit = app.clone();
+            let state_exit = Arc::clone(&state_arc);
+            let run_exit = Arc::clone(&running);
+            let id_exit = id.clone();
+            let is_ext = inst.external;
+            std::thread::spawn(move || {
+                let _ = child.wait();
+                run_exit.remove(&id_exit);
+                let elapsed = now_ms().saturating_sub(started_at);
+                if let Ok(mut g) = state_exit.lock() {
+                    g.play_started_at.remove(&id_exit);
+                    if is_ext {
+                        g.stored.external_settings.entry(id_exit).or_default().playtime_ms += elapsed;
+                        g.rescan_game_dirs();
+                    } else if let Some(row) = g.stored.instances.iter_mut().find(|i| i.id == id_exit) {
+                        row.playtime_ms += elapsed;
+                    }
+                    g.sequence += 1;
+                    let _ = g.save();
+                }
+                push_snapshot(&app_exit, &state_exit, &run_exit);
+            });
+
+            Ok(json!({ "ok": true, "pid": pid }))
+        }
+        "stopGame" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            running.stop(id)?;
+            Ok(json!({ "ok": true }))
+        }
+
+        // ==================== SERVERS & PROBE ====================
+        "serverStatus" => {
+            let addr = data.get("address").and_then(|v| v.as_str()).unwrap_or("");
+            let status = servers::query_server_status(addr).await;
+            Ok(serde_json::to_value(status).unwrap_or(Value::Null))
+        }
+        "probe" => {
+            let addr = data.get("address").and_then(|v| v.as_str()).unwrap_or("");
+            Ok(Value::Bool(servers::probe_tcp(addr).await))
+        }
+
+        // ==================== MISC UTILITIES ====================
+        "background" => {
+            let guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+            Ok(Value::String(read_background_data_url(&guard.stored.background_file)))
+        }
+        "pickBackground" => {
+            let picked = rfd::FileDialog::new()
+                .set_title("选择背景图片")
+                .add_filter("图片", &["png", "jpg", "jpeg", "webp"])
+                .pick_file();
+            let Some(file_path) = picked else {
+                return Ok(Value::Null);
+            };
+            let dest_url = {
+                let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
+                guard.stored.background_file = file_path.to_string_lossy().to_string();
+                guard.stored.settings.background = "image".into();
+                guard.sequence += 1;
+                guard.save()?;
+                read_background_data_url(&guard.stored.background_file)
+            };
+            push_snapshot(&app, &state_arc, &running);
+            Ok(Value::String(dest_url))
+        }
+        "copy" => {
+            let text = data.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+            cb.set_text(text.to_string()).map_err(|e| e.to_string())?;
+            Ok(json!({ "ok": true }))
+        }
+        "open" => {
+            let key = data.get("key").and_then(|v| v.as_str()).unwrap_or("");
+            let url = match key {
+                "github" => "https://github.com/yyy1441drq1/MyMCLauncher",
+                "releases" => "https://github.com/yyy1441drq1/MyMCLauncher/releases/latest",
+                "help" => "https://help.minecraft.net/hc/zh-cn",
+                "optifine" => "https://optifine.net/downloads",
+                "microsoft" => "https://www.microsoft.com/link",
+                _ => return Err("未知的外部链接".into()),
+            };
+            open::that(url).map_err(|e| e.to_string())?;
+            Ok(json!({ "ok": true }))
+        }
+
+        // Graceful stubs for M2–M5 modules (download engine, content, skins, updater)
+        "cachedNews" | "refreshNews" => Ok(json!({ "items": [], "error": "" })),
+        "skinList" => Ok(json!({ "skins": [], "active": null })),
+        "serverOverview" => Ok(json!({ "servers": [], "revision": "missing" })),
+        "recentPlay" => Ok(Value::Null),
+        "licenses" => Ok(json!({ "text": "PIZZA Launcher (Tauri v2 Native Build)" })),
+        "update" => Ok(json!({
+            "configured": true,
+            "status": "up-to-date",
+            "available": false,
+            "canAutoInstall": true,
+            "version": APP_VERSION,
+            "url": "https://github.com/yyy1441drq1/MyMCLauncher/releases/latest"
+        })),
+        _ => Err(format!("该功能将在后续里程碑（M2–M5）迁移：{action}")),
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app_state = Arc::new(Mutex::new(AppState::load()));
+    let running = Arc::new(RunningGames::default());
+
+    tauri::Builder::default()
+        .manage(Arc::clone(&app_state))
+        .manage(Arc::clone(&running))
+        .invoke_handler(tauri::generate_handler![launcher_call])
+        .on_window_event(|window, event| {
+            if let WindowEvent::Resized(_) = event {
+                let app = window.app_handle();
+                if let (Some(st), Some(rn)) = (
+                    app.try_state::<Arc<Mutex<AppState>>>(),
+                    app.try_state::<Arc<RunningGames>>(),
+                ) {
+                    if let Ok(mut guard) = st.lock() {
+                        guard.sequence += 1;
+                    }
+                    push_snapshot(app, &st, &rn);
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running PIZZA launcher");
+}
