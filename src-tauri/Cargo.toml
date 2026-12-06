@@ -1,6 +1,6 @@
 [package]
 name = "pizza-launcher"
-version = "0.5.0"
+version = "0.5.1"
 description = "PIZZA Minecraft Java Edition Launcher (Tauri v2 Native Single-EXE)"
 authors = ["yyy1441drq1"]
 edition = "2021"
