@@ -250,6 +250,38 @@ pub fn make_http_client() -> reqwest::Client {
         .unwrap_or_else(|_| reqwest::Client::new())
 }
 
+/// Direct HTTP client bypassing Windows system proxy (fallback when a stale/dead local proxy is configured).
+pub fn make_direct_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(format!("PIZZA-Launcher/{}", env!("CARGO_PKG_VERSION")))
+        .no_proxy()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60))
+        .pool_max_idle_per_host(8)
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+pub fn format_reqwest_error(err: &reqwest::Error) -> String {
+    let mut parts = Vec::new();
+    if err.is_timeout() {
+        parts.push("连接超时".to_string());
+    }
+    let mut cur: Option<&dyn std::error::Error> = std::error::Error::source(err);
+    while let Some(src) = cur {
+        let msg = src.to_string();
+        if !msg.is_empty() && !parts.contains(&msg) {
+            parts.push(msg);
+        }
+        cur = src.source();
+    }
+    if parts.is_empty() {
+        err.to_string()
+    } else {
+        parts.join(": ")
+    }
+}
+
 /// Download a single artifact with mirror fallback, Range resume, and hash/zip verification.
 pub async fn download_file<F>(
     client: &reqwest::Client,

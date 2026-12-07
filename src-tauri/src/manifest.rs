@@ -1,9 +1,12 @@
+use crate::download::{format_reqwest_error, make_direct_http_client, make_http_client};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
 const OFFICIAL_MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+const LEGACY_OFFICIAL_MANIFEST: &str =
+    "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json";
 const MIRROR_MANIFEST: &str = "https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,6 +34,26 @@ pub struct VersionManifest {
     pub versions: Vec<ManifestVersion>,
 }
 
+async fn try_fetch_once(client: &reqwest::Client, url: &str) -> Result<VersionManifest, String> {
+    let resp = client
+        .get(url)
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|e| format_reqwest_error(&e))?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+    let manifest = resp
+        .json::<VersionManifest>()
+        .await
+        .map_err(|e| format!("解析清单失败: {}", format_reqwest_error(&e)))?;
+    if manifest.versions.is_empty() {
+        return Err("版本列表为空".into());
+    }
+    Ok(manifest)
+}
+
 pub async fn fetch_manifest(
     data_root: &Path,
     source_pref: &str,
@@ -53,33 +76,53 @@ pub async fn fetch_manifest(
         }
     }
 
-    let client = reqwest::Client::builder()
-        .user_agent("PIZZA-Launcher/0.4.0")
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let urls = if source_pref == "mirror" {
-        [MIRROR_MANIFEST, OFFICIAL_MANIFEST]
+    // OpenBMCLAPI redirects to random community CDN nodes; a second try routes to another node if the first is slow.
+    let urls: &[&str] = if source_pref == "mirror" {
+        &[
+            MIRROR_MANIFEST,
+            MIRROR_MANIFEST,
+            OFFICIAL_MANIFEST,
+            LEGACY_OFFICIAL_MANIFEST,
+        ]
     } else {
-        [OFFICIAL_MANIFEST, MIRROR_MANIFEST]
+        &[
+            OFFICIAL_MANIFEST,
+            MIRROR_MANIFEST,
+            MIRROR_MANIFEST,
+            LEGACY_OFFICIAL_MANIFEST,
+        ]
     };
 
+    let primary_client = make_http_client();
     let mut last_err = String::from("无法获取版本清单");
+
     for url in urls {
-        match client.get(url).send().await {
-            Ok(resp) if resp.status().is_success() => {
-                if let Ok(manifest) = resp.json::<VersionManifest>().await {
-                    if !manifest.versions.is_empty() {
-                        if let Ok(text) = serde_json::to_string(&manifest) {
-                            let _ = fs::write(&cache_file, text);
-                        }
-                        return Ok(manifest);
-                    }
+        match try_fetch_once(&primary_client, url).await {
+            Ok(manifest) => {
+                if let Ok(text) = serde_json::to_string(&manifest) {
+                    let _ = fs::write(&cache_file, text);
                 }
+                return Ok(manifest);
             }
-            Ok(resp) => last_err = format!("HTTP {}", resp.status()),
-            Err(e) => last_err = e.to_string(),
+            Err(e) => {
+                last_err = e;
+            }
+        }
+    }
+
+    // Fallback: retry bypassing system proxy in case a stale/closed local proxy (e.g. Clash) is still enabled in Windows
+    let direct_client = make_direct_http_client();
+    for url in [MIRROR_MANIFEST, OFFICIAL_MANIFEST] {
+        match try_fetch_once(&direct_client, url).await {
+            Ok(manifest) => {
+                if let Ok(text) = serde_json::to_string(&manifest) {
+                    let _ = fs::write(&cache_file, text);
+                }
+                return Ok(manifest);
+            }
+            Err(e) => {
+                last_err = e;
+            }
         }
     }
 

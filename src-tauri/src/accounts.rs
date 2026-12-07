@@ -225,7 +225,8 @@ fn parse_query(query: &str) -> HashMap<String, String> {
 
 fn http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .user_agent("PIZZA-Launcher/0.4.0")
+        .user_agent(format!("PIZZA-Launcher/{}", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(12))
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())
