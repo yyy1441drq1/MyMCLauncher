@@ -54,4 +54,5 @@ jobs:
           generate_release_notes: true
           files: |
             dist/PIZZA-Windows-x64.exe
+            dist/PIZZA-Windows-x64.zip
             dist/update-portable.json
