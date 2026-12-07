@@ -130,13 +130,25 @@ const server = http.createServer((req, res) => {
 })
 
 const watchers = []
+const watchedTargets = new Map()
 function watchFile(relPath, eventName) {
   const full = path.join(root, relPath)
-  if (!fs.existsSync(full)) return
-  try {
-    const w = fs.watch(full, () => scheduleBroadcast(eventName))
-    watchers.push(w)
-  } catch {}
+  const dir = path.dirname(full)
+  const base = path.basename(full).toLowerCase()
+  if (!fs.existsSync(dir)) return
+  if (!watchedTargets.has(dir)) {
+    const entries = new Map()
+    watchedTargets.set(dir, entries)
+    try {
+      const w = fs.watch(dir, (_, filename) => {
+        if (!filename) return
+        const evt = entries.get(String(filename).toLowerCase())
+        if (evt) scheduleBroadcast(evt)
+      })
+      watchers.push(w)
+    } catch {}
+  }
+  watchedTargets.get(dir).set(base, eventName)
 }
 
 let viteProc = null

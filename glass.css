@@ -659,7 +659,7 @@ button.back-button {
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 12.5%;
   background: transparent;
   flex: none;
 }
@@ -668,7 +668,7 @@ button.back-button {
 }
 .okx-hero-card .hero-cover {
   border: 0;
-  border-radius: 6px;
+  border-radius: 12.5%;
   background: transparent;
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
@@ -966,7 +966,7 @@ button.home-modpack:hover {
   width: 52px;
   height: 52px;
   margin-top: -34px;
-  border-radius: 8px;
+  border-radius: 12.5%;
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -1465,7 +1465,7 @@ button.home-server-discover:active { transform: translateY(1px); }
 .home-server-art {
   width: 34px;
   height: 34px;
-  border-radius: 8px;
+  border-radius: 12.5%;
   border: 0;
   outline: 0;
   background: var(--surface);
