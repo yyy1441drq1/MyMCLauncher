@@ -5,7 +5,7 @@ const path = require('node:path')
 const root = path.resolve(__dirname, '..')
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 const distDir = path.join(root, 'dist')
-const exeName = 'PIZZA-Windows-x64.exe'
+const exeName = 'Pizza.exe'
 const exePath = path.join(distDir, exeName)
 
 if (!fs.existsSync(exePath)) {

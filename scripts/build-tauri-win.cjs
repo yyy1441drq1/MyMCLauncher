@@ -32,18 +32,18 @@ async function main() {
   console.log('[tauri] Building release single-EXE...')
   execFileSync('cargo', ['build', '--release', '--features', 'custom-protocol'], { cwd: tauriDir, stdio: 'inherit', env })
 
-  const builtExe = path.join(tauriDir, 'target', 'release', 'PIZZA.exe')
+  const builtExe = path.join(tauriDir, 'target', 'release', 'Pizza.exe')
   if (!fs.existsSync(builtExe)) {
     throw new Error(`Missing built binary: ${builtExe}`)
   }
 
   fs.mkdirSync(distDir, { recursive: true })
-  const targetExe = path.join(distDir, 'PIZZA-Windows-x64.exe')
+  const targetExe = path.join(distDir, 'Pizza.exe')
   fs.copyFileSync(builtExe, targetExe)
   console.log(`[tauri] Copied ${builtExe} -> ${targetExe}`)
 
-  const targetZip = path.join(distDir, 'PIZZA-Windows-x64.zip')
-  await createZip(targetExe, targetZip, 'PIZZA-Windows-x64.exe')
+  const targetZip = path.join(distDir, 'Pizza-Windows-x64.zip')
+  await createZip(targetExe, targetZip, 'Pizza.exe')
   const zipSize = fs.statSync(targetZip).size
   console.log(`[tauri] Packaged ${targetZip} (${zipSize} bytes)`)
 

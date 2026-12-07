@@ -204,8 +204,8 @@ server.listen(port, host, () => {
 
   const isDebugPizzaRunning = () => {
     try {
-      const out = execFileSync('tasklist', ['/FI', 'IMAGENAME eq PIZZA.exe', '/NH'], { encoding: 'utf8' })
-      return /PIZZA\.exe/i.test(out)
+      const out = execFileSync('tasklist', ['/FI', 'IMAGENAME eq Pizza.exe', '/NH'], { encoding: 'utf8' })
+      return /pizza\.exe/i.test(out)
     } catch {
       return false
     }
@@ -223,14 +223,6 @@ server.listen(port, host, () => {
       ...process.env,
       PATH: `${cargoBin}${path.delimiter}${process.env.PATH || ''}`,
       WEBVIEW2_USER_DATA_FOLDER: process.env.WEBVIEW2_USER_DATA_FOLDER || devWebviewDir,
-    }
-
-    if (!env.MC_LAUNCHER_DATA) {
-      const desktopData = path.join(os.homedir(), 'Desktop', 'MC Launcher')
-      if (fs.existsSync(desktopData)) {
-        env.MC_LAUNCHER_DATA = desktopData
-        console.log(`[dev] Using data dir: ${desktopData}`)
-      }
     }
 
     if (!env.PIZZA_UPDATE_FEED && (await probeMockUpdate())) {

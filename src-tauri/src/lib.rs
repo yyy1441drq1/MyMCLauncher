@@ -470,25 +470,37 @@ fn resolve_data_root() -> PathBuf {
             return PathBuf::from(trimmed);
         }
     }
-    let app_data = std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir());
-    let legacy = app_data.join("MC Launcher");
 
+    // Opt-in portable mode (Prism-style): only use a sibling folder next to the EXE
+    // when the user explicitly places `portable.txt` or an existing `Pizza Launcher/launcher.json` there.
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
-            let probe = exe_dir.join(format!(".pizza-wcheck-{}", std::process::id()));
-            if fs::write(&probe, b"").is_ok() {
-                let _ = fs::remove_file(&probe);
-                let candidate = exe_dir.join("MC Launcher");
-                if !candidate.exists() && legacy.join("launcher.json").exists() {
-                    return legacy;
+            let portable_marker = exe_dir.join("portable.txt");
+            let sibling_data = exe_dir.join("Pizza Launcher");
+            if portable_marker.exists() || sibling_data.join("launcher.json").exists() {
+                let probe = exe_dir.join(format!(".pizza-wcheck-{}", std::process::id()));
+                if fs::write(&probe, b"").is_ok() {
+                    let _ = fs::remove_file(&probe);
+                    return sibling_data;
                 }
-                return candidate;
             }
         }
     }
-    legacy
+
+    let app_data = std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let primary = app_data.join("Pizza Launcher");
+    let legacy = app_data.join("MC Launcher");
+
+    if !primary.exists() && legacy.join("launcher.json").exists() {
+        if fs::rename(&legacy, &primary).is_ok() {
+            return primary;
+        }
+        return legacy;
+    }
+
+    primary
 }
 
 fn effective_update_feed(stored: &str) -> String {

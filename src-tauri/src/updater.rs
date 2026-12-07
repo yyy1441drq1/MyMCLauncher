@@ -212,7 +212,7 @@ pub fn parse_portable_manifest(text: &str, feed: &UpdateFeed) -> Option<Portable
             .unwrap_or(u)
             .rsplit('/')
             .next()
-            .unwrap_or("PIZZA-Windows-x64.exe")
+            .unwrap_or("Pizza.exe")
             .to_string();
         (fname, u.to_string())
     } else {

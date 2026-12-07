@@ -22,9 +22,9 @@
 ## 快速上手
 
 1. 前往 [**GitHub Releases**](https://github.com/yyy1441drq1/MyMCLauncher/releases/latest) 下载：
-   - **`PIZZA-Windows-x64.zip`**（约 4 MB，推荐，解压后直接运行）
-   - 或 **`PIZZA-Windows-x64.exe`**（约 8 MB，单文件绿色版）
-2. 双击 `PIZZA-Windows-x64.exe` 即可启动，无需安装运行库（Windows 10/11 系统自带 WebView2）。
+   - **`Pizza-Windows-x64.zip`**（约 4 MB，推荐，解压后直接运行）
+   - 或 **`Pizza.exe`**（约 8 MB，单文件版）
+2. 双击 `Pizza.exe` 即可启动，无需安装运行库（Windows 10/11 系统自带 WebView2）。
 3. 首次打开会进入引导，可选择主题风格与自动挂载已有的 Minecraft 目录，之后即可启动或前往 **「下载」** 安装游戏与模组。
 
 > **关于 Windows SmartScreen 提示**
@@ -37,7 +37,7 @@
 ### 轻量原生与在线自更新
 - **Rust + Tauri v2 原生后端**：告别臃肿的 Electron 运行库，启动快、内存占用低，最终产物仅单个 ~8 MB 可执行文件。
 - **应用内一键更新**：顶栏自动检测 GitHub Releases 新版本（支持多源镜像回退与 SHA-256 完整性校验），点击即可下载并原地替换重启。
-- **绿色便携数据目录**：默认在 EXE 同级创建 `MC Launcher` 文件夹存放配置、账号与实例数据，可整包复制迁移；若当前目录不可写则自动回退到 `%APPDATA%\MC Launcher`。
+- **清爽数据目录 & 可选便携模式**：配置、账号与默认数据统一存放在 `%APPDATA%\Pizza Launcher`，无论把 `Pizza.exe` 放桌面还是任何位置都不会生成多余文件夹；如需 U 盘便携模式，在 `Pizza.exe` 同级新建一个空的 `portable.txt` 文件即自动切换为同级 `Pizza Launcher` 目录。
 
 ### 游戏安装与多启动器兼容
 - **全加载器支持**：支持原版、**Fabric**、**Forge**、**NeoForge**、**Quilt** 与 **OptiFine**，并支持在已有实例内**原地安装/升级加载器**，不会更改实例名称或破坏存档。
@@ -119,8 +119,8 @@ npm run build
 ```
 
 产物将输出至 `dist/`：
-- `dist/PIZZA-Windows-x64.exe` — 单文件绿色版
-- `dist/PIZZA-Windows-x64.zip` — 压缩分发包
+- `dist/Pizza.exe` — 单文件可执行程序
+- `dist/Pizza-Windows-x64.zip` — 压缩分发包（内含 `Pizza.exe`）
 - `dist/update-portable.json` — 在线更新清单（含版本、大小与 SHA-256）
 
 ### 可选环境变量

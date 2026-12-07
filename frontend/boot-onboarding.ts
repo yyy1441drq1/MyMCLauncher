@@ -329,7 +329,7 @@ export function createBootExperience(options: BootExperienceOptions): BootExperi
       <button type="button" class="ob-dir-item${normPath(value) === normPath(root) ? ' is-active' : ''}" data-ob-root="${escapeHtml(value)}">
         <span class="ob-dir-text"><strong>${escapeHtml(title)}</strong><small title="${escapeHtml(sub)}">${escapeHtml(sub)}</small></span>
       </button>`
-    const rows = [item('', 'PIZZA 默认目录', '跟随程序位置，便携模式下装在程序旁')]
+    const rows = [item('', 'PIZZA 默认目录', '存放在 %APPDATA%\\Pizza Launcher，不占用桌面')]
     for (const hint of dirHints) rows.push(item(hint.path, `${hint.label} · ${hint.count} 个版本`, hint.path))
     if (root && !dirHints.some((hint) => normPath(hint.path) === normPath(root))) {
       const base = root.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || root

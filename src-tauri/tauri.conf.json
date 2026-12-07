@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "PIZZA",
+  "productName": "Pizza",
   "version": "0.5.2",
   "identifier": "io.github.yyy1441drq1.pizza-launcher",
   "build": {

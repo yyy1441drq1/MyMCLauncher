@@ -10,7 +10,7 @@ name = "pizza_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[bin]]
-name = "PIZZA"
+name = "Pizza"
 path = "src/main.rs"
 
 [build-dependencies]

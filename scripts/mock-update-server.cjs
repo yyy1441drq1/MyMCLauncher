@@ -4,7 +4,7 @@ const path = require('node:path')
 const crypto = require('node:crypto')
 
 const root = path.resolve(__dirname, '..')
-const debugExe = path.join(root, 'src-tauri', 'target', 'debug', 'PIZZA.exe')
+const debugExe = path.join(root, 'src-tauri', 'target', 'debug', 'Pizza.exe')
 const port = Number(process.env.PIZZA_MOCK_UPDATE_PORT || 18420)
 const host = '127.0.0.1'
 const mockVersion = process.env.PIZZA_MOCK_VERSION || '0.4.1'
@@ -35,7 +35,7 @@ const server = http.createServer((req, res) => {
     const version = alreadyApplied ? '0.4.0' : mockVersion
     const manifest = {
       version,
-      file: 'PIZZA-Windows-x64.exe',
+      file: 'Pizza.exe',
       sha256,
       size: payload.length,
       releaseDate: '2026-12-06',
@@ -53,7 +53,7 @@ const server = http.createServer((req, res) => {
     return
   }
 
-  if (pathname === '/PIZZA-Windows-x64.exe') {
+  if (pathname === '/Pizza.exe') {
     console.log(`[mock-update] Streaming ${payload.length} bytes over ~${durationMs}ms...`)
     res.writeHead(200, {
       'Content-Type': 'application/octet-stream',
