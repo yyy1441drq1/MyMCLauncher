@@ -464,16 +464,16 @@ button.back-button {
 }
 .ticker-art-wrap {
   position: relative;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   flex: none;
   display: grid;
   place-items: center;
   pointer-events: none;
 }
 .ticker-art-wrap > .library-art {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border-radius: 12.5%;
   border: 0;
   background: transparent;
@@ -485,6 +485,10 @@ button.back-button {
   backface-visibility: hidden;
   will-change: transform;
 }
+.ticker-art-wrap > .library-art:has(> img[data-loaded]) {
+  width: 24px;
+  height: 24px;
+}
 .ticker-art-wrap > .library-art img {
   width: 100%;
   height: 100%;
@@ -495,8 +499,8 @@ button.back-button {
 }
 .ticker-art-wrap > .library-art svg,
 .ticker-art-wrap > .library-art .game-block-icon {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
 }
 .ticker-upd-dot {
   position: absolute;

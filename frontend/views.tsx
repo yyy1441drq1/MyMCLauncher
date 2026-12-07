@@ -459,11 +459,7 @@ function viewHome(openModpack: (project: ResourceProject) => void) {
                       : state.settings.memoryMode === 'manual'
                         ? `${state.settings.memory} GB 内存`
                         : '自动内存'
-                    const modLabel = stats
-                      ? stats.enabledMods === stats.mods
-                        ? `${stats.mods} 个 Mod`
-                        : `${stats.enabledMods} / ${stats.mods} 个 Mod 已启用`
-                      : ''
+                    const modLabel = stats ? `${stats.enabledMods} / ${stats.mods} 个 Mod 已启用` : ''
                     const worldLabel = stats ? `${stats.worlds} 个存档` : ''
                     const tail = [worldLabel, memLabel, dirNote(item)].filter(Boolean).join(' · ')
                     return (
