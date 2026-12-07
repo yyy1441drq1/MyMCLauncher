@@ -212,7 +212,10 @@ onBeforeUnmount(() => { active = false; clearInterval(timer); clearTimeout(probe
     <p v-else-if="!visibleGroups.length" class="small muted">还没有保存的服务器。</p>
     <div v-else class="home-servers-list">
       <section v-for="group in visibleGroups" :key="group.id" class="home-server-group">
-        <h3 :title="group.name + ' · ' + group.version">{{ group.name }} · {{ group.version }}</h3>
+        <h3 :title="group.version ? group.name + ' · ' + group.version : group.name">
+          <span class="home-server-group-name">{{ group.name }}</span>
+          <span v-if="group.version" class="home-server-version">{{ group.version }}</span>
+        </h3>
         <p v-if="group.error" class="small notice-error">{{ group.error }}</p>
         <ul v-else>
           <li v-for="server in group.servers" :key="server.index + ':' + server.address" class="home-server-row">
