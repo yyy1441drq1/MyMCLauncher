@@ -666,6 +666,7 @@ button.back-button {
   border: 0;
   border-radius: 12.5%;
   background: transparent;
+  place-items: center;
   flex: none;
 }
 .okx-hero-card .hero-cover-button::after {
@@ -675,6 +676,17 @@ button.back-button {
   border: 0;
   border-radius: 12.5%;
   background: transparent;
+}
+.okx-hero-card .hero-cover > .game-block-icon {
+  width: 100%;
+  height: 100%;
+}
+.okx-hero-card .hero-cover:has(> img[data-loaded]) {
+  inline-size: 82px;
+  block-size: 82px;
+}
+.okx-hero-card .hero-cover > img {
+  border-radius: inherit;
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .okx-hero-card .hero-cover-button {
