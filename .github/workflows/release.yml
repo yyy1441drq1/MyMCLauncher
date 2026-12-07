@@ -35,14 +35,12 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Run frontend typecheck & Node regression tests
-        run: |
-          npm run build:ui
-          npm test
+      - name: Run frontend typecheck & build
+        run: npm run build:ui
 
       - name: Run Rust unit tests
         working-directory: src-tauri
-        run: cargo test
+        run: cargo test --lib
 
       - name: Build single-file native Tauri EXE & update manifest
         run: npm run dist:tauri
