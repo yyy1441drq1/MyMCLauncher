@@ -1190,16 +1190,6 @@ button.home-server-join { flex: none; min-height: 25px; padding: 1px 6px; font-s
 .hero .hero-instance-name {
   min-width: 0; max-width: min(720px, 100%); font-size: clamp(19px, 2.5vw, 27px);
   line-height: 1.25; letter-spacing: -.02em;
-  padding: 14px; margin-block: -14px;
-}
-.mag-text { position: relative; }
-.mag-word { display: inline-block; max-inline-size: 100%; }
-.mag-letter { display: inline-block; pointer-events: none; }
-@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  .mag-letter {
-    transform: var(--mag-offset, none);
-    transition: transform 200ms var(--spring);
-  }
 }
 .hero .hero-actions { margin-top: 16px; justify-content: center; }
 .hero .hero-actions button { min-height: 53px; border-radius: 999px; }

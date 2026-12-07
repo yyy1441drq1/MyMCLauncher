@@ -251,25 +251,16 @@ const instanceOptions = () => state.instances.map((item) => [item.id, item.name 
 const account = () => state.accounts.find((item) => item.id === state.account)
 const selected = () => state.instances.find((item) => item.id === visibleSelectedId())
 const currentInstance = () => state.instances.find((item) => item.id === ui.instance)
-const titleCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
-function magneticTitle(title: string, instance = false) {
-  const words = title.split(/(\s+)/u).map((word) =>
-    /^\S/u.test(word) ? (
-      <span class="mag-word">
-        {[...titleCharacters.segment(word)].map(({ segment }) => <span class="mag-letter">{text(segment)}</span>)}
-      </span>
-    ) : text(word),
-  )
+function heroTitle(title: string, instance = false) {
   return (
     <h1
-      class={'mag-text' + text(instance ? ' hero-instance-name' : '')}
+      class={instance ? 'hero-instance-name' : undefined}
       {...attr({
-        'aria-label': title,
         title: instance ? title : null,
       })}
     >
-      {words}
+      {text(title)}
     </h1>
   )
 }
@@ -402,7 +393,7 @@ function viewHome(openModpack: (project: ResourceProject) => void) {
                       {instanceArt(item, true)}
                     </button>
                     <div class="okx-hero-copy">
-                      {magneticTitle(item.name, true)}
+                      {heroTitle(item.name, true)}
                       <div class="okx-hero-tags">
                         <span class="okx-tag">{text(item.version)}</span>
                         <span class="okx-tag">{text([loaderNames[item.loader], item.loaderVersion].filter(Boolean).join(' '))}</span>
@@ -490,7 +481,7 @@ function viewHome(openModpack: (project: ResourceProject) => void) {
               </>
             ) : (
               <div class="okx-hero-empty">
-                {magneticTitle('Minecraft')}
+                {heroTitle('Minecraft')}
                 <p class="muted">安装 Minecraft Java 版后即可启动游戏，或直接拖入 .mrpack / .zip 整合包。</p>
                 <div class="row wrap hero-actions">
                   {routeButton('安装 Minecraft', 'download-auto', 'primary')}

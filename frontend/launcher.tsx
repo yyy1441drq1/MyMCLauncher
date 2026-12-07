@@ -148,15 +148,11 @@ paint(
 )
 const motionTheme = matchMedia('(prefers-color-scheme: dark)')
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
-const magneticPointer = matchMedia(
-  '(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)',
-)
 const instanceRippleDuration = 1237.5
 const instanceReturnLead = 500
 const instanceReturnFallback = 325
 let navigationView: InstanceType<typeof Navigation> | undefined
 let dialogRevision = 0
-const magneticTitles = new WeakSet<HTMLElement>()
 let pendingProgressSync: JobProgress | undefined
 let progressSyncRequest: Promise<void> | undefined
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
@@ -624,45 +620,6 @@ function restoreFocus(root: HTMLElement, remembered: RememberedFocus | null, pre
   if (remembered.selection?.[0] != null) el.setSelectionRange(...remembered.selection)
 }
 
-function bindMagneticTitle(title: HTMLElement) {
-  if (magneticTitles.has(title)) return
-  magneticTitles.add(title)
-  let frame = 0
-  let pointerX = 0
-  let pointerY = 0
-
-  const move = () => {
-    frame = 0
-    if (!title.isConnected || !magneticPointer.matches) return
-    const letters = [...title.querySelectorAll<HTMLElement>('.mag-letter')]
-    const bounds = title.getBoundingClientRect()
-    const offsets = letters.map((letter) => {
-      const dx = pointerX - (bounds.left + letter.offsetLeft + letter.offsetWidth / 2)
-      const dy = pointerY - (bounds.top + letter.offsetTop + letter.offsetHeight / 2)
-      const distance = Math.hypot(dx, dy)
-      const strength = 0.35 * Math.max(0, 1 - (distance / 100) ** 2)
-      return strength ? `translate(${(dx * strength).toFixed(2)}px, ${(dy * strength).toFixed(2)}px)` : ''
-    })
-    letters.forEach((letter, index) => letter.style.setProperty('--mag-offset', offsets[index]))
-  }
-
-  title.addEventListener('pointermove', (event) => {
-    if (!magneticPointer.matches || event.pointerType !== 'mouse') return
-    pointerX = event.clientX
-    pointerY = event.clientY
-    if (!frame) frame = requestAnimationFrame(move)
-  })
-
-  const reset = () => {
-    cancelAnimationFrame(frame)
-    frame = 0
-    for (const letter of title.querySelectorAll<HTMLElement>('.mag-letter'))
-      letter.style.removeProperty('--mag-offset')
-  }
-  title.addEventListener('pointerleave', reset)
-  title.addEventListener('pointercancel', reset)
-}
-
 function animateInstanceRipple(button: HTMLButtonElement, { clientX, clientY }: PointerEvent) {
   instanceRipple?.cancel()
   const bounds = button.getBoundingClientRect()
@@ -797,8 +754,6 @@ function render({
     bindHeroGlass(page)
     void refreshHomeStats(visibleSelectedId(), focus)
   }
-  const title = page.querySelector<HTMLElement>('.mag-text')
-  if (title) bindMagneticTitle(title)
   const picker = page.querySelector('.version-picker')
   if (picker) picker.scrollTop = ui.pickerScroll
   const catalogue = catalogueTabs.get(ui.route)?.entry
