@@ -2600,12 +2600,30 @@ async fn launcher_call(
         }
         "instanceArtwork" => {
             let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
-            let game_dir = {
+            let (game_dir, version_dir) = {
                 let g = state_arc.lock().map_err(|_| "状态锁异常")?;
                 let inst = g.find_instance(id).ok_or("找不到指定实例")?;
-                PathBuf::from(inst.directory)
+                let gd = PathBuf::from(&inst.directory);
+                let vd = if !inst.mc_root.is_empty() && !inst.version_id.is_empty() {
+                    Some(
+                        PathBuf::from(&inst.mc_root)
+                            .join("versions")
+                            .join(&inst.version_id),
+                    )
+                } else {
+                    None
+                };
+                (gd, vd)
             };
-            Ok(Value::String(content::read_instance_artwork(&game_dir)))
+            let mut art = content::read_instance_artwork(&game_dir);
+            if art.is_empty() {
+                if let Some(vd) = version_dir {
+                    if vd != game_dir {
+                        art = content::read_instance_artwork(&vd);
+                    }
+                }
+            }
+            Ok(Value::String(art))
         }
         "taskArtwork" => Ok(Value::String(String::new())),
         "addFiles" => {

@@ -12,8 +12,8 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::time::UNIX_EPOCH;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, UNIX_EPOCH};
 
 const MCIM_MIRROR: &str = "https://mod.mcimirror.top";
 const MOD_CSV_GZ: &[u8] = include_bytes!("../../data/mod.csv.gz");
@@ -30,17 +30,36 @@ struct DictEntry {
     cn_primary: String,
     cn_aliases: Vec<String>,
     en_name: String,
+    abbr: String,
     abbr_lower: String,
 }
 
 struct DictDb {
     by_cf: HashMap<String, usize>,
     by_mr: HashMap<String, usize>,
+    by_en_norm: HashMap<String, Option<usize>>,
     entries: Vec<DictEntry>,
 }
 
 static MOD_DB: OnceLock<DictDb> = OnceLock::new();
 static PACK_DB: OnceLock<DictDb> = OnceLock::new();
+static TRANSLATE_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+
+fn translate_cache() -> &'static Mutex<HashMap<String, String>> {
+    TRANSLATE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn unescape_csv_field(value: &str) -> String {
+    value.replace("\\c", ",").trim().to_string()
+}
+
+fn normalize_en_lookup_key(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| !matches!(c, '™' | '®' | '©') && c.is_ascii_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
 
 fn has_cjk(s: &str) -> bool {
     s.chars()
@@ -52,9 +71,10 @@ fn load_dict(gz: &[u8], is_modpack: bool) -> DictDb {
     let mut raw = String::new();
     let _ = dec.read_to_string(&mut raw);
 
-    let mut entries = Vec::new();
-    let mut by_cf = HashMap::new();
-    let mut by_mr = HashMap::new();
+    let mut entries: Vec<DictEntry> = Vec::new();
+    let mut by_cf: HashMap<String, usize> = HashMap::new();
+    let mut by_mr: HashMap<String, usize> = HashMap::new();
+    let mut by_en_norm: HashMap<String, Option<usize>> = HashMap::new();
 
     for line in raw.lines() {
         if line.is_empty() || line.starts_with('#') {
@@ -65,13 +85,14 @@ fn load_dict(gz: &[u8], is_modpack: bool) -> DictDb {
             continue;
         }
         let wiki_id = cols[0].trim().parse::<u64>().unwrap_or(0);
-        let cf_slug = cols[1].trim().to_lowercase();
-        let mr_slug = cols[2].trim().to_lowercase();
-        let cn_raw = cols[3].trim();
-        let en_name = cols[4].trim().to_string();
-        let abbr_lower = cols[5].trim().to_lowercase();
+        let cf_slug = unescape_csv_field(cols[1]).to_lowercase();
+        let mr_slug = unescape_csv_field(cols[2]).to_lowercase();
+        let cn_raw = unescape_csv_field(cols[3]);
+        let en_name = unescape_csv_field(cols[4]);
+        let abbr = unescape_csv_field(cols[5]);
+        let abbr_lower = abbr.to_lowercase();
 
-        let cn_name = if has_cjk(cn_raw) { cn_raw } else { "" };
+        let cn_name = if has_cjk(&cn_raw) { cn_raw.as_str() } else { "" };
         if cn_name.is_empty() && wiki_id == 0 {
             continue;
         }
@@ -86,6 +107,7 @@ fn load_dict(gz: &[u8], is_modpack: bool) -> DictDb {
             .unwrap_or("")
             .trim()
             .to_string();
+        let has_cn_primary = !cn_primary.is_empty();
 
         let idx = entries.len();
         entries.push(DictEntry {
@@ -95,20 +117,43 @@ fn load_dict(gz: &[u8], is_modpack: bool) -> DictDb {
             mr_slug: mr_slug.clone(),
             cn_primary,
             cn_aliases,
-            en_name,
+            en_name: en_name.clone(),
+            abbr,
             abbr_lower,
         });
         if !cf_slug.is_empty() {
-            by_cf.entry(cf_slug).or_insert(idx);
+            let replace = by_cf
+                .get(&cf_slug)
+                .map(|&prev| has_cn_primary && entries[prev].cn_primary.is_empty())
+                .unwrap_or(true);
+            if replace {
+                by_cf.insert(cf_slug, idx);
+            }
         }
         if !mr_slug.is_empty() {
-            by_mr.entry(mr_slug).or_insert(idx);
+            let replace = by_mr
+                .get(&mr_slug)
+                .map(|&prev| has_cn_primary && entries[prev].cn_primary.is_empty())
+                .unwrap_or(true);
+            if replace {
+                by_mr.insert(mr_slug, idx);
+            }
+        }
+        if !en_name.is_empty() && has_cn_primary {
+            let en_key = normalize_en_lookup_key(&en_name);
+            if en_key.len() >= 4 {
+                by_en_norm
+                    .entry(en_key)
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some(idx));
+            }
         }
     }
 
     DictDb {
         by_cf,
         by_mr,
+        by_en_norm,
         entries,
     }
 }
@@ -116,23 +161,33 @@ fn load_dict(gz: &[u8], is_modpack: bool) -> DictDb {
 fn get_dict(kind: &str) -> Option<&'static DictDb> {
     match kind {
         "modpack" => Some(PACK_DB.get_or_init(|| load_dict(MODPACK_CSV_GZ, true))),
-        "mod" | "datapack" => Some(MOD_DB.get_or_init(|| load_dict(MOD_CSV_GZ, false))),
+        "mod" | "datapack" | "shader" | "resourcepack" => {
+            Some(MOD_DB.get_or_init(|| load_dict(MOD_CSV_GZ, false)))
+        }
         _ => None,
     }
 }
 
-fn lookup_dict(kind: &str, platform: &str, slug: &str) -> Option<&'static DictEntry> {
+fn lookup_dict(kind: &str, platform: &str, slug: &str, raw_title: &str) -> Option<&'static DictEntry> {
     let db = get_dict(kind)?;
     let key = slug.trim().to_lowercase();
-    if key.is_empty() {
-        return None;
+    if !key.is_empty() {
+        let idx = if platform == "curseforge" {
+            db.by_cf.get(&key).or_else(|| db.by_mr.get(&key))
+        } else {
+            db.by_mr.get(&key).or_else(|| db.by_cf.get(&key))
+        };
+        if let Some(&i) = idx {
+            return db.entries.get(i);
+        }
     }
-    let idx = if platform == "curseforge" {
-        db.by_cf.get(&key).or_else(|| db.by_mr.get(&key))
-    } else {
-        db.by_mr.get(&key).or_else(|| db.by_cf.get(&key))
-    };
-    idx.and_then(|&i| db.entries.get(i))
+    let en_key = normalize_en_lookup_key(raw_title);
+    if en_key.len() >= 4 {
+        if let Some(Some(i)) = db.by_en_norm.get(&en_key) {
+            return db.entries.get(*i);
+        }
+    }
+    None
 }
 
 pub fn expand_chinese_query(kind: &str, query: &str, platform: &str) -> String {
@@ -375,18 +430,174 @@ fn resolve_cf_category_id(kind: &str, cat: &str) -> Option<u32> {
 }
 
 fn enrich_localized_item(item: &mut Value, kind: &str, platform: &str) {
-    let slug = item.get("slug").and_then(|v| v.as_str()).unwrap_or("");
-    if let Some(entry) = lookup_dict(kind, platform, slug) {
+    let slug = item
+        .get("slug")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let raw_title = item
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if let Some(entry) = lookup_dict(kind, platform, &slug, &raw_title) {
         if let Some(obj) = item.as_object_mut() {
             if !entry.cn_primary.is_empty() {
-                obj.insert("zhTitle".into(), json!(entry.cn_primary));
+                obj.insert("title".into(), json!(entry.cn_primary));
+                if entry.cn_primary != raw_title && !raw_title.is_empty() {
+                    obj.insert("rawTitle".into(), json!(raw_title));
+                }
+            }
+            if !entry.abbr.is_empty() {
+                obj.insert("abbr".into(), json!(entry.abbr));
             }
             if entry.wiki_id > 0 {
                 let path_seg = if entry.is_modpack { "modpack" } else { "class" };
                 obj.insert(
                     "wikiUrl".into(),
-                    json!(format!("https://www.mcmod.cn/{path_seg}/{}.html", entry.wiki_id)),
+                    json!(format!(
+                        "https://www.mcmod.cn/{path_seg}/{}.html",
+                        entry.wiki_id
+                    )),
                 );
+            }
+        }
+    }
+}
+
+async fn fetch_mcim_translations(
+    client: &reqwest::Client,
+    platform: &str,
+    ids: &[String],
+) -> HashMap<String, String> {
+    let mut result = HashMap::new();
+    if ids.is_empty() {
+        return result;
+    }
+
+    let mut missing = Vec::new();
+    if let Ok(cache) = translate_cache().lock() {
+        for id in ids {
+            let key = format!("{platform}:{id}");
+            if let Some(cached) = cache.get(&key) {
+                if !cached.is_empty() {
+                    result.insert(id.clone(), cached.clone());
+                }
+            } else {
+                missing.push(id.clone());
+            }
+        }
+    }
+    if missing.is_empty() {
+        return result;
+    }
+
+    let (endpoint, payload) = if platform == "curseforge" {
+        let modids: Vec<u64> = missing.iter().filter_map(|s| s.parse::<u64>().ok()).collect();
+        if modids.is_empty() {
+            return result;
+        }
+        ("/translate/curseforge", json!({ "modids": modids }))
+    } else {
+        ("/translate/modrinth", json!({ "project_ids": missing }))
+    };
+
+    let url = format!("{MCIM_MIRROR}{endpoint}");
+    let Ok(resp) = client
+        .post(&url)
+        .timeout(Duration::from_secs(3))
+        .header("accept", "application/json")
+        .json(&payload)
+        .send()
+        .await
+    else {
+        return result;
+    };
+    if !resp.status().is_success() {
+        return result;
+    }
+    let Ok(Value::Array(rows)) = resp.json::<Value>().await else {
+        return result;
+    };
+
+    let mut returned = std::collections::HashSet::new();
+    let mut to_cache: Vec<(String, String)> = Vec::new();
+    for row in rows {
+        let id = if platform == "curseforge" {
+            row.get("modid")
+                .and_then(|v| v.as_u64().map(|n| n.to_string()).or_else(|| v.as_str().map(String::from)))
+                .unwrap_or_default()
+        } else {
+            row.get("project_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string()
+        };
+        if id.is_empty() {
+            continue;
+        }
+        let translated = row
+            .get("translated")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        returned.insert(id.clone());
+        to_cache.push((format!("{platform}:{id}"), translated.clone()));
+        if !translated.is_empty() {
+            result.insert(id, translated);
+        }
+    }
+    for id in &missing {
+        if !returned.contains(id) {
+            to_cache.push((format!("{platform}:{id}"), String::new()));
+        }
+    }
+    if let Ok(mut cache) = translate_cache().lock() {
+        if cache.len() > 4000 {
+            cache.clear();
+        }
+        for (k, v) in to_cache {
+            cache.insert(k, v);
+        }
+    }
+    result
+}
+
+async fn apply_mcim_descriptions(
+    client: &reqwest::Client,
+    platform: &str,
+    items: &mut [Value],
+) {
+    let ids: Vec<String> = items
+        .iter()
+        .filter_map(|it| it.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from))
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let translations = fetch_mcim_translations(client, platform, &ids).await;
+    if translations.is_empty() {
+        return;
+    }
+    for item in items.iter_mut() {
+        let Some(id) = item.get("id").and_then(|v| v.as_str()).map(String::from) else {
+            continue;
+        };
+        let Some(translated) = translations.get(&id) else {
+            continue;
+        };
+        let raw_desc = item
+            .get("description")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if !translated.is_empty() && !has_cjk(&raw_desc) {
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("description".into(), json!(translated));
+                if !raw_desc.is_empty() {
+                    obj.insert("rawDescription".into(), json!(raw_desc));
+                }
             }
         }
     }
@@ -549,6 +760,7 @@ pub async fn project_search(params: &Value, prefer_mirror: bool) -> Result<Value
             enrich_localized_item(&mut item, kind, "curseforge");
             results.push(item);
         }
+        apply_mcim_descriptions(&client, "curseforge", &mut results).await;
         return Ok(json!({ "total": total, "consumed": consumed, "results": results }));
     }
 
@@ -655,6 +867,7 @@ pub async fn project_search(params: &Value, prefer_mirror: bool) -> Result<Value
         results.push(item);
     }
 
+    apply_mcim_descriptions(&client, "modrinth", &mut results).await;
     Ok(json!({ "total": total, "consumed": consumed, "results": results }))
 }
 
@@ -872,6 +1085,7 @@ pub async fn project_dependencies(params: &Value, prefer_mirror: bool) -> Result
                 out.push(item);
             }
         }
+        apply_mcim_descriptions(&client, "curseforge", &mut out).await;
         return Ok(Value::Array(out));
     }
 
@@ -907,7 +1121,31 @@ pub async fn project_dependencies(params: &Value, prefer_mirror: bool) -> Result
         enrich_localized_item(&mut item, ptype, "modrinth");
         out.push(item);
     }
+    apply_mcim_descriptions(&client, "modrinth", &mut out).await;
     Ok(Value::Array(out))
+}
+
+fn expand_icon_candidates(url: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") {
+        return out;
+    }
+    out.push(trimmed.to_string());
+    if let Some(rest) = trimmed.strip_prefix("https://cdn.modrinth.com") {
+        out.push(format!("{MCIM_MIRROR}{rest}"));
+    } else if let Some(rest) = trimmed.strip_prefix("https://mediafilez.forgecdn.net") {
+        if rest.starts_with("/avatars/") {
+            out.push(format!("https://media.forgecdn.net{rest}"));
+        }
+        out.push(format!("{MCIM_MIRROR}{rest}"));
+    } else if let Some(rest) = trimmed.strip_prefix("https://media.forgecdn.net") {
+        if rest.starts_with("/avatars/") {
+            out.push(format!("https://mediafilez.forgecdn.net{rest}"));
+        }
+        out.push(format!("{MCIM_MIRROR}{rest}"));
+    }
+    out
 }
 
 pub async fn project_icon_data_url(
@@ -915,55 +1153,65 @@ pub async fn project_icon_data_url(
     url: &str,
     alternates: &[String],
 ) -> Result<String, String> {
-    let mut candidates = Vec::new();
+    let mut raw_urls = Vec::new();
     if !url.is_empty() {
-        candidates.push(url.to_string());
+        raw_urls.push(url.to_string());
     }
     for a in alternates {
-        if !a.is_empty() && !candidates.contains(a) {
-            candidates.push(a.clone());
+        if !a.is_empty() && !raw_urls.contains(a) {
+            raw_urls.push(a.clone());
         }
     }
-    if candidates.is_empty() {
+    if raw_urls.is_empty() {
         return Ok(String::new());
     }
 
     let cache_dir = data_root.join("cache").join("project-icons");
     let _ = fs::create_dir_all(&cache_dir);
-    let client = make_http_client();
-
-    for cand in candidates {
-        if !cand.starts_with("https://") {
-            continue;
-        }
-        let key = hex::encode(Sha256::digest(cand.as_bytes()));
-        let cache_file = cache_dir.join(&key);
-        let bytes = if let Ok(existing) = fs::read(&cache_file) {
-            if !existing.is_empty() {
-                existing
-            } else {
-                continue;
-            }
-        } else {
-            let Ok(resp) = client.get(&cand).send().await else {
-                continue;
-            };
-            if !resp.status().is_success() {
-                continue;
-            }
-            let Ok(b) = resp.bytes().await else { continue };
-            if b.is_empty() || b.len() > 5 * 1024 * 1024 {
-                continue;
-            }
-            let _ = fs::write(&cache_file, &b);
-            b.to_vec()
-        };
-
-        let mime = detect_image_mime(&bytes);
+    let primary_key = hex::encode(Sha256::digest(raw_urls[0].as_bytes()));
+    let primary_cache = cache_dir.join(&primary_key);
+    if let Ok(existing) = fs::read(&primary_cache) {
+        let mime = detect_image_mime(&existing);
         if !mime.is_empty() {
             return Ok(format!(
                 "data:{mime};base64,{}",
-                base64::engine::general_purpose::STANDARD.encode(&bytes)
+                base64::engine::general_purpose::STANDARD.encode(&existing)
+            ));
+        }
+    }
+
+    let mut candidates = Vec::new();
+    for raw in &raw_urls {
+        for expanded in expand_icon_candidates(raw) {
+            if !candidates.contains(&expanded) {
+                candidates.push(expanded);
+            }
+        }
+    }
+
+    let client = make_http_client();
+    for cand in candidates {
+        let Ok(resp) = client
+            .get(&cand)
+            .timeout(Duration::from_secs(7))
+            .send()
+            .await
+        else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(b) = resp.bytes().await else { continue };
+        if b.is_empty() || b.len() > 5 * 1024 * 1024 {
+            continue;
+        }
+        let mime = detect_image_mime(&b);
+        if !mime.is_empty() {
+            let _ = fs::write(&primary_cache, &b);
+            return Ok(format!(
+                "data:{mime};base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(&b)
             ));
         }
     }
@@ -2074,6 +2322,42 @@ pub fn read_mod_jar_metadata(jar_path: &Path) -> Vec<Value> {
     Vec::new()
 }
 
+fn extract_json_icon_paths(val: Option<&Value>) -> Vec<String> {
+    let Some(v) = val else { return Vec::new() };
+    if let Some(s) = v.as_str() {
+        return vec![s.to_string()];
+    }
+    if let Some(map) = v.as_object() {
+        let mut sized: Vec<(i64, String)> = map
+            .iter()
+            .filter_map(|(k, path)| {
+                let sz = k.parse::<i64>().ok()?;
+                let p = path.as_str()?.to_string();
+                Some(((sz - 64).abs(), p))
+            })
+            .collect();
+        sized.sort_by_key(|(dist, _)| *dist);
+        return sized.into_iter().map(|(_, p)| p).collect();
+    }
+    Vec::new()
+}
+
+fn extract_toml_logo_files(toml_text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in toml_text.lines() {
+        let trimmed = line.trim();
+        if let Some((k, v)) = trimmed.split_once('=') {
+            if k.trim() == "logoFile" {
+                let val = v.trim().trim_matches('"').trim_matches('\'').trim();
+                if !val.is_empty() {
+                    out.push(val.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn read_archive_artwork(path: &Path, kind: &str) -> String {
     let Ok(file) = File::open(path) else {
         return String::new();
@@ -2085,23 +2369,75 @@ pub fn read_archive_artwork(path: &Path, kind: &str) -> String {
     let mut icon_candidates: Vec<String> = Vec::new();
     if kind == "resourcepack" || kind == "shader" {
         icon_candidates.push("pack.png".into());
+        for i in 0..archive.len() {
+            if let Ok(entry) = archive.by_index(i) {
+                let name = entry.name();
+                if name.to_lowercase().ends_with("/pack.png") && name.matches('/').count() == 1 {
+                    icon_candidates.push(name.to_string());
+                    break;
+                }
+            }
+        }
     } else if kind == "mod" {
         if let Ok(mut e) = archive.by_name("fabric.mod.json") {
             let mut s = String::new();
             if e.read_to_string(&mut s).is_ok() {
-                if let Ok(v) = serde_json::from_str::<Value>(&s) {
-                    if let Some(icon) = v.get("icon").and_then(|x| x.as_str()) {
-                        icon_candidates.push(icon.trim_start_matches('/').to_string());
+                if let Ok(v) = serde_json::from_str::<Value>(s.trim_start_matches('\u{FEFF}')) {
+                    icon_candidates.extend(extract_json_icon_paths(v.get("icon")));
+                }
+            }
+        }
+        if let Ok(mut e) = archive.by_name("quilt.mod.json") {
+            let mut s = String::new();
+            if e.read_to_string(&mut s).is_ok() {
+                if let Ok(v) = serde_json::from_str::<Value>(s.trim_start_matches('\u{FEFF}')) {
+                    let qicon = v
+                        .get("quilt_loader")
+                        .and_then(|q| q.get("metadata"))
+                        .and_then(|m| m.get("icon"));
+                    icon_candidates.extend(extract_json_icon_paths(qicon));
+                }
+            }
+        }
+        for toml_path in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
+            if let Ok(mut e) = archive.by_name(toml_path) {
+                let mut s = String::new();
+                if e.read_to_string(&mut s).is_ok() {
+                    icon_candidates.extend(extract_toml_logo_files(s.trim_start_matches('\u{FEFF}')));
+                }
+            }
+        }
+        if let Ok(mut e) = archive.by_name("mcmod.info") {
+            let mut s = String::new();
+            if e.read_to_string(&mut s).is_ok() {
+                if let Ok(v) = serde_json::from_str::<Value>(s.trim_start_matches('\u{FEFF}')) {
+                    let arr = v
+                        .as_array()
+                        .or_else(|| v.get("modList").and_then(|x| x.as_array()));
+                    if let Some(list) = arr {
+                        for m in list {
+                            icon_candidates.extend(extract_json_icon_paths(m.get("logoFile")));
+                        }
+                    } else {
+                        icon_candidates.extend(extract_json_icon_paths(v.get("logoFile")));
                     }
                 }
             }
         }
-        icon_candidates.push("icon.png".into());
         icon_candidates.push("logo.png".into());
+        icon_candidates.push("icon.png".into());
+        icon_candidates.push("mod_logo.png".into());
     }
 
-    for cand in icon_candidates {
-        if let Ok(e) = archive.by_name(&cand) {
+    for raw_cand in icon_candidates {
+        let cand = raw_cand
+            .trim()
+            .trim_start_matches("./")
+            .trim_start_matches('/');
+        if cand.is_empty() {
+            continue;
+        }
+        if let Ok(e) = archive.by_name(cand) {
             let mut buf = Vec::new();
             if e.take(1024 * 1024).read_to_end(&mut buf).is_ok() {
                 let mime = detect_image_mime(&buf);
@@ -2118,10 +2454,20 @@ pub fn read_archive_artwork(path: &Path, kind: &str) -> String {
 }
 
 pub fn read_instance_artwork(game_dir: &Path) -> String {
-    for name in ["icon.png", "pack.png", "cover.png", "cover.jpg", "cover.webp"] {
+    for name in [
+        "icon.png",
+        "PCL/Logo.png",
+        "PCL/Logo.jpg",
+        "PCL/Logo.webp",
+        "pack.png",
+        "cover.png",
+        "cover.jpg",
+        "cover.webp",
+        "instance.png",
+    ] {
         let p = game_dir.join(name);
         if let Ok(bytes) = fs::read(&p) {
-            if bytes.len() <= 4 * 1024 * 1024 {
+            if bytes.len() <= 5 * 1024 * 1024 {
                 let mime = detect_image_mime(&bytes);
                 if !mime.is_empty() {
                     return format!(
@@ -2581,6 +2927,53 @@ mod tests {
             expanded.to_lowercase().contains("sodium"),
             "expected sodium, got {expanded}"
         );
+
+        let mut item = json!({
+            "id": "AANobbMI",
+            "slug": "sodium",
+            "title": "Sodium",
+            "description": "Modern rendering engine"
+        });
+        enrich_localized_item(&mut item, "mod", "modrinth");
+        assert_eq!(item["title"], "钠");
+        assert_eq!(item["rawTitle"], "Sodium");
+        assert!(item["wikiUrl"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("https://www.mcmod.cn/class/"));
+    }
+
+    #[test]
+    fn reads_pcl_instance_logo_and_neoforge_jar_logo() {
+        let tmp = std::env::temp_dir().join(format!("pizza-art-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(tmp.join("PCL")).unwrap();
+        // Minimal valid 8-byte PNG header
+        let fake_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+        fs::write(tmp.join("PCL").join("Logo.png"), fake_png).unwrap();
+        let inst_art = read_instance_artwork(&tmp);
+        assert!(
+            inst_art.starts_with("data:image/png;base64,"),
+            "expected PCL/Logo.png data URL, got {inst_art}"
+        );
+
+        let jar = tmp.join("create.jar");
+        {
+            let f = File::create(&jar).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("META-INF/neoforge.mods.toml", opts).unwrap();
+            z.write_all(b"[[mods]]\nmodId=\"create\"\nlogoFile=\"assets/create/icon.png\"\n")
+                .unwrap();
+            z.start_file("assets/create/icon.png", opts).unwrap();
+            z.write_all(fake_png).unwrap();
+            z.finish().unwrap();
+        }
+        let mod_art = read_archive_artwork(&jar, "mod");
+        assert!(
+            mod_art.starts_with("data:image/png;base64,"),
+            "expected NeoForge logoFile data URL, got {mod_art}"
+        );
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
