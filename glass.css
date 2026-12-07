@@ -966,7 +966,7 @@ button.home-modpack:hover {
   width: 52px;
   height: 52px;
   margin-top: -34px;
-  border-radius: 10px;
+  border-radius: 8px;
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -1465,7 +1465,7 @@ button.home-server-discover:active { transform: translateY(1px); }
 .home-server-art {
   width: 34px;
   height: 34px;
-  border-radius: 7px;
+  border-radius: 8px;
   border: 0;
   outline: 0;
   background: var(--surface);

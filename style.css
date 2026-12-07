@@ -1010,7 +1010,7 @@ button.home-modpack:hover { background-color: var(--surface); border-color: var(
 }
 .home-modpack-cover > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .home-modpack-cover-icon, .home-modpack-logo { display: grid; place-items: center; overflow: hidden; background: var(--selection); }
-.home-modpack-cover-icon { width: 44px; aspect-ratio: 1; border-radius: 10px; color: var(--muted); }
+.home-modpack-cover-icon { width: 44px; aspect-ratio: 1; border-radius: 8px; color: var(--muted); }
 .home-modpack-cover-icon svg { width: 23px; height: 23px; }
 .home-modpack-cover-icon:has(img) svg, .home-modpack-cover:has(> img) .home-modpack-cover-icon { display: none; }
 .home-modpack-cover-icon img, .home-modpack-logo img { width: 100%; height: 100%; object-fit: cover; }
