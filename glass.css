@@ -474,7 +474,7 @@ button.back-button {
 .ticker-art-wrap > .library-art {
   width: 28px;
   height: 28px;
-  border-radius: 7px;
+  border-radius: 12.5%;
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -488,6 +488,7 @@ button.back-button {
 .ticker-art-wrap > .library-art img {
   width: 100%;
   height: 100%;
+  border-radius: inherit;
   object-fit: cover;
   image-rendering: auto;
   display: block;
