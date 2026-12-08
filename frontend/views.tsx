@@ -957,7 +957,6 @@ function viewAccountPanel(inline = false) {
   const mode = adding ? 'microsoft' : active?.type
   const pending = microsoftPending()
   const modeAccounts = state.accounts.filter((item) => item.type === mode)
-  const skinIcon = pxIcon('skin', 'account-skin-icon')
   const plusIcon = pxIcon('plus')
   return (
     <>
@@ -1042,10 +1041,6 @@ function viewAccountPanel(inline = false) {
                 />
                 <div class="account-hero-meta">
                   <span class="account-type-pill is-offline">离线</span>
-                  <button type="button" class="ghost account-skin-link" data-route="skins">
-                    {skinIcon}
-                    <span>皮肤</span>
-                  </button>
                 </div>
               </>
             ) : (
@@ -1053,10 +1048,6 @@ function viewAccountPanel(inline = false) {
                 <b class="account-hero-name" title={text(active?.name)}>{text(active?.name)}</b>
                 <div class="account-hero-meta">
                   <span class="account-type-pill">正版</span>
-                  <button type="button" class="ghost account-skin-link" data-route="skins">
-                    {skinIcon}
-                    <span>皮肤</span>
-                  </button>
                 </div>
               </>
             )}

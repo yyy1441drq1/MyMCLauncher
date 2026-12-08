@@ -1176,8 +1176,8 @@ button.account-bar-plus:hover {
   line-height: 24px;
   text-align: start;
 }
-.account-hero .offline-name:hover {
-  background-color: var(--hover);
+.account-hero .offline-name:hover:not(:focus) {
+  background-color: var(--selection);
 }
 .account-hero .offline-name:focus {
   background-color: var(--input-focus-bg);
@@ -7940,7 +7940,6 @@ pre {
   .pz-hero-card .hero-actions button.hero-instance-settings:enabled,
   .ticker-scroll-btn:enabled,
   .ticker-manage:enabled,
-  .account-hero .offline-name,
   .subpage-menu.tabs .tab:not(.active):not([aria-current="page"]),
   .loader-grid .loader-option:not([aria-pressed="true"]),
   button.mp-chip:not([aria-pressed="true"]),
