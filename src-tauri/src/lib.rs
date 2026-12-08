@@ -255,13 +255,17 @@ struct AppState {
 
 impl AppState {
     fn load() -> Self {
-        let data_root = resolve_data_root();
+        let (data_root, migrated_from) = resolve_data_root_with_migration();
         let _ = fs::create_dir_all(&data_root);
         let state_file = data_root.join("launcher.json");
-        let stored = fs::read_to_string(&state_file)
+        let mut stored = fs::read_to_string(&state_file)
             .ok()
             .and_then(|raw| serde_json::from_str::<StoredState>(&raw).ok())
             .unwrap_or_default();
+        let paths_rewritten = migrated_from
+            .as_deref()
+            .map(|old_root| rewrite_migrated_state(&mut stored, old_root, &data_root))
+            .unwrap_or(false);
         let mut s = Self {
             data_root,
             state_file,
@@ -276,6 +280,9 @@ impl AppState {
             pack_updates: HashMap::new(),
             sequence: 1,
         };
+        if paths_rewritten {
+            let _ = s.save();
+        }
         s.rescan_game_dirs();
         if !s.stored.settings.game_dir_hints_dismissed {
             s.game_dir_hints = game_dirs::detect_known_game_dirs(&s.stored.settings.game_dirs);
@@ -479,44 +486,159 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn resolve_data_root() -> PathBuf {
-    if let Ok(override_dir) = std::env::var("MC_LAUNCHER_DATA") {
-        let trimmed = override_dir.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
-        }
+fn is_dir_empty(path: &Path) -> bool {
+    match fs::read_dir(path) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(_) => false,
     }
+}
 
-    // Opt-in portable mode (Prism-style): only use a sibling folder next to the EXE
-    // when the user explicitly places `portable.txt` or an existing `Pizza Launcher/launcher.json` there.
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
-            let portable_marker = exe_dir.join("portable.txt");
-            let sibling_data = exe_dir.join("Pizza Launcher");
-            if portable_marker.exists() || sibling_data.join("launcher.json").exists() {
-                let probe = exe_dir.join(format!(".pizza-wcheck-{}", std::process::id()));
-                if fs::write(&probe, b"").is_ok() {
-                    let _ = fs::remove_file(&probe);
-                    return sibling_data;
+fn try_rename_data_dir(from: &Path, to: &Path) -> bool {
+    if from == to {
+        return false;
+    }
+    if to.exists() {
+        if to.join("launcher.json").exists() || !is_dir_empty(to) {
+            return false;
+        }
+        let _ = fs::remove_dir(to);
+    }
+    if let Some(parent) = to.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    fs::rename(from, to).is_ok()
+}
+
+fn resolve_data_root_for(exe_dir: Option<&Path>, app_data: &Path) -> (PathBuf, Option<PathBuf>) {
+    // Opt-in portable mode: only use a sibling folder next to the EXE when `portable.txt`
+    // or an existing `Pizza Launcher/launcher.json` is present there.
+    if let Some(exe_dir) = exe_dir {
+        let portable_marker = exe_dir.join("portable.txt");
+        let sibling_pizza = exe_dir.join("Pizza Launcher");
+        let sibling_legacy = exe_dir.join("MC Launcher");
+        if portable_marker.exists() || sibling_pizza.join("launcher.json").exists() {
+            let probe = exe_dir.join(format!(".pizza-wcheck-{}", std::process::id()));
+            if fs::write(&probe, b"").is_ok() {
+                let _ = fs::remove_file(&probe);
+                if portable_marker.exists()
+                    && !sibling_pizza.join("launcher.json").exists()
+                    && sibling_legacy.join("launcher.json").exists()
+                {
+                    if try_rename_data_dir(&sibling_legacy, &sibling_pizza) {
+                        return (sibling_pizza, Some(sibling_legacy));
+                    }
+                    return (sibling_legacy, None);
                 }
+                return (sibling_pizza, None);
             }
         }
     }
 
+    let primary = app_data.join("Pizza Launcher");
+    let legacy_appdata = app_data.join("MC Launcher");
+
+    if !primary.join("launcher.json").exists() {
+        if legacy_appdata.join("launcher.json").exists() {
+            if try_rename_data_dir(&legacy_appdata, &primary) {
+                return (primary, Some(legacy_appdata));
+            }
+            return (legacy_appdata, None);
+        }
+
+        // Legacy v0.5.x created `MC Launcher/` beside the EXE (e.g. Desktop\MC Launcher).
+        // Move it into %APPDATA%\Pizza Launcher when on the same drive (instant O(1) NTFS move).
+        // If on a different drive (e.g. D:\Games\MC Launcher), rename in place to `Pizza Launcher`
+        // so large Minecraft files stay on that drive instead of filling up C:.
+        if let Some(exe_dir) = exe_dir {
+            let sibling_legacy = exe_dir.join("MC Launcher");
+            let sibling_pizza = exe_dir.join("Pizza Launcher");
+            if sibling_legacy.join("launcher.json").exists() {
+                if try_rename_data_dir(&sibling_legacy, &primary) {
+                    return (primary, Some(sibling_legacy));
+                }
+                if try_rename_data_dir(&sibling_legacy, &sibling_pizza) {
+                    return (sibling_pizza, Some(sibling_legacy));
+                }
+                return (sibling_legacy, None);
+            }
+        }
+    }
+
+    (primary, None)
+}
+
+fn resolve_data_root() -> PathBuf {
+    resolve_data_root_with_migration().0
+}
+
+fn resolve_data_root_with_migration() -> (PathBuf, Option<PathBuf>) {
+    if let Ok(override_dir) = std::env::var("MC_LAUNCHER_DATA") {
+        let trimmed = override_dir.trim();
+        if !trimmed.is_empty() {
+            return (PathBuf::from(trimmed), None);
+        }
+    }
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from));
     let app_data = std::env::var("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir());
-    let primary = app_data.join("Pizza Launcher");
-    let legacy = app_data.join("MC Launcher");
+    resolve_data_root_for(exe_dir.as_deref(), &app_data)
+}
 
-    if !primary.exists() && legacy.join("launcher.json").exists() {
-        if fs::rename(&legacy, &primary).is_ok() {
-            return primary;
-        }
-        return legacy;
+fn rewrite_path_prefix(raw: &str, old_root: &Path, new_root: &Path) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
     }
+    let norm_raw = trimmed.replace('/', "\\");
+    let norm_old = old_root
+        .to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_string();
+    if norm_old.is_empty() {
+        return None;
+    }
+    let raw_lower = norm_raw.to_lowercase();
+    let old_lower = norm_old.to_lowercase();
+    if raw_lower == old_lower {
+        return Some(new_root.to_string_lossy().to_string());
+    }
+    let old_prefix = format!("{old_lower}\\");
+    if raw_lower.starts_with(&old_prefix) {
+        let rel = &norm_raw[norm_old.len() + 1..];
+        return Some(new_root.join(rel).to_string_lossy().to_string());
+    }
+    None
+}
 
-    primary
+fn rewrite_migrated_state(stored: &mut StoredState, old_root: &Path, new_root: &Path) -> bool {
+    let mut changed = false;
+    let mut rewrite_str = |field: &mut String| {
+        if let Some(updated) = rewrite_path_prefix(field, old_root, new_root) {
+            *field = updated;
+            changed = true;
+        }
+    };
+    rewrite_str(&mut stored.settings.install_root);
+    rewrite_str(&mut stored.settings.java);
+    rewrite_str(&mut stored.background_file);
+    for dir in &mut stored.settings.game_dirs {
+        rewrite_str(&mut dir.path);
+    }
+    for inst in &mut stored.instances {
+        rewrite_str(&mut inst.directory);
+        rewrite_str(&mut inst.mc_root);
+        if let Some(ref mut java) = inst.java {
+            rewrite_str(java);
+        }
+        if let Some(ref mut backup) = inst.pack_backup {
+            rewrite_str(&mut backup.dir);
+        }
+    }
+    changed
 }
 
 fn effective_update_feed(stored: &str) -> String {
@@ -4504,4 +4626,84 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running PIZZA launcher");
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+
+    #[test]
+    fn migrates_sibling_mc_launcher_to_appdata_and_rewrites_stored_paths() {
+        let base = std::env::temp_dir().join(format!("pizza-mig-std-{}", uuid::Uuid::new_v4()));
+        let exe_dir = base.join("desktop");
+        let app_data = base.join("roaming");
+        let old_root = exe_dir.join("MC Launcher");
+        fs::create_dir_all(&old_root).unwrap();
+        fs::create_dir_all(&app_data).unwrap();
+        fs::write(old_root.join("launcher.json"), "{}").unwrap();
+
+        let (resolved, migrated) = resolve_data_root_for(Some(&exe_dir), &app_data);
+        let expected_new = app_data.join("Pizza Launcher");
+        assert_eq!(resolved, expected_new);
+        assert_eq!(migrated.as_deref(), Some(old_root.as_path()));
+        assert!(!old_root.exists());
+        assert!(expected_new.join("launcher.json").exists());
+
+        let mut stored = StoredState::default();
+        stored.settings.install_root = old_root.join("minecraft").to_string_lossy().to_string();
+        stored.background_file = old_root.join("bg.png").to_string_lossy().to_string();
+        stored.settings.game_dirs.push(RegisteredGameDir {
+            id: "d1".into(),
+            path: old_root.join("minecraft").to_string_lossy().to_string(),
+            label: "默认".into(),
+            added_at: String::new(),
+        });
+        stored.settings.game_dirs.push(RegisteredGameDir {
+            id: "d2".into(),
+            path: format!("{}2\\minecraft", old_root.to_string_lossy()),
+            label: "无关目录".into(),
+            added_at: String::new(),
+        });
+        let changed = rewrite_migrated_state(&mut stored, &old_root, &expected_new);
+        assert!(changed);
+        assert_eq!(
+            stored.settings.install_root,
+            expected_new.join("minecraft").to_string_lossy().to_string()
+        );
+        assert_eq!(
+            stored.background_file,
+            expected_new.join("bg.png").to_string_lossy().to_string()
+        );
+        assert_eq!(
+            stored.settings.game_dirs[0].path,
+            expected_new.join("minecraft").to_string_lossy().to_string()
+        );
+        assert_eq!(
+            stored.settings.game_dirs[1].path,
+            format!("{}2\\minecraft", old_root.to_string_lossy())
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn migrates_sibling_mc_launcher_in_place_under_portable_marker() {
+        let base = std::env::temp_dir().join(format!("pizza-mig-port-{}", uuid::Uuid::new_v4()));
+        let exe_dir = base.join("usb");
+        let app_data = base.join("roaming");
+        let old_root = exe_dir.join("MC Launcher");
+        fs::create_dir_all(&old_root).unwrap();
+        fs::create_dir_all(&app_data).unwrap();
+        fs::write(exe_dir.join("portable.txt"), "").unwrap();
+        fs::write(old_root.join("launcher.json"), "{}").unwrap();
+
+        let (resolved, migrated) = resolve_data_root_for(Some(&exe_dir), &app_data);
+        let expected_new = exe_dir.join("Pizza Launcher");
+        assert_eq!(resolved, expected_new);
+        assert_eq!(migrated.as_deref(), Some(old_root.as_path()));
+        assert!(!old_root.exists());
+        assert!(expected_new.join("launcher.json").exists());
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }
