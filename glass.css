@@ -295,7 +295,7 @@ button.danger:not(.primary):enabled:hover {
   color: #b91c1c;
 }
 button.secondary.danger:enabled:hover {
-  border-color: var(--error);
+  background: color-mix(in srgb, var(--error) 12%, transparent);
 }
 button.back-button {
   border-radius: var(--radius-xs);
@@ -1158,7 +1158,7 @@ button.account-bar-plus:hover {
 }
 .account-hero .offline-name:focus {
   background: var(--control);
-  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 .account-hero-meta {
   display: flex;
@@ -1241,7 +1241,7 @@ button.account-dock-slot:hover {
   background: transparent;
 }
 button.account-dock-slot.is-active {
-  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
 }
 .account-dock-slot .skin-face {
   width: 30px;
@@ -1269,7 +1269,6 @@ button.account-dock-add {
   transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
 }
 button.account-dock-add:hover {
-  border-color: var(--ink);
   color: var(--ink);
   background: var(--hover);
 }
@@ -2870,7 +2869,7 @@ button.home-server-join:enabled:active {
     transform-origin: top center;
   }
   [data-theme="dark"] select::picker(select) {
-    border-color: rgba(255, 255, 255, 0.09);
+    border: 0;
     box-shadow: var(--card-specular), 0 18px 46px rgba(0, 0, 0, 0.72);
   }
   select:open::picker(select) {
@@ -2986,7 +2985,7 @@ input[type="checkbox"]:checked::after {
 .list-row input[type="checkbox"]:checked,
 .mod-library-controls input[type="checkbox"].mod-enable-switch:checked {
   background: var(--accent-wash);
-  border-color: var(--accent);
+  border: 0;
 }
 .form-row input[type="checkbox"]:checked::after,
 .section > .row input[type="checkbox"]:checked::after,
@@ -5276,12 +5275,11 @@ dialog.install-dir-dialog {
   transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
 }
 .idf-card:hover {
-  border-color: color-mix(in srgb, var(--ink) 22%, transparent);
+  background: var(--selection);
 }
 .idf-card.is-active {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent-wash) 34%, var(--control));
-  box-shadow: 0 0 0 3px var(--accent-wash);
+  background: color-mix(in srgb, var(--accent-wash) 44%, var(--control));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .idf-card:focus-within {
   outline: 2px solid var(--accent);
@@ -5380,10 +5378,10 @@ dialog.install-dir-dialog {
   flex: none;
   display: grid;
   place-items: center;
-  border: 1.5px solid var(--line-strong);
+  border: 0;
+  background: var(--selection);
 }
 .idf-card.is-active .idf-check {
-  border-color: var(--accent);
   background: var(--accent);
 }
 .idf-card.is-active .idf-check::after {
@@ -5685,9 +5683,9 @@ dialog button.primary:not(.danger, .stop-game):enabled:active {
   box-shadow: 0 18px 46px rgba(0, 0, 0, 0.68);
 }
 .header-download-panel svg {
-  stroke-width: 1.9;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  stroke-width: 2;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
 }
 .header-download-panel .header-task-heading {
   justify-content: space-between;
@@ -7415,7 +7413,7 @@ pre {
 :root[data-theme="dark"] .se-badge:not(.is-accent) {
   background: rgba(18, 18, 23, 0.78);
   color: var(--ink);
-  border-color: rgba(255, 255, 255, 0.12);
+  border: 0;
 }
 .se-badge.is-accent {
   background: var(--cta-bg);
@@ -7446,7 +7444,7 @@ pre {
 :root[data-theme="dark"] .se-hud-bottom {
   background: rgba(18, 18, 23, 0.78);
   color: var(--ink);
-  border-color: rgba(255, 255, 255, 0.12);
+  border: 0;
 }
 /* Zoomable 2D UV Panel */
 .se-uv-wrap {
@@ -8375,11 +8373,11 @@ pre {
 }
 .ob-theme-card:hover {
   transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+  background: var(--selection);
 }
 .ob-theme-card.is-active {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-wash);
+  background: var(--accent-wash);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 .ob-theme-mini {
   height: 36px;
@@ -8439,10 +8437,9 @@ pre {
 }
 .ob-accent-pill:hover {
   transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+  background: var(--selection);
 }
 .ob-accent-pill.is-active {
-  border-color: var(--accent);
   background: var(--accent-wash);
 }
 .ob-accent-dot {
@@ -8487,11 +8484,11 @@ pre {
 }
 .ob-nav-card:hover {
   transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+  background: var(--selection);
 }
 .ob-nav-card.is-active {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-wash);
+  background: var(--accent-wash);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 .ob-nav-wire {
   width: 42px;

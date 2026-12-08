@@ -130,7 +130,7 @@ input:not([type="checkbox"], [type="range"]), select, textarea {
 input:focus-visible { outline-color: var(--neutral-focus); }
 :is(input:not([type="checkbox"], [type="range"]), textarea):focus {
   outline: none;
-  border-color: var(--neutral-focus);
+  border-color: transparent;
 }
 .field select, .form-row select { inline-size: 100%; }
 select:disabled { cursor: default; opacity: .65; }
@@ -286,7 +286,7 @@ button.active, .tab[aria-current="page"] { background: var(--accent-wash); color
 .header-download-trigger { flex: none; min-width: 34px; }
 .header-download-pill svg, .header-download-panel svg {
   width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor;
-  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+  stroke-width: 2; stroke-linecap: square; stroke-linejoin: miter;
 }
 .header-task-warning { color: var(--error); }
 .header-task-count {
@@ -380,8 +380,8 @@ button.header-task-name:hover { color: var(--accent-text); text-decoration: unde
   .window-control[data-command="close"]:hover { color: #fff; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .window-control::before { transition: opacity 200ms ease-in-out; }
-  .window-control[data-command="close"] { transition: color 200ms ease-in-out; }
+  .window-control::before { transition: opacity var(--dur-fast) var(--ease-out); }
+  .window-control[data-command="close"] { transition: color var(--dur-fast) var(--ease-out); }
 }
 .brand { display: inline-flex; align-items: center; gap: 10px; padding: 0 4px; color: var(--accent-text); font-size: 18px; font-weight: 750; white-space: nowrap; }
 .brand-mark { width: 21px; height: 21px; border-radius: var(--radius-sm); background: var(--accent); position: relative; }
@@ -579,7 +579,7 @@ button.header-task-name:hover { color: var(--accent-text); text-decoration: unde
   border-radius: var(--radius-card); text-align: center; min-width: 0; color: var(--ink);
 }
 .skin-grid .skin-tile:hover { background: var(--hover); }
-.skin-grid .skin-tile.is-chosen { background: var(--selection); border-color: var(--accent); }
+.skin-grid .skin-tile.is-chosen { background: var(--selection); box-shadow: 0 0 0 2px var(--accent-wash); }
 .skin-tile-image {
   display: grid; place-items: center; inline-size: 43px; block-size: 43px;
   background: var(--control); overflow: hidden; border-radius: var(--radius-icon);
@@ -803,7 +803,7 @@ h3 { font-size: 13px; }
   .instance-row:hover > .instance-select:enabled::after { opacity: 1; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  button.instance-select::after { transition: opacity 525ms ease-in-out; }
+  button.instance-select::after { transition: opacity var(--dur-base) var(--ease-out); }
 }
 .instance-row-meta { display: block; }
 .instance-settings { grid-area: 1 / 2; align-self: center; margin-inline-end: 8px; }
@@ -1017,7 +1017,7 @@ button.home-modpack {
   padding: 0; text-align: start; border: 1px solid var(--divider); border-radius: var(--radius-sub);
   background: var(--card); transition: background-color 160ms ease, border-color 160ms ease;
 }
-button.home-modpack:hover { background-color: var(--surface); border-color: var(--neutral-focus); }
+button.home-modpack:hover { background-color: var(--surface); }
 .home-modpack-cover {
   display: grid; place-items: center; position: relative; overflow: hidden; aspect-ratio: 2 / 1;
   background: linear-gradient(145deg, var(--accent-wash), var(--selection));
