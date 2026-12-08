@@ -145,7 +145,7 @@ select:enabled:not(:open):hover {
 :is(input:not([type="checkbox"], [type="range"], [type="color"]), textarea):focus,
 select:open,
 select:focus-visible {
-  background-color: var(--seg-active);
+  background-color: var(--input-focus-bg);
   background-size: 3px 16px;
   padding-inline-start: 16px;
   box-shadow: var(--focus-lift);
@@ -1078,11 +1078,11 @@ button.account-line-tab:hover {
   background: transparent;
 }
 button.account-line-tab.is-active {
-  color: var(--ink);
+  color: var(--seg-active-ink);
   font-weight: 750;
 }
 button.account-line-tab.is-active:hover {
-  color: var(--ink);
+  color: var(--seg-active-ink);
 }
 .account-bar-actions {
   display: flex;
@@ -1180,7 +1180,7 @@ button.account-bar-plus:hover {
   background-color: var(--hover);
 }
 .account-hero .offline-name:focus {
-  background-color: var(--seg-active);
+  background-color: var(--input-focus-bg);
   background-size: 3px 14px;
   padding-inline-start: 14px;
   box-shadow: var(--focus-lift);
@@ -8880,7 +8880,7 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   .mod-library-filters,
   .skin-sort,
   .news-mode-switch
-) > button:hover {
+) > button:not(.is-active):not(.active):not([aria-pressed="true"]):not([aria-selected="true"]):hover {
   color: var(--ink);
   background: transparent;
   box-shadow: none;
@@ -8898,11 +8898,27 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   .mod-library-filters,
   .skin-sort,
   .news-mode-switch
-) > button:is(.is-active, .active, [aria-pressed="true"], [aria-selected="true"]) {
-  color: var(--ink);
+) > button:is(.is-active, .active, [aria-pressed="true"], [aria-selected="true"]),
+:is(
+  .home-mode-switch,
+  .home-side-tabs,
+  .account-line-tabs,
+  .version-filter-tabs,
+  .cd-source-switch,
+  .mp-platform-switch,
+  .mp-seg-tabs,
+  .se-seg,
+  .mod-library-filters,
+  .skin-sort,
+  .news-mode-switch
+) > button:is(.is-active, .active, [aria-pressed="true"], [aria-selected="true"]):hover {
+  color: var(--seg-active-ink);
   font-weight: 750;
   background: transparent;
   box-shadow: none;
+}
+.version-filter-tab[aria-pressed="true"] .version-filter-count {
+  color: color-mix(in srgb, var(--seg-active-ink) 74%, transparent);
 }
 :is(
   .home-mode-switch,

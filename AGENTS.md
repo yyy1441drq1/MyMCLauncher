@@ -17,10 +17,10 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
     1. `--bg`：页面最底层画布
     2. `--card`：主内容卡片 / 弹窗（无描边，仅靠 `--card-specular` + `--shadow` 自然浮起）
     3. `--surface` / `--control`：卡片内嵌子块、输入框、次按钮、分段槽底、底部入口条、标签底（无描边，靠浅灰/深曜石色阶与 `--card` 清晰分层）
-    4. `--seg-active`：分段槽内浮起选中块（浅色纯白 / 深色提亮曜石 + 细腻浮起阴影）
+    4. `--seg-active` / `--seg-active-ink`：分段槽内浮起滑块（浅色黑底白字 `#000 / #fff`，深色提亮曜石 `#2a2a38 / #f5f6f8` + 细腻投影）；输入框聚焦浮起底使用 `--input-focus-bg`
   - 仅在键盘聚焦 `:focus-visible` 时允许使用柔和聚焦环（`outline` / `box-shadow`），常态一律零描边。
 - **单一 Token 真源**：所有颜色、阴影必须复用 `style.css` 与 `glass.css` 中已定义的 CSS 变量：
-  - 表面与文字：`--bg`、`--card`、`--control`、`--surface`、`--seg-active`、`--hover`、`--selection`、`--ink`、`--muted`、`--dim`
+  - 表面与文字：`--bg`、`--card`、`--control`、`--surface`、`--input-focus-bg`、`--seg-active`、`--seg-active-ink`、`--hover`、`--selection`、`--ink`、`--muted`、`--dim`
   - 投影：`--card-specular`、`--shadow`、`--focus-lift`、`--nav-shadow`
   - 主题强调色：`--accent`、`--accent-text`、`--accent-wash`、`--sel-bg`、`--sel-ink`、`--cta-bg`、`--cta-ink`、`--cta-hover`
   - 语义色：`--online`（在线绿 / 成功）、`--error`（危险红 / 错误）
@@ -86,8 +86,8 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
 5. **双入口 / 多模式切换 — 统一滑动分段槽（Segmented Control，全站唯一样式 + 统一弹簧滑块动画）**
    - 所有水平分段切换必须接入 [frontend/segmented-tabs.ts](frontend/segmented-tabs.ts) 与 `glass.css` 统一选择器列表（禁止私自写独立分段样式或静态切换）。
    - 外槽：`background: var(--surface); border: 0; padding: 3px; border-radius: var(--radius-sub);`（`10px`）。
-   - 滑动浮块（`::before`）：统一 `--seg-active` 实体浮块 + `border-radius: var(--radius-md)`（`8px`）+ 细腻阴影 + `var(--dur-panel) var(--spring)` 弹簧滑动（自动测量激活项精确坐标与宽度，在 `prefers-reduced-motion: reduce` 下关闭过渡）。
-   - 按钮项：`background: transparent; color: var(--muted); border-radius: var(--radius-md);`，**悬浮时仅文字平滑变为 `--ink`（无背景灰块或强调色块）**；激活态字重 `750`、`color: var(--ink)`，严禁涂成大块高饱和 `--sel-bg` 或纯黑 `--cta-bg`。
+   - 滑动浮块（`::before`）：统一 `--seg-active` 实体浮块（浅色黑底白字 / 深色提亮曜石白字）+ `border-radius: var(--radius-md)`（`8px`）+ 细腻阴影 + `var(--dur-panel) var(--spring)` 弹簧滑动（自动测量激活项精确坐标与宽度，在 `prefers-reduced-motion: reduce` 下关闭过渡）。
+   - 按钮项：`background: transparent; color: var(--muted); border-radius: var(--radius-md);`，**悬浮时仅文字平滑变为 `--ink`（无背景灰块或强调色块）**；激活态字重 `750`、`color: var(--seg-active-ink)`，严禁涂成大块高饱和 `--sel-bg`。
 
 ---
 
@@ -158,7 +158,7 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
    | 次按钮（`button.secondary`） | 浅色走 `--light-hover-bg` / 深色走 `--hover`（零描边） | 轻微按压回馈（不跳饱和色） |
    | 轻按钮 / 图标键（`button.ghost`） | 透明 → `--hover` 轻底 + 文字 `--muted → --ink`（危险键走 `--error` 12% 轻红底） | `scale(0.94)` 轻按回弹 |
    | 分段槽（未选中项 / 选中项） | 未选项**仅文字 `--muted → --ink`（无背景块）**；选中项保持 `--seg-active` 稳定不变色 | 立即切换弹簧滑块 |
-   | **输入框 / 下拉框（方案 C）** | 凹槽底色 `--control → --selection`（零描边，严禁用 `background` 简写覆盖竖标） | **浮起至 `--seg-active` + `--focus-lift` 柔和投影 + 左侧 `3px × 16px` 强调色像素竖标弹簧展开 + 文字轻移至 `16px`**（与全站 `h1` 左侧竖标同源） |
+   | **输入框 / 下拉框（方案 C）** | 凹槽底色 `--control → --selection`（零描边，严禁用 `background` 简写覆盖竖标） | **浮起至 `--input-focus-bg` + `--focus-lift` 柔和投影 + 左侧 `3px × 16px` 强调色像素竖标弹簧展开 + 文字轻移至 `16px`**（与全站 `h1` 左侧竖标同源） |
    | 可点击列表行 / 卡片 | 轻底 `--hover` 或背景微提亮，按需显现行内次级图标（如 `⋯`） | 无夸张位移 |
 2. **四大界面状态统一**：
    - **加载态（Loading）**：统一使用 `<PixelLoader />` 或 `pixelLoader()`，禁止另造旋转圆圈 spinner。

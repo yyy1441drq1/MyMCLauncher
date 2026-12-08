@@ -21,7 +21,9 @@
   --card: #ffffff;
   --control: #f2f3f6;
   --surface: #f2f3f6;
-  --seg-active: #ffffff;
+  --input-focus-bg: #ffffff;
+  --seg-active: #000000;
+  --seg-active-ink: #ffffff;
   --modal-bg: #ffffff;
   --line: transparent;
   --line-strong: transparent;
@@ -84,7 +86,9 @@
   --card: #121218;
   --control: #1f1f2b;
   --surface: #1b1b24;
+  --input-focus-bg: #242432;
   --seg-active: #2a2a38;
+  --seg-active-ink: #f5f6f8;
   --modal-bg: #14141c;
   --line: transparent;
   --line-strong: transparent;
