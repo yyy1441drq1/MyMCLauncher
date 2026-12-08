@@ -1528,6 +1528,13 @@ button.home-side-tab.is-active {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.84); }
 }
+@media (prefers-reduced-motion: reduce) {
+  .home-coop-pulse,
+  .mp-pulse-dot,
+  .mp-status-dot.is-busy {
+    animation: none;
+  }
+}
 .home-coop-banner-sub {
   margin-top: 2px;
   font-size: 11px;

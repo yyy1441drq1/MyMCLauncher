@@ -1,5 +1,5 @@
 ---
-description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、圆角、排版、按钮、标签、图标、交互反馈与工程约定）
+description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、圆角、排版、按钮、标签、图标、动效、交互反馈与工程约定）
 ---
 
 # PIZZA 项目全局规则（Design System & Engineering Rules）
@@ -111,7 +111,37 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
 
 ---
 
-## 七、交互状态、反馈与无障碍规范（States, Feedback & A11y）
+## 七、动效系统规范（Motion System）
+
+动效的核心职责是**建立空间因果与提供即时触感反馈**，而非堆砌装饰动画：
+
+1. **双曲线唯一真源（`style.css` `:root`）**：
+   - **`var(--ease-out)`**（`cubic-bezier(0.23, 1, 0.32, 1)`）：用于透明度淡入淡出、颜色/边框过渡、进度条推进、列表展开与普通位移。
+   - **`var(--spring)`**（物理弹簧 `linear(...)`）：用于带物理回弹的控件（导航滑块、弹窗/浮层弹出、下拉箭头旋转、开关拨动、卡片按压回弹）。
+   - 除匀速加载/旋转外，禁止随意手写 `linear` 或拖沓的 `ease-in-out`。
+2. **四档时长 Token（`style.css` `:root`）**：
+
+   | CSS Token | 数值 | 适用场景 |
+   | --- | --- | --- |
+   | `--dur-fast` | `120ms` | 微交互：按钮 hover/active、边框与背景变色、小图标缩放 |
+   | `--dur-base` | `180ms` | 常规状态切换：Tab 激活、浮层淡入淡出、悬停显隐按钮 |
+   | `--dur-panel` | `240ms` | 浮层与弹窗弹出/收起、下拉菜单展开、手风琴抽屉展开 |
+   | `--dur-slow` | `360ms` | 导航弹簧指示条、页面级路由切换、进度条平滑推进 |
+
+3. **GPU 合成性能铁律**：
+   - 位移与缩放动画**只允许**驱动 `transform`（`translate` / `scale` / `rotate`）与 `opacity`，禁止动画化 `top / left / margin / padding / width / height` 触发高频重排（手风琴展开统一采用 `grid-template-rows` + `opacity`）。
+   - 浮层与弹窗必须从触发源方向自然弹出（设置 `transform-origin` + `opacity` + 轻微 `translateY` / `scale(0.97→1)`）。
+4. **克制原则与动效禁区**：
+   - 桌面工具交互节奏必须轻快干脆，**常规 UI 过渡严禁超过 `400ms`**。
+   - 永久禁用干扰阅读的文字磁吸（`magneticTitle`）、大面积背景闪烁或弹跳噱头。
+   - 常驻呼吸/脉冲动效仅允许用于 `6px–8px` 状态指示点（如联机/下载活跃态），节奏保持舒缓（`1.6s–1.8s`）。
+5. **减少动态效果与节能降级（强制）**：
+   - 所有位移动画、循环 shimmer、脉冲呼吸点必须尊重 `@media (prefers-reduced-motion: reduce)`（关闭位移与循环闪烁，仅保留静态或轻淡入状态）。
+   - 背景画布类动效（如点阵背景）在窗口失焦或开启减少动效时必须自动暂停，避免空转占用 GPU。
+
+---
+
+## 八、交互状态、反馈与无障碍规范（States, Feedback & A11y）
 
 1. **交互五态完整覆盖**：所有可点击元素必须明确定义 `default` / `:hover` / `:active` / `:focus-visible`（清晰聚焦环 `--neutral-focus`）/ `:disabled`（降透明、禁用悬停位移与阴影）。
 2. **四大界面状态统一**：
@@ -126,27 +156,27 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
 
 ---
 
-## 八、布局、文案与滚动条铁律
+## 九、布局、文案与滚动条铁律
 
 1. **并排卡片视觉等重**：两列并排卡片的内容密度必须大致均衡，**严禁**一侧有表单/步骤而另一侧留出大片空白空洞；权重不对等或互斥的流程统一改为「居中单舱 + 分段 Tab 切换」。
 2. **可折叠区域必须有明确视觉提示**：`<details>` / 手风琴折叠条右侧必须有清晰的展开/收起图标（`PxIcon` 箭头或明确标签），让用户一眼知道可点击。
 3. **文案去工程化、去冗余括号**：
    - 禁止在卡片标题里堆叠技术括号，例如将 `跨网开房（陶瓦联机）` 写成简洁标题 **`作为房主创建跨网房间`** + 顶部独立的状态/引擎徽章。
    - 首页主卡底部 Mod 数量统一格式为 **`X / Y 个 Mod 已启用`**（不再按是否全启用拆成两种文案）。
-4. **克制动效**：保留已有弹簧导航与平滑过渡，**永久禁用**干扰阅读的文字磁吸效果（`magneticTitle` 已移除）。
-5. **滚动条统一细弱化（含 WebView2 适配）**：所有局部滚动容器必须同时配置 `scrollbar-width: thin` 与 WebKit 规则（`::-webkit-scrollbar` 宽 `5px`、透明轨道、`::-webkit-scrollbar-button { display: none; }`、柔和悬停滑块），杜绝 Windows 下出现粗灰带箭头的原生滚动条。
+4. **滚动条统一细弱化（含 WebView2 适配）**：所有局部滚动容器必须同时配置 `scrollbar-width: thin` 与 WebKit 规则（`::-webkit-scrollbar` 宽 `5px`、透明轨道、`::-webkit-scrollbar-button { display: none; }`、柔和悬停滑块），杜绝 Windows 下出现粗灰带箭头的原生滚动条。
 
 ---
 
-## 九、开发、测试、提交前自检与清理约定
+## 十、开发、测试、提交前自检与清理约定
 
 - **技术栈**：纯 Tauri v2 + Rust + Vue 3 + TypeScript（旧 Electron 架构已彻底移除）。
 - **前端提交前自检清单**：
-  1. 是否全部使用 `--radius-*` / 颜色 Token，无新增魔数圆角或硬编码明暗色值？
+  1. 是否全部使用 `--radius-*` / 颜色 / 时长 Token，无新增魔数圆角或硬编码明暗色值？
   2. 是否在浅色、深色及多种强调色下均清晰可读、无抢色？
   3. 图标是否来自 `PxIcon` / `icons.ts`（`square`/`miter` 笔触）且未误改既有导航图标？
-  4. 动态数字是否启用 `tabular-nums`，长文本是否做了省略号截断？
-  5. 是否已运行 `npm run build:ui`（`vue-tsc --noEmit && vite build`）且零报错？
+  4. 新增动效是否只用 `--ease-out` / `--spring`、只动画合成属性，且在 `prefers-reduced-motion: reduce` 下正确降级？
+  5. 动态数字是否启用 `tabular-nums`，长文本是否做了省略号截断？
+  6. 是否已运行 `npm run build:ui`（`vue-tsc --noEmit && vite build`）且零报错？
 - **构建与预览**：
   - Rust 修改后运行 `cargo test --lib` 并预编译调试版（若用户开着 `Pizza.exe` 占用文件，**绝不强杀用户窗口**，提示用户关闭后双击桌面 `PIZZA-预览版` 即可）。
 - **数据目录与产物**：
