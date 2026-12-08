@@ -2074,6 +2074,27 @@ button.mp-paste-btn:enabled:hover {
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
+/* Main page scrollbar: start below top header bar & hide cleanly when at top */
+#page::-webkit-scrollbar-track {
+  margin-top: var(--header-height);
+  margin-bottom: 10px;
+}
+:root:not([data-page-scrolled]) #page::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+:root:not([data-page-scrolled]) #page::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--muted) 42%, transparent);
+}
+/* Nested scroll panels: keep clean at rest, reveal thumb on hover */
+:is(.home-servers-list, .cd-dep-picker-list, .header-task-scroll, .header-upd-pop-notes)::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+:is(.home-servers-list, .cd-dep-picker-list, .header-task-scroll, .header-upd-pop-notes):hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 26%, transparent);
+}
+:is(.home-servers-list, .cd-dep-picker-list, .header-task-scroll, .header-upd-pop-notes)::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--muted) 48%, transparent);
+}
 .home-server-group,
 .home-server-group ul { min-width: 0; }
 .home-server-group h3 {
