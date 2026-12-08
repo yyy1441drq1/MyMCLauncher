@@ -73,7 +73,7 @@ main {
   font-size: 15px;
   font-weight: 900;
   letter-spacing: 0.08em;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 .brand-matrix {
   width: 24px;
@@ -113,7 +113,7 @@ input:not([type="checkbox"], [type="range"]),
 select,
 textarea {
   min-height: 38px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--line);
   background: var(--control);
   box-shadow: var(--control-shadow);
@@ -182,7 +182,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
   block-size: 30px;
   min-height: 0;
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   box-shadow: none;
   transition: transform 120ms var(--ease-out), background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
@@ -204,7 +204,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
 
 /* Refined Floating Cards — Feather Hairline + Ambient Elevation + Dark Specular Edge */
 .card {
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   border: 1px solid var(--divider);
   background: var(--card);
   backdrop-filter: none;
@@ -219,7 +219,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
   --light-hover-overlay: rgba(15, 23, 42, 0.068);
 }
 button:not(.window-control) {
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   --button-hover-fill: var(--light-hover-overlay, var(--hover));
   --button-hover-edge: transparent;
 }
@@ -299,7 +299,7 @@ button.secondary.danger:enabled:hover {
   border-color: var(--error);
 }
 button.back-button {
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--line);
   background: var(--control);
   inline-size: 38px;
@@ -308,13 +308,13 @@ button.back-button {
 
 /* Header Download Pill & Account Trigger */
 .header-download-pill {
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   border: 0;
 }
-.header-download-pill button { border-radius: 999px; border: 0; }
+.header-download-pill button { border-radius: var(--radius-pill); border: 0; }
 .header-task-count {
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
   background: var(--accent-wash);
   color: var(--accent-text);
   font-family: var(--font-mono);
@@ -329,7 +329,7 @@ button.back-button {
   font-weight: 600;
 }
 .account-button .skin-face { border-radius: 0; }
-.window-control { border-radius: 4px; }
+.window-control { border-radius: var(--radius-xs); }
 
 /* ==========================================================================
    HOME PAGE — PLAN C1 (Wider/Taller Hero + Top-Right Login + Top Discover Server)
@@ -415,7 +415,7 @@ button.back-button {
   height: 44px;
   min-height: 44px;
   padding: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 0;
   outline: 0;
   background: #f2f3f6;
@@ -474,7 +474,7 @@ button.back-button {
 .ticker-art-wrap > .library-art {
   width: 32px;
   height: 32px;
-  border-radius: 12.5%;
+  border-radius: var(--radius-icon);
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -508,7 +508,7 @@ button.back-button {
   right: -2px;
   width: 8px;
   height: 8px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: var(--accent);
   border: 1.5px solid var(--control);
 }
@@ -537,7 +537,7 @@ button.back-button {
   flex: none;
 }
 .instance-update-mark {
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   background: var(--sel-bg);
   color: var(--sel-ink);
   font-family: var(--font-mono);
@@ -559,7 +559,7 @@ button.back-button {
   height: 26px;
   min-height: 26px;
   padding: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
@@ -585,7 +585,7 @@ button.back-button {
   padding-inline: 10px;
   font-size: 12px;
   font-weight: 600;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
@@ -664,7 +664,7 @@ button.back-button {
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 12.5%;
+  border-radius: var(--radius-icon);
   background: transparent;
   place-items: center;
   flex: none;
@@ -674,7 +674,7 @@ button.back-button {
 }
 .okx-hero-card .hero-cover {
   border: 0;
-  border-radius: 12.5%;
+  border-radius: var(--radius-icon);
   background: transparent;
 }
 .okx-hero-card .hero-cover > .game-block-icon {
@@ -726,7 +726,7 @@ button.back-button {
   display: inline-flex;
   align-items: center;
   padding: 2px 7px;
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--muted);
@@ -753,7 +753,7 @@ button.back-button {
 }
 .okx-hero-card .hero-actions button {
   min-height: 44px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 .okx-hero-card .hero-actions .primary {
   min-width: 146px;
@@ -762,7 +762,7 @@ button.back-button {
 .okx-hero-card .hero-actions button.hero-instance-settings {
   inline-size: 44px;
   block-size: 44px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--control);
   border: 1px solid var(--line);
   color: var(--ink);
@@ -852,7 +852,7 @@ button.back-button {
 .okx-home .home-modpacks {
   margin: 0;
   padding: 16px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   border: 1px solid var(--divider);
   background: var(--card);
   box-shadow: var(--card-specular), var(--shadow);
@@ -882,7 +882,7 @@ button.back-button {
   display: inline-flex;
   align-items: center;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 0;
   background: var(--surface);
   gap: 2px;
@@ -894,7 +894,7 @@ button.home-mode-btn {
   min-height: 24px;
   height: 24px;
   padding: 0 9px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -932,7 +932,7 @@ button.home-more-btn {
   min-height: 28px;
   height: 28px;
   padding: 0 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
@@ -949,7 +949,7 @@ button.home-more-btn {
   to { transform: rotate(360deg); }
 }
 button.home-modpack {
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   border: 1px solid var(--divider);
   background: var(--control);
   box-shadow: var(--control-shadow);
@@ -983,14 +983,14 @@ button.home-modpack:hover {
   width: 52px;
   height: 52px;
   margin-top: -34px;
-  border-radius: 12.5%;
+  border-radius: var(--radius-icon);
   border: 0;
   background: transparent;
   box-shadow: none;
   filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.35));
 }
 .home-modpack-tag {
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
   font-family: var(--font-mono);
   background: var(--sel-bg);
   color: var(--sel-ink);
@@ -1000,14 +1000,14 @@ button.home-modpack:hover {
 
 .okx-home .news-feed {
   padding: 16px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   border: 1px solid var(--divider);
   background: var(--card);
   box-shadow: var(--card-specular), var(--shadow);
   backdrop-filter: none;
 }
 .okx-home .home-news-card {
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   border: 1px solid var(--divider);
   box-shadow: var(--control-shadow);
 }
@@ -1035,7 +1035,7 @@ button.home-modpack:hover {
   grid-template-columns: repeat(2, minmax(56px, 1fr));
   align-items: center;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--surface);
   flex: none;
 }
@@ -1045,7 +1045,7 @@ button.home-modpack:hover {
   bottom: 3px;
   left: 3px;
   width: calc(50% - 3px);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--sel-bg);
   box-shadow: inset 0 0 0 1px var(--sel-border);
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -1063,7 +1063,7 @@ button.account-line-tab {
   padding: 0 12px;
   margin-bottom: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font-size: 12px;
@@ -1105,7 +1105,7 @@ button.account-bar-manage {
   font-weight: 600;
   line-height: 1;
   color: var(--muted);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 button.account-bar-manage:hover {
   color: var(--ink);
@@ -1118,7 +1118,7 @@ button.account-bar-plus {
   display: inline-grid;
   place-items: center;
   color: var(--muted);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 button.account-bar-plus svg.px-icon {
   width: 15px;
@@ -1172,7 +1172,7 @@ button.account-bar-plus:hover {
   padding: 0 6px;
   margin-left: -6px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink);
   font-size: 15.5px;
@@ -1200,7 +1200,7 @@ button.account-bar-plus:hover {
   align-items: center;
   gap: 5px;
   padding: 2px 7px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--sel-bg);
   color: var(--sel-ink);
   border: 1px solid var(--sel-border);
@@ -1226,7 +1226,7 @@ button.account-skin-link {
   gap: 4px;
   min-height: 22px;
   padding: 1px 6px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   font-size: 11.5px;
   font-weight: 600;
   color: var(--muted);
@@ -1362,7 +1362,7 @@ button.account-dock-add:hover {
   align-items: center;
   gap: 5px;
   padding: 2px 7px;
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
   background: var(--sel-bg);
   color: var(--sel-ink);
   border: 1px solid var(--sel-border);
@@ -1402,7 +1402,7 @@ button.account-cancel-add {
 }
 .okx-home-side .home-servers {
   padding: 14px 16px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   border: 1px solid var(--divider);
   background: var(--card);
   backdrop-filter: none;
@@ -1419,7 +1419,7 @@ button.account-cancel-add {
   width: 26px;
   height: 26px;
   min-height: 26px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .home-servers-header h2 {
   font-size: 13px;
@@ -1427,13 +1427,13 @@ button.account-cancel-add {
   letter-spacing: 0.02em;
 }
 
-/* Home Sidebar Segmented Tabs (Plan B — AGENTS.md Segmented Tray) */
+/* Home Sidebar Segmented Tabs (Plan B — Concentric Segmented Tray) */
 .home-side-tabs {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--surface);
   border: 1px solid var(--divider);
   min-width: 0;
@@ -1449,7 +1449,7 @@ button.home-side-tab {
   min-height: 26px;
   padding: 0 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: calc(var(--radius-md) - 3px);
   background: transparent;
   color: var(--muted);
   font-size: 12px;
@@ -1473,7 +1473,7 @@ button.home-side-tab.is-active {
 .home-side-tab-dot {
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--accent);
   flex: none;
 }
@@ -1489,7 +1489,7 @@ button.home-side-tab.is-active {
   gap: 8px;
   padding: 8px 10px;
   margin-bottom: 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--accent-wash);
   border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--divider));
 }
@@ -1516,7 +1516,7 @@ button.home-side-tab.is-active {
 .home-coop-pulse {
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--accent);
   flex: none;
   animation: pz-coop-pulse 1.8s ease-in-out infinite;
@@ -1546,7 +1546,7 @@ button.home-coop-mini-btn {
   min-height: 26px;
   height: 26px;
   padding: 0 9px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: 11.5px;
   font-weight: 700;
   box-shadow: none;
@@ -1560,7 +1560,7 @@ button.home-coop-stop-x {
   width: 24px;
   height: 24px;
   min-height: 24px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 button.home-coop-stop-x:enabled:hover {
   color: var(--error);
@@ -1578,7 +1578,7 @@ button.home-coop-stop-x:enabled:hover {
   flex-direction: column;
   gap: 8px;
   padding: 11px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   background: var(--control);
   border: 1px solid var(--divider);
 }
@@ -1599,7 +1599,7 @@ button.home-coop-stop-x:enabled:hover {
   font-weight: 600;
   color: var(--muted);
   padding: 1px 6px;
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
   background: var(--surface);
   border: 1px solid var(--divider);
 }
@@ -1705,7 +1705,7 @@ button.home-side-footer-link:enabled:hover svg {
   justify-content: space-between;
   gap: 10px 16px;
   padding: 11px 16px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   font-size: 12px;
 }
 .mp-status-left,
@@ -1718,7 +1718,7 @@ button.home-side-footer-link:enabled:hover svg {
 .mp-status-dot {
   width: 8px;
   height: 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--muted);
   flex: none;
 }
@@ -1738,7 +1738,7 @@ button.home-side-footer-link:enabled:hover svg {
   align-items: center;
   height: 20px;
   padding: 0 7px;
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
   background: var(--surface);
   border: 1px solid var(--divider);
   color: var(--muted);
@@ -1756,14 +1756,14 @@ button.home-side-footer-link:enabled:hover svg {
   flex-direction: column;
   gap: 18px;
   padding: 20px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
 }
 .mp-seg-tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--surface);
   border: 1px solid var(--divider);
 }
@@ -1778,7 +1778,7 @@ button.mp-seg-tab {
   min-height: 36px;
   padding: 0 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: calc(var(--radius-md) - 3px);
   background: transparent;
   color: var(--muted);
   font-size: 13px;
@@ -1802,7 +1802,7 @@ button.mp-seg-tab.is-active {
 .mp-seg-dot {
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--online);
   flex: none;
 }
@@ -1829,7 +1829,7 @@ button.mp-seg-tab.is-active {
   display: flex;
   flex-direction: column;
   gap: 9px;
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   background: var(--control);
   border: 1px solid var(--divider);
 }
@@ -1843,7 +1843,7 @@ button.mp-seg-tab.is-active {
 .mp-step-num {
   width: 22px;
   height: 22px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   display: inline-grid;
   place-items: center;
   flex: none;
@@ -1860,7 +1860,7 @@ button.mp-seg-tab.is-active {
   flex-direction: column;
   gap: 10px;
   padding: 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   border: 1px solid var(--divider);
   background: var(--control);
 }
@@ -1895,7 +1895,7 @@ button.mp-seg-tab.is-active {
 .mp-pulse-dot {
   width: 8px;
   height: 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   flex: none;
   animation: pz-coop-pulse 1.8s ease-in-out infinite;
 }
@@ -1914,7 +1914,7 @@ button.mp-seg-tab.is-active {
 .mp-kbd {
   display: inline-block;
   padding: 1px 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   background: var(--card);
   border: 1px solid var(--line);
   font-family: var(--font-mono);
@@ -1943,7 +1943,7 @@ button.mp-seg-tab.is-active {
   align-items: center;
   height: 22px;
   padding: 0 8px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   background: var(--card);
   border: 1px solid var(--divider);
   font-size: 12px;
@@ -1965,7 +1965,7 @@ button.mp-seg-tab.is-active {
   width: 100%;
   height: 44px;
   padding: 0 74px 0 14px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   font-size: 14px;
   font-weight: 700;
   letter-spacing: 0.03em;
@@ -1978,7 +1978,7 @@ button.mp-paste-btn {
   height: 32px;
   min-height: 32px;
   padding: 0 11px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--divider);
   background: var(--surface);
   color: var(--ink);
@@ -1998,7 +1998,7 @@ button.mp-paste-btn:enabled:hover {
   justify-content: space-between;
   gap: 10px;
   padding: 9px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--control);
   border: 1px solid var(--divider);
   font-size: 12.5px;
@@ -2046,7 +2046,7 @@ button.mp-paste-btn:enabled:hover {
   flex-direction: column;
   gap: 10px;
   padding: 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   background: var(--control);
   border: 1px solid var(--divider);
 }
@@ -2105,7 +2105,7 @@ button.mp-paste-btn:enabled:hover {
 .dialog-deck-body::-webkit-scrollbar-thumb,
 .version-picker::-webkit-scrollbar-thumb,
 .header-upd-pop-notes::-webkit-scrollbar-thumb {
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--muted) 26%, transparent);
 }
 .home-servers-list::-webkit-scrollbar-thumb:hover,
@@ -2141,7 +2141,7 @@ button.mp-paste-btn:enabled:hover {
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
   border: 1px solid var(--sel-border);
   background: var(--sel-bg);
   color: var(--sel-ink);
@@ -2158,7 +2158,7 @@ button.mp-paste-btn:enabled:hover {
   min-width: 0;
   overflow: visible;
   padding: 7px 6px;
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   background: transparent;
   border: 0;
   box-shadow: none;
@@ -2177,7 +2177,7 @@ button.mp-paste-btn:enabled:hover {
 .home-server-art {
   width: 34px;
   height: 34px;
-  border-radius: 12.5%;
+  border-radius: var(--radius-icon);
   border: 0;
   outline: 0;
   background: var(--surface);
@@ -2232,7 +2232,7 @@ button.mp-paste-btn:enabled:hover {
 .home-server-controls .home-server-icon-button {
   min-height: 24px;
   width: 22px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .home-server-controls .home-server-more-btn {
   opacity: 0;
@@ -2261,7 +2261,7 @@ button.home-server-join {
   padding: 2px 9px;
   font-size: 11.5px;
   font-weight: 700;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--control);
   color: var(--ink);
   border: 1px solid var(--line);
@@ -2300,7 +2300,7 @@ button.home-server-join:enabled:active {
   align-items: stretch;
   gap: 4px;
   padding: 5px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line);
   background: var(--surface);
   backdrop-filter: blur(12px);
@@ -2311,7 +2311,7 @@ button.home-server-join:enabled:active {
 .main-nav.glass .nav-indicator {
   z-index: 1;
   inset: 5px auto 5px 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--cta-bg);
   box-shadow: 2px 2px 0 0 var(--accent);
   transform-origin: center center;
@@ -2327,7 +2327,7 @@ button.home-server-join:enabled:active {
   min-width: 0;
   min-height: 42px;
   padding: 0 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2430,7 +2430,7 @@ button.home-server-join:enabled:active {
   align-items: center;
   border: 0;
   background: transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 .header-download-pill button.header-dl-ring-btn {
   --button-hover-fill: transparent;
@@ -2441,7 +2441,7 @@ button.home-server-join:enabled:active {
   min-width: 34px;
   padding: 0;
   gap: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 0;
   background: transparent;
   color: var(--ink);
@@ -2473,7 +2473,7 @@ button.home-server-join:enabled:active {
   transform: scale(0.96);
 }
 .header-download-pill.has-download button.header-dl-ring-btn {
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 0;
   background: var(--control);
 }
@@ -2651,7 +2651,7 @@ button.home-server-join:enabled:active {
   inset-inline-end: -1px;
   width: 8px;
   height: 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--error);
   border: 2px solid var(--surface);
   pointer-events: none;
@@ -2663,7 +2663,7 @@ button.home-server-join:enabled:active {
   grid-template-columns: repeat(4, minmax(88px, auto));
   gap: 4px;
   padding: 4px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--divider);
   background: var(--control);
   backdrop-filter: none;
@@ -2674,7 +2674,7 @@ button.home-server-join:enabled:active {
 :root[data-nav="top"] .header-nav-slot .main-nav.glass .nav-indicator {
   inset: 4px auto 4px 0;
   height: auto;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--sel-bg);
   border: 0;
   box-shadow: none;
@@ -2690,7 +2690,7 @@ button.home-server-join:enabled:active {
   height: 34px;
   min-height: 34px;
   padding: 0 16px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   gap: 7px;
   font-size: 14px;
   font-weight: 700;
@@ -2934,7 +2934,7 @@ button.home-server-join:enabled:active {
 /* Native Base-Select Dropdown Picker — Clean Floating Menu */
 @supports (appearance: base-select) {
   select::picker(select) {
-    border-radius: 11px;
+    border-radius: var(--radius-card);
     border: 1px solid var(--divider);
     background: var(--modal-bg);
     box-shadow: var(--card-specular), 0 12px 32px -4px rgba(15, 23, 42, 0.14);
@@ -2967,14 +2967,14 @@ button.home-server-join:enabled:active {
     }
   }
   select option {
-    border-radius: 7px;
+    border-radius: var(--radius-sm);
     min-height: 34px;
   }
   select option::checkmark {
     content: "";
     width: 7px;
     height: 7px;
-    border-radius: 2px;
+    border-radius: var(--radius-tag);
     background: var(--accent);
     box-shadow: none;
   }
@@ -2996,7 +2996,7 @@ input[type="checkbox"] {
   place-items: center;
   width: 18px;
   height: 18px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   border: 1.5px solid var(--line);
   background: var(--surface);
   cursor: pointer;
@@ -3033,7 +3033,7 @@ input[type="checkbox"]:checked::after {
   width: 38px;
   height: 20px;
   margin: 0;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   border: 1px solid var(--line);
   background: var(--surface);
   position: relative;
@@ -3050,7 +3050,7 @@ input[type="checkbox"]:checked::after {
   left: 2px;
   width: 14px;
   height: 14px;
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
   background: var(--muted);
   transform: none;
   opacity: 1;
@@ -3075,7 +3075,7 @@ input[type="checkbox"]:checked::after {
 input[type="range"] {
   appearance: none;
   height: 4px;
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
   background: linear-gradient(
     to right,
     var(--accent) 0%,
@@ -3088,7 +3088,7 @@ input[type="range"]::-webkit-slider-thumb {
   appearance: none;
   width: 14px;
   height: 14px;
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
   background: var(--accent);
   border: 2px solid var(--bg);
   box-shadow: 0 0 0 1px var(--accent);
@@ -3110,7 +3110,7 @@ progress.task-meter,
   appearance: none;
   height: 5px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   overflow: hidden;
 }
@@ -3118,11 +3118,11 @@ progress.task-meter::-webkit-progress-bar,
 .header-task .task-meter::-webkit-progress-bar {
   background: color-mix(in srgb, var(--ink) 9%, transparent);
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 progress.task-meter::-webkit-progress-value,
 .header-task .task-meter::-webkit-progress-value {
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--accent);
 }
 .pack-total-bar {
@@ -3201,7 +3201,7 @@ progress.task-meter::-webkit-progress-value,
 }
 .tabs .tab, .account-tabs .tab {
   min-height: 36px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   color: var(--muted);
   font-weight: 600;
   transition: color 140ms ease, background-color 140ms ease;
@@ -3233,7 +3233,7 @@ progress.task-meter::-webkit-progress-value,
 .subpage-menu.tabs .tab {
   position: relative;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   --button-hover-fill: transparent;
   --button-hover-edge: transparent;
   transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease, box-shadow 150ms ease;
@@ -3271,7 +3271,7 @@ progress.task-meter::-webkit-progress-value,
   min-width: 0;
   min-height: 48px;
   padding: 8px 12px;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   border: 1px solid transparent;
   background: var(--surface);
   color: var(--ink);
@@ -3326,7 +3326,7 @@ progress.task-meter::-webkit-progress-value,
   height: 32px;
   display: block;
   object-fit: contain;
-  border-radius: 5px;
+  border-radius: var(--radius-icon);
   transform: translateZ(0);
   backface-visibility: hidden;
 }
@@ -3363,7 +3363,7 @@ progress.task-meter::-webkit-progress-value,
   gap: 4px;
   margin-top: 10px;
   padding: 4px;
-  border-radius: 9px;
+  border-radius: var(--radius-sub);
   border: 0;
   background: var(--surface);
 }
@@ -3376,7 +3376,7 @@ progress.task-meter::-webkit-progress-value,
   min-width: 0;
   min-height: 30px;
   padding: 4px 6px;
-  border-radius: 6px;
+  border-radius: calc(var(--radius-sub) - 4px);
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
@@ -3465,7 +3465,7 @@ progress.task-meter::-webkit-progress-value,
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 700;
@@ -3508,7 +3508,7 @@ progress.task-meter::-webkit-progress-value,
 .version-picker .download-row {
   position: relative;
   z-index: 0;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   border: 1px solid transparent;
   background: transparent;
   padding: 8px 10px;
@@ -3578,7 +3578,7 @@ progress.task-meter::-webkit-progress-value,
   gap: 10px;
   padding: 14px 16px;
   margin-bottom: 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
 }
 .mp-filter-row {
   display: flex;
@@ -3623,7 +3623,7 @@ progress.task-meter::-webkit-progress-value,
   min-width: 17px;
   height: 17px;
   padding: 0 4px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   background: var(--sel-bg);
   color: var(--sel-ink);
   font-style: normal;
@@ -3649,7 +3649,7 @@ button.mp-chip {
   min-height: 30px;
   height: 30px;
   padding: 0 11px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: var(--surface);
   color: var(--muted);
@@ -3696,7 +3696,7 @@ button.mp-chip[aria-pressed="true"] .mp-chip-svg {
   height: 15px;
   flex: none;
   object-fit: contain;
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
   display: block;
 }
 .mp-chip-img.is-pixel {
@@ -3706,7 +3706,7 @@ button.mp-chip[aria-pressed="true"] .mp-chip-svg {
   display: inline-flex;
   align-items: center;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 0;
   background: var(--surface);
   gap: 2px;
@@ -3717,7 +3717,7 @@ button.mp-platform-btn {
   min-height: 26px;
   height: 26px;
   padding: 0 9px;
-  border-radius: 6px;
+  border-radius: calc(var(--radius-md) - 3px);
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -3779,7 +3779,7 @@ button.mp-reset-btn {
   min-height: 36px;
   height: 36px;
   padding: 0 18px;
-  border-radius: 5px;
+  border-radius: var(--radius-md);
   font-size: 13px;
   font-weight: 750;
   white-space: nowrap;
@@ -3823,7 +3823,7 @@ button.mp-reset-btn:enabled:active {
 }
 .catalogue-item {
   position: relative;
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   border: 1px solid transparent;
   background: transparent;
   transition: background-color 150ms ease, border-color 150ms ease, box-shadow 180ms ease;
@@ -3847,7 +3847,7 @@ button.mp-reset-btn:enabled:active {
   gap: 14px;
   padding: 11px 12px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink);
 }
@@ -3902,7 +3902,7 @@ button.mp-reset-btn:enabled:active {
   gap: 10px;
   margin: 0 12px 12px;
   padding: 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   border: 0;
   background: var(--surface);
 }
@@ -3963,7 +3963,7 @@ button.mp-reset-btn:enabled:active {
   width: 16px;
   height: 16px;
   object-fit: contain;
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
   display: block;
 }
 .cd-opt-icon.is-pixel {
@@ -3998,7 +3998,7 @@ button.mp-reset-btn:enabled:active {
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--divider);
   background: var(--control);
   gap: 2px;
@@ -4009,7 +4009,7 @@ button.cd-source-btn {
   min-height: 26px;
   height: 26px;
   padding: 0 9px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -4045,7 +4045,7 @@ button.cd-mini-btn {
   min-height: 30px;
   height: 30px;
   padding: 0 10px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-size: 12px;
   font-weight: 650;
   white-space: nowrap;
@@ -4098,7 +4098,7 @@ button.cd-install-loader-btn {
   min-height: 32px;
   height: 32px;
   padding: 0 14px;
-  border-radius: 5px;
+  border-radius: var(--radius-md);
   font-size: 12.5px;
   font-weight: 700;
   white-space: nowrap;
@@ -4146,7 +4146,7 @@ button.cd-install-loader-btn.primary:enabled:active {
   align-items: center;
   height: 19px;
   padding: 0 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
   font-size: 10.5px;
   font-weight: 700;
@@ -4160,7 +4160,7 @@ button.cd-install-loader-btn.primary:enabled:active {
   gap: 4px;
   height: 19px;
   padding: 0 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   border: 1px solid var(--divider);
   font-size: 10.5px;
   font-weight: 700;
@@ -4208,7 +4208,7 @@ button.cd-install-loader-btn.primary:enabled:active {
 }
 .cd-dep-picker {
   padding: 6px 8px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--divider);
   background: color-mix(in srgb, var(--surface) 78%, transparent);
 }
@@ -4229,7 +4229,7 @@ button.cd-install-loader-btn.primary:enabled:active {
   gap: 10px;
   margin-bottom: 12px;
   padding: 10px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   border: 1px solid var(--divider);
   background: var(--control);
 }
@@ -4272,7 +4272,7 @@ button.cd-install-loader-btn.primary:enabled:active {
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid transparent;
   background: var(--control);
   box-shadow: var(--control-shadow);
@@ -4287,7 +4287,7 @@ button.cd-install-loader-btn.primary:enabled:active {
 .catalogue-thumb.cd-dep-thumb {
   width: 48px;
   height: 48px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   flex: none;
 }
 .catalogue-thumb.cd-dep-thumb > svg {
@@ -4337,7 +4337,7 @@ button.cd-install-loader-btn.primary:enabled:active {
   justify-content: space-between;
   gap: 12px;
   padding: 8px 11px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid transparent;
   background: var(--control);
   box-shadow: var(--control-shadow);
@@ -4363,7 +4363,7 @@ button.cd-install-loader-btn.primary:enabled:active {
   align-items: center;
   height: 19px;
   padding: 0 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   font-size: 10.5px;
   font-weight: 700;
   line-height: 1;
@@ -4433,7 +4433,7 @@ button.cd-dl-btn {
   min-height: 30px;
   height: 30px;
   padding: 0 12px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-size: 12px;
   font-weight: 750;
   white-space: nowrap;
@@ -4501,7 +4501,7 @@ button.cd-dl-btn.primary:enabled:active {
   height: 19px;
   max-width: none;
   padding: 0 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   border: 1px solid var(--divider);
   background: var(--control);
   color: var(--ink-soft, var(--ink));
@@ -4512,22 +4512,22 @@ button.cd-dl-btn.primary:enabled:active {
   white-space: nowrap;
 }
 .library-art {
-  border-radius: 12.5%;
+  border-radius: var(--radius-icon);
   border: 1px solid var(--divider);
 }
 .tile-icon {
-  border-radius: 12.5%;
+  border-radius: var(--radius-icon);
   border: 1px solid var(--divider);
 }
 .download-thumb {
-  border-radius: 12.5%;
+  border-radius: var(--radius-icon);
   border: 0;
 }
 .catalogue-thumb {
   width: 64px;
   height: 64px;
   border: 0;
-  border-radius: 12.5%;
+  border-radius: var(--radius-icon);
 }
 .catalogue-thumb > img {
   border-radius: inherit;
@@ -4552,7 +4552,7 @@ button.cd-dl-btn.primary:enabled:active {
   position: relative;
 }
 .instance-select {
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
 }
 .instance-select[aria-pressed="true"] {
@@ -4601,7 +4601,7 @@ button.cd-dl-btn.primary:enabled:active {
 }
 .mod-library-controls button,
 .mod-library-filters button {
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 .mod-library-title > span,
 .mod-library-meta {
@@ -4622,16 +4622,16 @@ button.cd-dl-btn.primary:enabled:active {
   background: var(--hover);
 }
 .mod-library-row input[type="checkbox"].mod-select-checkbox {
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
 }
 .mod-library-row input[type="checkbox"].mod-enable-switch {
   margin: 0;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
 }
 
 /* Public Servers Page */
 .public-server-results > li {
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   transition: background-color 160ms ease;
 }
 .public-server-results > li + li {
@@ -4643,7 +4643,7 @@ button.cd-dl-btn.primary:enabled:active {
 .public-server-row {
   grid-template-columns: 64px minmax(0, 1fr) auto;
   gap: 14px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .public-server-row[aria-expanded="true"] .public-server-chevron {
   color: var(--ink);
@@ -4651,7 +4651,7 @@ button.cd-dl-btn.primary:enabled:active {
 .public-server-icon {
   width: 64px;
   height: 64px;
-  border-radius: 12.5%;
+  border-radius: var(--radius-icon);
   border: 1px solid var(--divider);
 }
 .public-server-icon img {
@@ -4670,7 +4670,7 @@ button.cd-dl-btn.primary:enabled:active {
   gap: 12px;
   margin: 0 12px 14px;
   padding: 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--divider);
   background: var(--surface);
 }
@@ -4682,7 +4682,7 @@ button.cd-dl-btn.primary:enabled:active {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   border: 1px solid var(--divider);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--control);
   overflow: hidden;
 }
@@ -4737,7 +4737,7 @@ button.cd-dl-btn.primary:enabled:active {
   height: 18px;
   flex: none;
   object-fit: contain;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   display: block;
 }
 .ps-spec-img.is-pixel {
@@ -4754,7 +4754,7 @@ button.cd-dl-btn.primary:enabled:active {
   min-height: 0;
   height: 20px;
   padding: 0 7px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   border: 1px solid var(--divider);
   background: var(--surface);
   color: var(--muted);
@@ -4827,7 +4827,7 @@ button.cd-dl-btn.primary:enabled:active {
 
 /* News Full Page */
 .news-article .news-cover {
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--divider);
 }
 .news-meta {
@@ -4837,7 +4837,7 @@ button.cd-dl-btn.primary:enabled:active {
 
 /* Settings Toolbox Tiles & Pills */
 .pill {
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
   font-family: var(--font-mono);
   font-weight: 700;
   font-size: 11px;
@@ -4854,7 +4854,7 @@ button.cd-dl-btn.primary:enabled:active {
   background: var(--cta-bg);
   color: var(--cta-ink);
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   min-height: 28px;
   padding: 0 10px;
   font-size: 12px;
@@ -4869,7 +4869,7 @@ button.cd-dl-btn.primary:enabled:active {
   flex: none;
 }
 button.tile {
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   border: 1px solid var(--divider);
   background: var(--card);
   box-shadow: var(--card-specular), var(--shadow);
@@ -4884,7 +4884,7 @@ button.tile:hover {
 .tile .tile-icon {
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   background: color-mix(in srgb, var(--accent) 10%, var(--surface));
   color: var(--accent-text);
   border: 0;
@@ -4918,7 +4918,7 @@ button.tile:hover {
   min-width: 0;
   min-height: 36px;
   padding: 0 12px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--line);
   background: var(--control);
   color: var(--ink);
@@ -4931,7 +4931,7 @@ button.tile:hover {
   width: 13px;
   height: 13px;
   margin: 0;
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
   flex: none;
   background: var(--sample);
   border: 1px solid rgba(0, 0, 0, 0.18);
@@ -5037,7 +5037,7 @@ button.tile:hover {
   min-height: 0;
   inline-size: 30px;
   block-size: 30px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   box-shadow: none;
   transform: translateY(-50%);
   transition: transform 120ms var(--ease-out), background-color 120ms ease, color 120ms ease, border-color 120ms ease;
@@ -5068,7 +5068,7 @@ button.tile:hover {
   }
 }
 .skin-viewport {
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line);
   background:
     linear-gradient(to right, rgba(255, 255, 255, 0.22) 1px, transparent 1px),
@@ -5093,7 +5093,7 @@ button.tile:hover {
   width: 44%;
   height: 18px;
   transform: translateX(-50%);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: radial-gradient(ellipse at center, rgba(15, 23, 42, 0.22) 0%, transparent 72%);
   pointer-events: none;
   z-index: 0;
@@ -5130,7 +5130,7 @@ button.tile:hover {
   min-height: 28px;
   height: 28px;
   padding: 0 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
@@ -5149,7 +5149,7 @@ button.skin-rotate-btn.is-active:hover {
   filter: brightness(1.06);
 }
 .skin-grid .skin-tile {
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--divider);
   background: var(--surface);
 }
@@ -5166,21 +5166,21 @@ button.skin-rotate-btn.is-active:hover {
   border: 1px solid var(--divider);
 }
 .skin-online-grid .skin-tile-image {
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   border: 1px solid var(--divider);
 }
 .skin-pagination-info {
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--line);
   font-family: var(--font-mono);
   font-weight: 700;
 }
 .skin-page-picker {
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line);
 }
 .skin-page-numbers button {
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   font-family: var(--font-mono);
 }
 .skin-page-numbers [aria-current="page"] {
@@ -5281,7 +5281,7 @@ dialog.skin-preview-dialog > .skin-studio > .skin-preview-header h2::before {
 .account-panel.card,
 .skin-page-picker {
   background: var(--modal-bg);
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   border: 1px solid var(--line);
   box-shadow: 0 20px 48px rgba(0, 0, 0, 0.22);
   backdrop-filter: none;
@@ -5294,7 +5294,7 @@ dialog.skin-preview-dialog > .skin-studio > .skin-preview-header h2::before {
 dialog {
   padding: 0;
   background: var(--modal-bg);
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   border: 1px solid var(--divider);
   box-shadow: var(--card-specular), 0 24px 56px rgba(15, 23, 42, 0.22);
   backdrop-filter: none;
@@ -5352,7 +5352,7 @@ dialog {
   display: grid;
   gap: 12px;
   padding: 13px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   background: var(--surface);
   border: 0;
 }
@@ -5387,7 +5387,7 @@ dialog.install-dir-dialog {
   min-width: 0;
   cursor: pointer;
   border: 1.5px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: var(--control);
   transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
 }
@@ -5471,7 +5471,7 @@ dialog.install-dir-dialog {
   align-items: center;
   min-height: 22px;
   padding: 1px 9px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: 11.5px;
   font-weight: 650;
   white-space: nowrap;
@@ -5521,7 +5521,7 @@ dialog.install-dir-dialog {
   min-width: 0;
   cursor: pointer;
   border: 1.5px dashed var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -5560,7 +5560,7 @@ dialog.project-dialog form.stack {
   flex: none;
   width: 50px;
   height: 50px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line);
   background: var(--control);
   overflow: hidden;
@@ -5622,7 +5622,7 @@ dialog.project-dialog form.stack {
   min-height: 0;
   height: 22px;
   padding: 0 8px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   border: 1px solid color-mix(in srgb, var(--accent) 48%, var(--divider));
   background: color-mix(in srgb, var(--accent) 12%, var(--control));
   color: var(--ink);
@@ -5649,7 +5649,7 @@ dialog.project-dialog form.stack {
   font-size: 10.5px;
   font-weight: 700;
   padding: 2px 7px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   background: var(--control);
   border: 1px solid var(--divider);
   color: var(--muted);
@@ -5695,7 +5695,7 @@ dialog.project-dialog form.stack {
   font-size: 10.5px;
   font-weight: 700;
   padding: 1px 6px;
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
   background: var(--control);
   border: 1px solid var(--divider);
   color: var(--muted);
@@ -5729,7 +5729,7 @@ dialog.project-dialog form.stack {
 .pd-spec-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--divider);
   background: var(--surface);
   overflow: hidden;
@@ -5792,7 +5792,7 @@ dialog button.primary:not(.danger, .stop-game):enabled:active {
 .header-download-panel {
   --task-popover-fit: min(var(--task-popover-width, 324px), calc(100% - 24px));
   background: var(--modal-bg);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   border: 1px solid var(--divider);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.16);
   transform: translateY(-6px) scale(0.975);
@@ -5828,7 +5828,7 @@ dialog button.primary:not(.danger, .stop-game):enabled:active {
   align-items: center;
   height: 20px;
   padding: 0 7px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   background: var(--accent-wash);
   color: var(--accent-text);
   font-size: 11px;
@@ -5862,7 +5862,7 @@ button.header-task-bulk-btn {
   height: 26px;
   min-height: 26px;
   padding: 0 9px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 0;
   background: var(--control);
   color: var(--ink);
@@ -5902,7 +5902,7 @@ button.header-task-bulk-btn:hover {
 .header-task-empty-icon {
   width: 34px;
   height: 34px;
-  border-radius: 12.5%;
+  border-radius: var(--radius-icon);
   display: grid;
   place-items: center;
   background: var(--control);
@@ -5954,7 +5954,7 @@ button.header-task-bulk-btn:hover {
 }
 .header-download-panel .header-task {
   padding: 11px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   background: var(--control);
   border: 1px solid var(--divider);
   transition: border-color 160ms ease, background-color 160ms ease;
@@ -5975,7 +5975,7 @@ button.header-task-bulk-btn:hover {
 .header-download-panel .header-task-icon {
   width: 36px;
   height: 36px;
-  border-radius: 12.5%;
+  border-radius: var(--radius-icon);
   background: var(--surface);
   border: 1px solid var(--divider);
   color: var(--muted);
@@ -6011,7 +6011,7 @@ button.header-task-bulk-btn:hover {
   width: 28px;
   height: 28px;
   min-height: 28px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   color: var(--muted);
   transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 120ms ease;
@@ -6040,14 +6040,14 @@ button.header-task-bulk-btn:hover {
   position: relative;
   height: 4px;
   margin: 10px 0 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--ink) 9%, transparent);
   overflow: hidden;
 }
 .ht-bar-fill {
   position: relative;
   height: 100%;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--accent);
   transition: width 360ms var(--ease-out), background-color 220ms ease;
   overflow: hidden;
@@ -6118,7 +6118,7 @@ button.header-task-bulk-btn:hover {
   min-height: 28px;
   height: 28px;
   padding: 0 11px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: 12px;
   box-shadow: none;
 }
@@ -6146,7 +6146,7 @@ button.header-task-all-btn {
   min-height: 32px;
   padding: 0 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--control);
   color: var(--muted);
   font-size: 12px;
@@ -6212,7 +6212,7 @@ button.header-task-all-btn:hover svg {
   align-items: center;
   height: 22px;
   padding: 0 8px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   background: var(--accent-wash);
   color: var(--accent-text);
   font-size: 11.5px;
@@ -6238,7 +6238,7 @@ button.tasks-toolbar-btn {
   height: 32px;
   min-height: 32px;
   padding: 0 13px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--line);
   background: var(--control);
   color: var(--ink);
@@ -6283,7 +6283,7 @@ button.tasks-toolbar-btn:enabled:hover {
 }
 .tasks-nav {
   padding: 8px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -6298,7 +6298,7 @@ button.tasks-nav-item {
   height: 36px;
   min-height: 36px;
   padding: 0 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
@@ -6328,7 +6328,7 @@ button.tasks-nav-item.is-warn {
 
 .tasks-telemetry {
   padding: 14px 16px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -6379,7 +6379,7 @@ button.tasks-nav-item.is-warn {
 }
 .dt-card {
   padding: 14px 16px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: var(--card);
   border: 1px solid var(--divider);
   transition: border-color 160ms ease, background-color 160ms ease, box-shadow 180ms ease;
@@ -6400,7 +6400,7 @@ button.tasks-nav-item.is-warn {
 .dt-card-icon {
   width: 42px;
   height: 42px;
-  border-radius: 12.5%;
+  border-radius: var(--radius-icon);
   flex: none;
   display: grid;
   place-items: center;
@@ -6464,7 +6464,7 @@ button.dt-card-name:hover {
   align-items: center;
   height: 20px;
   padding: 0 7px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   font-size: 11px;
   font-weight: 700;
   background: var(--control);
@@ -6504,7 +6504,7 @@ button.dt-icon-btn {
   height: 30px;
   min-height: 30px;
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
@@ -6575,7 +6575,7 @@ button.dt-icon-btn:enabled:active {
   min-height: 30px;
   height: 30px;
   padding: 0 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: 12px;
   box-shadow: none;
 }
@@ -6587,7 +6587,7 @@ button.dt-icon-btn:enabled:active {
 
 .dt-empty {
   padding: 44px 24px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -6598,7 +6598,7 @@ button.dt-icon-btn:enabled:active {
 .dt-empty-icon {
   width: 48px;
   height: 48px;
-  border-radius: 12.5%;
+  border-radius: var(--radius-icon);
   display: grid;
   place-items: center;
   background: var(--control);
@@ -6647,7 +6647,7 @@ button.dt-icon-btn:enabled:active {
 
 .app-toast {
   background: var(--modal-bg);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
 }
@@ -6704,7 +6704,7 @@ button.header-update-pill {
   height: 28px;
   min-height: 28px;
   padding: 0 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--divider);
   background: var(--control);
   color: var(--ink);
@@ -6832,14 +6832,14 @@ button.header-update-pill[data-state="downloaded"] .header-upd-ver {
   overflow: hidden;
   width: 46px;
   height: 4px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--ink) 12%, transparent);
   flex: none;
 }
 .header-upd-track-fill {
   position: absolute;
   inset: 0 auto 0 0;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: var(--accent);
   overflow: hidden;
   transition: width 240ms var(--ease-out);
@@ -6870,7 +6870,7 @@ button.header-update-pill[data-state="downloaded"] .header-upd-ver {
   color: var(--ink);
   background: var(--modal-bg);
   border: 1px solid var(--line);
-  border-radius: 13px;
+  border-radius: var(--radius-card);
   box-shadow: 0 18px 44px -10px rgba(15, 23, 42, 0.2), 0 2px 6px rgba(15, 23, 42, 0.06);
   opacity: 0;
   transform: translateY(-7px) scale(0.965);
@@ -6929,7 +6929,7 @@ button.header-update-pill[data-state="downloaded"] .header-upd-ver {
   font-size: 11px;
   font-weight: 750;
   padding: 2px 7px;
-  border-radius: 5px;
+  border-radius: var(--radius-badge);
   background: var(--accent-wash);
   color: var(--accent-text);
   flex: none;
@@ -6947,7 +6947,7 @@ button.header-update-pill[data-state="downloaded"] .header-upd-ver {
   overflow-y: auto;
   scrollbar-width: thin;
   padding: 9px 11px;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   background: var(--surface);
   display: grid;
   gap: 4px;
@@ -6966,7 +6966,7 @@ button.header-update-pill[data-state="downloaded"] .header-upd-ver {
 }
 .header-upd-pop-bar {
   height: 6px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: var(--surface);
   overflow: hidden;
 }
@@ -6974,7 +6974,7 @@ button.header-update-pill[data-state="downloaded"] .header-upd-ver {
   position: relative;
   display: block;
   height: 100%;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: var(--accent);
   overflow: hidden;
   transition: width 260ms var(--ease-out), background-color 240ms ease;
@@ -7079,7 +7079,7 @@ button.header-upd-pop-sec {
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--control);
   border: 1px solid var(--divider);
   min-height: 44px;
@@ -7142,15 +7142,15 @@ dialog::backdrop {
 }
 .pack-item,
 pre {
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--divider);
 }
 .pack-drop {
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 2px dashed var(--accent);
 }
 #back-to-top {
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   z-index: 5;
 }
 
@@ -7264,7 +7264,7 @@ pre {
   justify-content: space-between;
   gap: 8px;
   padding: 9px 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
 }
 .se-topbar-left,
 .se-topbar-right,
@@ -7296,7 +7296,7 @@ pre {
   padding: 0 11px;
   font-size: 12px;
   font-weight: 600;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   white-space: nowrap;
 }
 .se-xs-btn {
@@ -7308,7 +7308,7 @@ pre {
   padding: 0 8px;
   font-size: 11.5px;
   font-weight: 600;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   white-space: nowrap;
 }
 /* Neutral Monochrome Studio Selection State (keeps painted skin colors as visual focus) */
@@ -7342,7 +7342,7 @@ pre {
   padding: 0 28px 0 10px;
   font-size: 12px;
   font-weight: 600;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background-color: var(--surface);
   border-color: var(--divider);
   box-shadow: none;
@@ -7353,7 +7353,7 @@ pre {
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 0;
   background: var(--surface);
 }
@@ -7370,7 +7370,7 @@ pre {
   padding: 0 10px;
   font-size: 12px;
   font-weight: 650;
-  border-radius: 6px;
+  border-radius: calc(var(--radius-md) - 3px);
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -7404,7 +7404,7 @@ pre {
 }
 .se-dock {
   padding: 7px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -7422,7 +7422,7 @@ pre {
   min-height: 42px;
   height: 42px;
   padding: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
@@ -7456,11 +7456,11 @@ pre {
 .se-size-dot {
   display: block;
   background: currentColor;
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
 }
 .se-center {
   padding: 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -7490,7 +7490,7 @@ pre {
   height: var(--se-stage-h) !important;
   margin-top: 0 !important;
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   border: 1px solid var(--divider);
 }
 .se-gl-wrap::after {
@@ -7521,7 +7521,7 @@ pre {
   z-index: 2;
   padding: 12px 16px;
   background: var(--card);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--line);
 }
 .se-hud-top {
@@ -7536,7 +7536,7 @@ pre {
 }
 .se-badge {
   padding: 4px 9px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   font-size: 11px;
   font-weight: 700;
   background: rgba(255, 255, 255, 0.82);
@@ -7561,7 +7561,7 @@ pre {
   bottom: 10px;
   z-index: 2;
   padding: 4px 10px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   font-size: 11px;
   font-family: var(--font-mono);
   font-weight: 500;
@@ -7586,7 +7586,7 @@ pre {
   flex-direction: column;
   gap: 8px;
   padding: 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   border: 1px solid var(--divider);
   background: var(--surface);
   height: var(--se-stage-h);
@@ -7635,7 +7635,7 @@ pre {
   padding: 0 5px;
   font-size: 11px;
   font-weight: 650;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: var(--control);
   color: var(--muted);
@@ -7657,7 +7657,7 @@ pre {
   min-height: 0;
   width: 100%;
   container-type: size;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--divider);
   overflow: hidden;
   display: grid;
@@ -7695,7 +7695,7 @@ pre {
 /* Right Inspector */
 .se-inspector {
   padding: 11px 13px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   display: flex;
   flex-direction: column;
   gap: 9px;
@@ -7731,7 +7731,7 @@ pre {
   align-items: center;
   gap: 8px;
   padding: 4px;
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   border: 1px solid var(--divider);
   background: var(--surface);
   transition: border-color 140ms ease;
@@ -7743,7 +7743,7 @@ pre {
   position: relative;
   width: 28px;
   height: 28px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   border: 1px solid rgba(15, 23, 42, 0.16);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
   cursor: pointer;
@@ -7775,7 +7775,7 @@ pre {
   height: 28px !important;
   padding: 0 6px !important;
   border: 0 !important;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent !important;
   font-size: 12.5px !important;
   font-weight: 650;
@@ -7795,7 +7795,7 @@ pre {
   aspect-ratio: 1 / 1;
   min-height: 0 !important;
   padding: 0 !important;
-  border-radius: 7px !important;
+  border-radius: var(--radius-sm) !important;
   border: 1px solid rgba(15, 23, 42, 0.12) !important;
   cursor: pointer;
   transition: transform 130ms var(--ease-out), box-shadow 150ms ease, border-radius 130ms ease;
@@ -7813,7 +7813,7 @@ pre {
 }
 .se-swatch.is-active {
   border-color: transparent !important;
-  border-radius: 8px !important;
+  border-radius: var(--radius-md) !important;
   box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.9), 0 0 0 1.5px var(--ink);
   transform: scale(1.04);
   z-index: 1;
@@ -7826,7 +7826,7 @@ pre {
   margin: auto;
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: #ffffff;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
   pointer-events: none;
@@ -7845,10 +7845,10 @@ pre {
   padding-top: 2px;
 }
 .se-recent-grid .se-swatch.is-recent {
-  border-radius: 999px !important;
+  border-radius: var(--radius-pill) !important;
 }
 .se-recent-grid .se-swatch.is-recent.is-active {
-  border-radius: 999px !important;
+  border-radius: var(--radius-pill) !important;
 }
 .se-mini-label {
   font-size: 11px;
@@ -7879,7 +7879,7 @@ pre {
   padding: 0 7px;
   font-size: 11.5px;
   font-weight: 600;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   color: var(--muted);
 }
 .se-parts-row {
@@ -7941,7 +7941,7 @@ pre {
   min-height: 32px !important;
   height: 32px !important;
   padding: 0 9px !important;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--surface);
   border-color: var(--divider);
   font-size: 12.5px;
@@ -7950,7 +7950,7 @@ pre {
   width: 100%;
   min-height: 36px;
   height: 36px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   font-size: 13px;
 }
 
@@ -8290,7 +8290,7 @@ pre {
 .boot-logo-glow {
   position: absolute;
   inset: -18px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: radial-gradient(circle, color-mix(in srgb, var(--accent) 32%, transparent) 0%, transparent 70%);
   opacity: 0;
   transform: scale(0.6);
@@ -8407,7 +8407,7 @@ pre {
   background: color-mix(in srgb, var(--card) 90%, transparent);
   backdrop-filter: blur(20px);
   border: 1px solid var(--divider);
-  border-radius: 22px;
+  border-radius: var(--radius-card);
   padding: 26px 28px 22px;
   box-shadow: var(--card-specular), 0 24px 64px -20px rgba(0, 0, 0, 0.24);
   display: flex;
@@ -8448,7 +8448,7 @@ pre {
 .ob-step-bar {
   flex: 1;
   height: 4px;
-  border-radius: 2px;
+  border-radius: var(--radius-tag);
   background: color-mix(in srgb, var(--ink) 10%, transparent);
   transition: background-color 220ms ease;
 }
@@ -8500,7 +8500,7 @@ pre {
 .ob-theme-card {
   border: 1.5px solid var(--line);
   background: var(--surface);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   padding: 9px;
   min-height: 0;
   cursor: pointer;
@@ -8521,7 +8521,7 @@ pre {
 }
 .ob-theme-mini {
   height: 36px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   padding: 5px;
   display: flex;
   flex-direction: column;
@@ -8537,14 +8537,14 @@ pre {
 .ob-mini-bar {
   width: 52%;
   height: 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   background: currentColor;
   opacity: 0.22;
 }
 .ob-mini-pill {
   width: 28%;
   height: 7px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   background: var(--accent);
 }
 .ob-theme-card > span {
@@ -8566,7 +8566,7 @@ pre {
   gap: 6px;
   min-height: 0;
   padding: 6px 12px 6px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1.5px solid var(--line);
   background: var(--surface);
   color: var(--ink);
@@ -8586,7 +8586,7 @@ pre {
 .ob-accent-dot {
   width: 14px;
   height: 14px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   display: inline-block;
   flex: none;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
@@ -8613,7 +8613,7 @@ pre {
 .ob-nav-card {
   border: 1.5px solid var(--line);
   background: var(--surface);
-  border-radius: 14px;
+  border-radius: var(--radius-sub);
   padding: 16px 14px;
   min-height: 0;
   cursor: pointer;
@@ -8634,7 +8634,7 @@ pre {
 .ob-nav-wire {
   width: 42px;
   height: 30px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line);
   background: var(--bg);
   position: relative;
@@ -8647,7 +8647,7 @@ pre {
   transform: translateX(-50%);
   width: 22px;
   height: 4px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: var(--accent);
 }
 .ob-nav-wire.is-top::after { top: 5px; }
@@ -8675,7 +8675,7 @@ pre {
   font-size: 12.5px;
   font-weight: 650;
   padding: 8px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
   cursor: pointer;
   transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease, transform 140ms ease;
 }
@@ -8708,7 +8708,7 @@ pre {
   height: 60px;
   border: 1.5px solid var(--line);
   background: var(--surface);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   padding: 10px 12px;
   cursor: pointer;
   transition: border-color 140ms ease, background-color 140ms ease;
@@ -8751,7 +8751,7 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   font-size: 12.5px;
   font-weight: 650;
   padding: 7px 11px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   cursor: pointer;
   transition: color 140ms ease, background-color 140ms ease;
 }
@@ -8764,5 +8764,5 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   padding: 0 20px;
   font-size: 13px;
   font-weight: 800;
-  border-radius: 10px;
+  border-radius: var(--radius-sub);
 }

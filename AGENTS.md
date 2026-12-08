@@ -20,17 +20,25 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、圆角、�
 
 ---
 
-## 二、圆角规范（严格分级，禁止随意编造数值）
+## 二、圆角规范（同心圆角分级 + Token 唯一真源）
 
-| 元素类型 | 标准圆角 | 说明与示例 |
+- **总原则**：**纵向嵌套按同心公式分级，横向同类元件绝对一致**。所有圆角必须引用 `style.css` `:root` 中定义的 `--radius-*` 变量，**禁止散写 `5px` / `7px` / `9px` / `11px` / `13px` / `14px` / `22px` 等魔数**。
+- **同心圆角公式**：`R_外 = R_内 + padding`（反推 `R_内 = calc(R_外 - padding)`）。
+  - 例：外槽 `padding: 3px; border-radius: var(--radius-md)`（`8px`）→ 内层选中项必须为 `calc(var(--radius-md) - 3px)`（`5px`）。
+  - 例：外槽 `padding: 4px; border-radius: var(--radius-sub)`（`10px`）→ 内层选中项必须为 `calc(var(--radius-sub) - 4px)`（`6px`）。
+  - 例：浮动下拉菜单 `padding: 6px; border-radius: var(--radius-card)`（`12px`）→ 菜单项必须为 `var(--radius-sm)`（`6px`）。
+
+| CSS Token | 数值 | 适用角色与示例 |
 | --- | --- | --- |
-| 主卡片 / 弹窗 | `12px` | `.card`、`.okx-home .home-modpacks`、`.home-servers` |
-| 卡片内子项 / 列表行 | `10px` | `button.home-modpack`、`.catalogue-item`、`.home-server-row` |
-| 标准按钮 / 输入框 / 下拉框 | `8px` | `button.primary`、`button.secondary`、`input`、`select` |
-| 小图标按钮 / 返回键 / 窗控 | `4px`–`6px` | `.home-server-icon-button` (`6px`)、`button.back-button` (`4px`)、`.window-control` (`4px`) |
-| **方形业务图标（强制统一）** | **`12.5%`** | 整合包、服务器、实例主卡、顶栏切换图标、下载页缩略图（`64px` 下即 `8px`），内部 `<img>` 必须带 `border-radius: inherit` |
-| **标签 / 徽章（强制统一）** | **`2px`–`3px`** | 版本号标签 (`2px`)、加载器/类别/前置状态标签 (`3px`)；**禁止把信息标签画成 `999px` 大胶囊** |
-| 顶栏胶囊 / 圆形实例切换器 | `999px` | 仅限 `.header-download-pill`、`.home-instance-option` 等既定胶囊控件 |
+| `--radius-card` | `12px` | 主卡片、弹窗 `dialog`、浮层面板（`.card`、`.home-servers`、`.header-upd-pop`、`select::picker`） |
+| `--radius-sub` | `10px` | 卡片内嵌套子块 / 列表行（`button.home-modpack`、`.home-server-row`、`.home-coop-box`、`.mp-steps`） |
+| `--radius-md` | `8px` | 标准按钮、输入框、下拉框、分段槽外框（`button.primary`、`button.secondary`、`input`、`.home-side-tabs`、`.mp-seg-tabs`） |
+| `--radius-sm` | `6px` | 小图标按钮、紧凑操作键、下拉选项、色块（`.home-server-icon-button`、`button.dt-icon-btn`、`select option`） |
+| `--radius-xs` | `4px` | 极小功能键与微元素（`button.back-button`、`.window-control`） |
+| **`--radius-badge`** | **`3px`** | **状态语义徽章、前置状态、成员芯片**（`.cd-type-badge`、`.dt-status-badge`、`.tasks-status-pill`、`.tc-member-chip`） |
+| **`--radius-tag`** | **`2px`** | **核心版本号标签、次级属性标签**（`.home-server-version`、`.pill`、`.mp-engine-tag`） |
+| **`--radius-icon`** | **`12.5%`** | **所有方形业务图标（强制比例统一）**：整合包、服务器、实例主卡、顶栏切换图标、下载缩略图、任务图标；内部 `<img>` 必带 `border-radius: inherit` |
+| `--radius-pill` | `999px` | 仅限真正胶囊控件、圆点、细进度条、底部悬浮导航（**严禁**用于矩形信息标签或工具栏按钮） |
 
 ---
 
