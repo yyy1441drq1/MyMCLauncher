@@ -28,19 +28,19 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
 
 ---
 
-## 二、圆角规范（同心圆角分级 + Token 唯一真源）
+## 二、圆角规范（阶梯降一档嵌套 + Token 唯一真源）
 
-- **总原则**：**纵向嵌套按同心公式分级，横向同类元件绝对一致**。所有圆角必须引用 `style.css` `:root` 中定义的 `--radius-*` 变量，**禁止散写 `5px` / `7px` / `9px` / `11px` / `13px` / `14px` / `22px` 等魔数**。
-- **同心圆角公式**：`R_外 = R_内 + padding`（反推 `R_内 = calc(R_外 - padding)`）。
-  - 例：外槽 `padding: 3px; border-radius: var(--radius-md)`（`8px`）→ 内层选中项必须为 `calc(var(--radius-md) - 3px)`（`5px`）。
-  - 例：外槽 `padding: 4px; border-radius: var(--radius-sub)`（`10px`）→ 内层选中项必须为 `calc(var(--radius-sub) - 4px)`（`6px`）。
-  - 例：浮动下拉菜单 `padding: 6px; border-radius: var(--radius-card)`（`12px`）→ 菜单项必须为 `var(--radius-sm)`（`6px`）。
+- **总原则**：**纵向嵌套按 Token 阶梯降一档（外大内小，差 2px），横向同类元件绝对一致**。所有圆角必须引用 `style.css` `:root` 中定义的 `--radius-*` 变量，**禁止散写 `5px` / `7px` / `9px` / `11px` / `13px` / `14px` / `22px` 等魔数**。
+- **大厂光学同心规则（拒绝机械硬减）**：嵌套圆角以「视觉饱满 + 角部贴合」为先，按 Token 阶梯自然降一档（差 2px），不强行用 `R_外 - padding` 把小控件削尖：
+  - 主卡片 `var(--radius-card)`（`12px`）→ 卡片内子块 / 分段槽外框 `var(--radius-sub)`（`10px`）→ 标准按钮 / 输入框 / 分段槽内浮块 `var(--radius-md)`（`8px`）→ 小图标键 / 下拉选项 `var(--radius-sm)`（`6px`）。
+  - 例：**所有水平分段槽统一采用方案 1**：外槽 `padding: 3px; border-radius: var(--radius-sub)`（`10px`）+ 内浮块 `border-radius: var(--radius-md)`（`8px`），内块与全站标准按钮曲率完全一致。
+  - 例：浮动下拉菜单 `padding: 6px; border-radius: var(--radius-card)`（`12px`）→ 菜单选项 `var(--radius-sm)`（`6px`）。
 
 | CSS Token | 数值 | 适用角色与示例 |
 | --- | --- | --- |
 | `--radius-card` | `12px` | 主卡片、弹窗 `dialog`、浮层面板（`.card`、`.home-servers`、`.header-upd-pop`、`select::picker`） |
-| `--radius-sub` | `10px` | 卡片内嵌套子块 / 列表行（`button.home-modpack`、`.home-server-row`、`.home-coop-box`、`.mp-steps`） |
-| `--radius-md` | `8px` | 标准按钮、输入框、下拉框、分段槽外框（`button.primary`、`button.secondary`、`input`、`.home-side-tabs`、`.mp-seg-tabs`） |
+| `--radius-sub` | `10px` | 卡片内嵌套子块 / 列表行 / **分段槽外框**（`button.home-modpack`、`.home-server-row`、`.home-side-tabs`、`.mp-seg-tabs`） |
+| `--radius-md` | `8px` | 标准按钮、输入框、下拉框、**分段槽内浮块**（`button.primary`、`button.secondary`、`input`、分段槽 `::before` 滑块） |
 | `--radius-sm` | `6px` | 小图标按钮、紧凑操作键、下拉选项、色块（`.home-server-icon-button`、`button.dt-icon-btn`、`select option`） |
 | `--radius-xs` | `4px` | 极小功能键与微元素（`button.back-button`、`.window-control`） |
 | **`--radius-badge`** | **`3px`** | **状态语义徽章、前置状态、成员芯片**（`.cd-type-badge`、`.dt-status-badge`、`.tasks-status-pill`、`.tc-member-chip`） |
@@ -57,12 +57,12 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
   - 紧凑行内按钮 / 分段 Tab：`26px`–`30px`
   - 工具栏按钮 / 侧栏输入框：`32px`–`36px`
   - 标准主 CTA / 表单输入框：`38px`–`44px`
-- **字号与字重阶梯**：
-  - 页面主标题 `h1`：`22px`–`24px`，`font-weight: 800`–`850`，`letter-spacing: -0.025em`
-  - 卡片标题 `h2`：`15px`–`16px`，`font-weight: 800`
-  - 子区块标题 `h3` / 列表主名：`13px`–`14px`，`font-weight: 700`–`750`
-  - 正文与说明：`12.5px`–`13.5px`（辅助说明用 `--muted`）
-  - 微型标签与元数据：`10.5px`–`11.5px`，`font-weight: 700`–`800`
+- **字号、字重与行高阶梯**：
+  - 页面主标题 `h1`：`22px`–`24px`，`font-weight: 800`–`850`，`line-height: 1.2`，`letter-spacing: -0.025em`
+  - 卡片标题 `h2`：`15px`–`16px`，`font-weight: 800`，`line-height: 1.3`
+  - 子区块标题 `h3` / 列表主名：`13px`–`14px`，`font-weight: 700`–`750`，`line-height: 1.3`
+  - 正文与说明：`12.5px`–`13.5px`，`line-height: 1.45`–`1.5`（辅助说明用 `--muted`）
+  - 微型标签与元数据：`10.5px`–`11.5px`，`font-weight: 700`–`800`，`line-height: 1`–`1.2`
 - **动态数字强制等宽**：所有进度百分比、下载速度、在线人数、端口、联机码、计时与版本号必须启用 `font-variant-numeric: tabular-nums`（编码/地址另加 `.mono` / `var(--font-mono)`），防止实时刷新时左右抖动。
 - **单行截断防爆框**：卡片内动态名称（实例名、服务器名、联机码、文件路径）必须加 `min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;`，并补齐完整 `title` 提示。
 
@@ -85,9 +85,9 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
    - 仅用于「删除 / 结束游戏 / 关闭房间 / 断开连接」，使用 `--error` 语义色（轻底无描边）；不可逆破坏操作需二次确认。
 5. **双入口 / 多模式切换 — 统一滑动分段槽（Segmented Control，全站唯一样式 + 统一弹簧滑块动画）**
    - 所有水平分段切换必须接入 [frontend/segmented-tabs.ts](frontend/segmented-tabs.ts) 与 `glass.css` 统一选择器列表（禁止私自写独立分段样式或静态切换）。
-   - 外槽：`background: var(--surface); border: 0; padding: 3px; border-radius: var(--radius-md);`（大号四段槽用 `padding: 4px; border-radius: var(--radius-sub);`）。
-   - 滑动浮块（`::before`）：统一 `--seg-active` 实体浮块 + 细腻阴影 + `var(--dur-panel) var(--spring)` 弹簧滑动（自动测量激活项精确坐标与宽度，在 `prefers-reduced-motion: reduce` 下关闭过渡）。
-   - 按钮项：`background: transparent; color: var(--muted); border-radius: calc(R_外 - padding);`，**悬浮时仅文字平滑变为 `--ink`（无背景灰块或强调色块）**；激活态字重 `750`、`color: var(--ink)`，严禁涂成大块高饱和 `--sel-bg` 或纯黑 `--cta-bg`。
+   - 外槽：`background: var(--surface); border: 0; padding: 3px; border-radius: var(--radius-sub);`（`10px`）。
+   - 滑动浮块（`::before`）：统一 `--seg-active` 实体浮块 + `border-radius: var(--radius-md)`（`8px`）+ 细腻阴影 + `var(--dur-panel) var(--spring)` 弹簧滑动（自动测量激活项精确坐标与宽度，在 `prefers-reduced-motion: reduce` 下关闭过渡）。
+   - 按钮项：`background: transparent; color: var(--muted); border-radius: var(--radius-md);`，**悬浮时仅文字平滑变为 `--ink`（无背景灰块或强调色块）**；激活态字重 `750`、`color: var(--ink)`，严禁涂成大块高饱和 `--sel-bg` 或纯黑 `--cta-bg`。
 
 ---
 
@@ -134,8 +134,9 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
    | `--dur-panel` | `240ms` | 浮层与弹窗弹出/收起、下拉菜单展开、手风琴抽屉展开 |
    | `--dur-slow` | `360ms` | 导航弹簧指示条、页面级路由切换、进度条平滑推进 |
 
-3. **GPU 合成性能铁律**：
+3. **GPU 合成性能与可中断性铁律**：
    - 位移与缩放动画**只允许**驱动 `transform`（`translate` / `scale` / `rotate`）与 `opacity`，禁止动画化 `top / left / margin / padding / width / height` 触发高频重排（手风琴展开统一采用 `grid-template-rows` + `opacity`）。
+   - **可中断性（Interruptibility）**：状态切换动画必须使用 CSS Transition / 可中断弹簧驱动，用户连续快速点击 Tab 或按钮时必须立即平滑转向，严禁队列堆积或卡死等待。
    - 浮层与弹窗必须从触发源方向自然弹出（设置 `transform-origin` + `opacity` + 轻微 `translateY` / `scale(0.97→1)`）。
 4. **克制原则与动效禁区**：
    - 桌面工具交互节奏必须轻快干脆，**常规 UI 过渡严禁超过 `400ms`**。

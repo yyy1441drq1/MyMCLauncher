@@ -893,7 +893,7 @@ button.home-mode-btn {
   min-height: 26px;
   height: 26px;
   padding: 0 10px;
-  border-radius: calc(var(--radius-md) - 3px);
+  border-radius: var(--radius-md);
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -1035,7 +1035,7 @@ button.account-line-tab {
   padding: 0 12px;
   margin-bottom: 0;
   border: 0;
-  border-radius: calc(var(--radius-md) - 3px);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted);
   font-size: 12px;
@@ -1421,7 +1421,7 @@ button.home-side-tab {
   min-height: 26px;
   padding: 0 10px;
   border: 0;
-  border-radius: calc(var(--radius-md) - 3px);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted);
   font-size: 12px;
@@ -1746,7 +1746,7 @@ button.mp-seg-tab {
   min-height: 36px;
   padding: 0 10px;
   border: 0;
-  border-radius: calc(var(--radius-md) - 3px);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted);
   font-size: 13px;
@@ -3301,7 +3301,7 @@ progress.task-meter::-webkit-progress-value,
   min-width: 0;
   min-height: 30px;
   padding: 4px 6px;
-  border-radius: calc(var(--radius-sub) - 4px);
+  border-radius: var(--radius-md);
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -3626,7 +3626,7 @@ button.mp-platform-btn {
   min-height: 26px;
   height: 26px;
   padding: 0 10px;
-  border-radius: calc(var(--radius-md) - 3px);
+  border-radius: var(--radius-md);
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -3905,7 +3905,7 @@ button.cd-source-btn {
   min-height: 26px;
   height: 26px;
   padding: 0 10px;
-  border-radius: calc(var(--radius-md) - 3px);
+  border-radius: var(--radius-md);
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -7252,7 +7252,7 @@ pre {
   padding: 0 10px;
   font-size: 12px;
   font-weight: 700;
-  border-radius: calc(var(--radius-md) - 3px);
+  border-radius: var(--radius-md);
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -8649,7 +8649,7 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   isolation: isolate;
   background: var(--surface);
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sub);
   padding: 3px;
   gap: 2px;
 }
@@ -8659,9 +8659,9 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   flex-wrap: nowrap;
 }
 .version-filter-tabs {
-  padding: 4px;
+  padding: 3px;
   border-radius: var(--radius-sub);
-  gap: 4px;
+  gap: 3px;
 }
 :is(
   .home-mode-switch,
@@ -8683,7 +8683,7 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   width: var(--seg-w, 0px);
   height: var(--seg-h, 0px);
   transform: translate3d(var(--seg-x, 0px), var(--seg-y, 0px), 0);
-  border-radius: calc(var(--radius-md) - 3px);
+  border-radius: var(--radius-md);
   background: var(--seg-active);
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
   pointer-events: none;
@@ -8691,7 +8691,7 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   opacity: 0;
 }
 .version-filter-tabs::before {
-  border-radius: calc(var(--radius-sub) - 4px);
+  border-radius: var(--radius-md);
 }
 :root[data-theme="dark"] :is(
   .home-mode-switch,
@@ -8775,7 +8775,7 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   position: relative;
   z-index: 1;
   border: 0;
-  border-radius: calc(var(--radius-md) - 3px);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted);
   font-weight: 700;
@@ -8785,7 +8785,7 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   transition: color var(--dur-fast) var(--ease-out);
 }
 .version-filter-tabs > button {
-  border-radius: calc(var(--radius-sub) - 4px);
+  border-radius: var(--radius-md);
 }
 :is(.mod-library-filters, .news-mode-switch) > button {
   min-height: 28px;
