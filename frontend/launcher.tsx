@@ -678,8 +678,20 @@ function waitForInstanceReturn(button: HTMLButtonElement) {
   })
 }
 
+let pageScrollIdleTimer: ReturnType<typeof setTimeout> | undefined
+
+function markPageScrolling() {
+  document.documentElement.toggleAttribute('data-page-at-top', page.scrollTop <= 0.5)
+  document.documentElement.setAttribute('data-page-scrolling', '')
+  clearTimeout(pageScrollIdleTimer)
+  pageScrollIdleTimer = setTimeout(() => {
+    document.documentElement.removeAttribute('data-page-scrolling')
+  }, 600)
+}
+
 function updateBackToTop() {
   document.documentElement.toggleAttribute('data-page-scrolled', page.scrollTop > 4)
+  document.documentElement.toggleAttribute('data-page-at-top', page.scrollTop <= 0.5)
   const suppressed = ui.route === 'download-auto' || ui.route.startsWith('settings-')
   const visible = !suppressed && page.scrollTop > 120
   if (!visible && document.activeElement === backToTop) page.focus({ preventScroll: true })
@@ -3706,6 +3718,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (event.target instanceof HTMLElement) watchArtwork(event.target)
   })
   page.addEventListener('scroll', updateBackToTop, { capture: true, passive: true })
+  page.addEventListener('scroll', markPageScrolling, { passive: true })
   page.addEventListener('scroll', scheduleCatalogueWindow, { passive: true })
   page.addEventListener(
     'wheel',
