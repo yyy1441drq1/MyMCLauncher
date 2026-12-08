@@ -11,15 +11,18 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
 ## 一、设计语言总纲：Clean Flat Pixel（扁平几何微像素）
 
 - **视觉定位**：极致利落的扁平几何 + 微像素硬朗秩序感（Porcelain 浅瓷白 / Obsidian 曜石黑），强调色高对比点缀，**克制留白、层次分明、拒绝廉价渐变与浮夸特效**。
-- **表面深度层级（Surface Elevation）**：靠明度差与 1px 细边框建立秩序，严禁在同一卡片内乱叠重阴影：
-  1. `--bg`：页面最底层画布
-  2. `--card`：主内容卡片 / 弹窗（`1px solid var(--divider)` + `--card-specular` + `--shadow`）
-  3. `--control`：卡片内操作容器、输入框、次操作按钮（`1px solid var(--line)` 或 `--divider`）
-  4. `--surface`：凹陷底槽（分段槽外框、标签底、只读预览区）
-- **单一 Token 真源**：所有颜色、阴影、边框必须复用 `style.css` 与 `glass.css` 中已定义的 CSS 变量：
-  - 表面与文字：`--bg`、`--card`、`--control`、`--surface`、`--hover`、`--selection`、`--ink`、`--muted`、`--dim`
-  - 边框与投影：`--line`、`--line-strong`、`--divider`、`--card-specular`、`--control-shadow`、`--shadow`、`--nav-shadow`
-  - 主题强调色：`--accent`、`--accent-text`、`--accent-wash`、`--sel-bg`、`--sel-ink`、`--sel-border`、`--cta-bg`、`--cta-ink`、`--cta-hover`
+- **零描边、零分割线铁律（Zero Strokes & Zero Dividers）**：
+  - **禁止使用任何装饰性边框描边（`border: 1px solid ...`）与分割线（`border-top / border-bottom / border-left`）**。
+  - 界面层次完全依靠 **表面色阶差（Tonal Layering）+ 柔和环境投影（`--shadow`）+ 留白间距（`gap`）** 建立：
+    1. `--bg`：页面最底层画布
+    2. `--card`：主内容卡片 / 弹窗（无描边，仅靠 `--card-specular` + `--shadow` 自然浮起）
+    3. `--surface` / `--control`：卡片内嵌子块、输入框、次按钮、分段槽底、底部入口条、标签底（无描边，靠浅灰/深曜石色阶与 `--card` 清晰分层）
+    4. `--seg-active`：分段槽内浮起选中块（浅色纯白 / 深色提亮曜石 + 细腻浮起阴影）
+  - 仅在键盘聚焦 `:focus-visible` 时允许使用柔和聚焦环（`outline` / `box-shadow`），常态一律零描边。
+- **单一 Token 真源**：所有颜色、阴影必须复用 `style.css` 与 `glass.css` 中已定义的 CSS 变量：
+  - 表面与文字：`--bg`、`--card`、`--control`、`--surface`、`--seg-active`、`--hover`、`--selection`、`--ink`、`--muted`、`--dim`
+  - 投影：`--card-specular`、`--shadow`、`--nav-shadow`
+  - 主题强调色：`--accent`、`--accent-text`、`--accent-wash`、`--sel-bg`、`--sel-ink`、`--cta-bg`、`--cta-ink`、`--cta-hover`
   - 语义色：`--online`（在线绿 / 成功）、`--error`（危险红 / 错误）
 - **严禁写死明暗色值**：禁止在通用组件中写死 `#fff` / `#000` / `rgba(0,0,0,...)` 而忽略 `:root[data-theme="dark"]` 适配；所有新组件必须同时在**浅色 + 深色 + 荧光橙/蓝/绿/粉/自定义强调色**下清晰可读。
 
@@ -74,27 +77,27 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
    - 交互：悬停 `translate(-1px, -1px)` 投影 `4px`；按下 `translate(2px, 2px)` 投影 `1px`。
    - **节制原则**：每张卡片或弹窗最多 **1 个** 主 CTA；**禁止**用整块高饱和 `--sel-bg` 大色块按钮盖在普通白色卡片顶部与下方版本号标签抢色。
 2. **次操作 — `button.secondary`**
-   - 样式：`--control` 底 + `1px solid var(--line)` + `--control-shadow`，`border-radius: var(--radius-md)`，`font-weight: 600`。
-   - 浅色模式悬停遵守既有规则（墨黑反色 / 边框加深，不刺眼）。
+   - 样式：`--control` 纯色块底 + **无描边（`border: 0`）** + `border-radius: var(--radius-md)`，`font-weight: 600`。
+   - 悬停靠色阶加深（浅色 `--selection` / 深色 `--selection`），不画边框线。
 3. **轻操作 / 图标键 — `button.ghost`**
-   - 样式：透明底 + `--muted` 字，悬停变 `--ink` 并显现轻底色；小图标键圆角统一 `var(--radius-sm)`；列表项里的辅助操作（如服务器行 `⋯`）优先平时弱化、悬停/聚焦显现，减少视觉噪音。
+   - 样式：透明底无描边 + `--muted` 字，悬停变 `--ink` 并显现轻底色；小图标键圆角统一 `var(--radius-sm)`；列表项里的辅助操作（如服务器行 `⋯`）优先平时弱化、悬停/聚焦显现，减少视觉噪音。
 4. **危险操作 — `button.danger` / `button.primary.stop-game`**
-   - 仅用于「删除 / 结束游戏 / 关闭房间 / 断开连接」，使用 `--error` 语义色；不可逆破坏操作需二次确认。
+   - 仅用于「删除 / 结束游戏 / 关闭房间 / 断开连接」，使用 `--error` 语义色（轻底无描边）；不可逆破坏操作需二次确认。
 5. **双入口 / 多模式切换 — 统一分段槽（Segmented Control，全站唯一样式）**
-   - 外槽：`background: var(--surface); border: 1px solid var(--divider); padding: 3px; border-radius: var(--radius-md);`（大号四段槽可用 `padding: 4px; border-radius: var(--radius-sub);`）。
+   - 外槽：`background: var(--surface); border: 0; padding: 3px; border-radius: var(--radius-md);`（大号四段槽可用 `padding: 4px; border-radius: var(--radius-sub);`）。
    - 未选中项：`background: transparent; color: var(--muted); border-radius: calc(R_外 - padding);`，**悬浮时仅文字平滑变为 `--ink`（`background: transparent`），严禁弹出灰块或强调色块**。
-   - 选中项：**统一 `--card` 实体浮块 + `--ink` 字 + 细腻浮起阴影**（浅色 `0 1px 3px rgba(15, 23, 42, 0.08)`，深色 `0 1px 4px rgba(0, 0, 0, 0.42)`），悬浮保持稳定不跳色；**严禁**把选中项涂成大块高饱和 `--sel-bg` 粉/青或纯黑 `--cta-bg`。
+   - 选中项：**统一 `--seg-active` 实体浮块 + `--ink` 字 + 细腻浮起阴影**（浅色 `0 1px 3px rgba(15, 23, 42, 0.08)`，深色 `0 1px 4px rgba(0, 0, 0, 0.42)`），无描边，悬浮保持稳定不跳色；**严禁**把选中项涂成大块高饱和 `--sel-bg` 或纯黑 `--cta-bg`。
 
 ---
 
 ## 五、标签与徽章规范（Tags & Badges）
 
 1. **核心版本号标签**（主卡版本、首页服务器分组版本）：
-   - 统一 `background: var(--sel-bg); color: var(--sel-ink); border: 1px solid var(--sel-border); border-radius: var(--radius-tag); font-family: var(--font-mono); font-weight: 800;`
+   - 统一 `background: var(--sel-bg); color: var(--sel-ink); border: 0; border-radius: var(--radius-tag); font-family: var(--font-mono); font-weight: 800;`
 2. **次级属性标签**（加载器、Java 版本、分类、引擎版本标签）：
-   - 统一 `background: var(--surface); color: var(--muted); border: 1px solid var(--divider); border-radius: var(--radius-tag); font-family: var(--font-mono); font-weight: 600;`
+   - 统一 `background: var(--surface); color: var(--muted); border: 0; border-radius: var(--radius-tag); font-family: var(--font-mono); font-weight: 600;`
 3. **状态语义徽章**（正式版 / 测试版 / 下载状态 / 联机成员 / 已安装依赖）：
-   - 统一 `border-radius: var(--radius-badge); height: 19px–22px; padding: 0 7px; font-size: 10.5px–11.5px; font-weight: 700;`（复用 `.cd-type-badge` / `.dt-status-badge` 体系）。
+   - 统一 `border: 0; border-radius: var(--radius-badge); height: 19px–22px; padding: 0 7px; font-size: 10.5px–11.5px; font-weight: 700;`（复用 `.cd-type-badge` / `.dt-status-badge` 体系）。
 
 ---
 
@@ -173,7 +176,7 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
 3. **文案去工程化、去冗余括号**：
    - 禁止在卡片标题里堆叠技术括号，例如将 `跨网开房（陶瓦联机）` 写成简洁标题 **`作为房主创建跨网房间`** + 顶部独立的状态/引擎徽章。
    - 首页主卡底部 Mod 数量统一格式为 **`X / Y 个 Mod 已启用`**（不再按是否全启用拆成两种文案）。
-4. **滚动条统一细弱化（含 WebView2 适配）**：所有局部滚动容器必须同时配置 `scrollbar-width: thin` 与 WebKit 规则（`::-webkit-scrollbar` 宽 `5px`、透明轨道、`::-webkit-scrollbar-button { display: none; }`、柔和悬停滑块），杜绝 Windows 下出现粗灰带箭头的原生滚动条。
+4. **滚动条统一细弱化（WebView2 避坑）**：在 Chromium 121+ / Windows WebView2 中设置 `scrollbar-width: thin` 会屏蔽 `::-webkit-scrollbar` 并导致原生上下箭头重现；因此除明确隐藏滚动条的 `scrollbar-width: none` 外，**禁止写 `scrollbar-width: thin`**，统一使用全局 `::-webkit-scrollbar`（宽 `5px`、透明轨道、`::-webkit-scrollbar-button { display: none; }`、柔和悬停滑块）。
 
 ---
 
@@ -181,8 +184,8 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
 
 - **技术栈**：纯 Tauri v2 + Rust + Vue 3 + TypeScript（旧 Electron 架构已彻底移除）。
 - **前端提交前自检清单**：
-  1. 是否全部使用 `--radius-*` / 颜色 / 时长 Token，无新增魔数圆角或硬编码明暗色值？
-  2. 是否在浅色、深色及多种强调色下均清晰可读、无抢色？
+  1. 是否严格遵守**零描边、零分割线**原则，且全部使用 `--radius-*` / 颜色 / 时长 Token？
+  2. 是否在浅色、深色及多种强调色下均清晰可读、色阶分明、无抢色？
   3. 图标是否来自 `PxIcon` / `icons.ts`（`square`/`miter` 笔触）且未误改既有导航图标？
   4. 新增动效是否只用 `--ease-out` / `--spring`、只动画合成属性，且在 `prefers-reduced-motion: reduce` 下正确降级？
   5. 动态数字是否启用 `tabular-nums`，长文本是否做了省略号截断？
