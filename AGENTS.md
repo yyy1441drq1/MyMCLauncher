@@ -21,7 +21,7 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
   - 仅在键盘聚焦 `:focus-visible` 时允许使用柔和聚焦环（`outline` / `box-shadow`），常态一律零描边。
 - **单一 Token 真源**：所有颜色、阴影必须复用 `style.css` 与 `glass.css` 中已定义的 CSS 变量：
   - 表面与文字：`--bg`、`--card`、`--control`、`--surface`、`--seg-active`、`--hover`、`--selection`、`--ink`、`--muted`、`--dim`
-  - 投影：`--card-specular`、`--shadow`、`--nav-shadow`
+  - 投影：`--card-specular`、`--shadow`、`--focus-lift`、`--nav-shadow`
   - 主题强调色：`--accent`、`--accent-text`、`--accent-wash`、`--sel-bg`、`--sel-ink`、`--cta-bg`、`--cta-ink`、`--cta-hover`
   - 语义色：`--online`（在线绿 / 成功）、`--error`（危险红 / 错误）
 - **严禁写死明暗色值**：禁止在通用组件中写死 `#fff` / `#000` / `rgba(0,0,0,...)` 而忽略 `:root[data-theme="dark"]` 适配；所有新组件必须同时在**浅色 + 深色 + 荧光橙/蓝/绿/粉/自定义强调色**下清晰可读。
@@ -152,13 +152,14 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
 
 1. **交互五态与全站悬浮效果矩阵（Hover Matrix）**：所有可点击元素必须明确定义 `default` / `:hover` / `:active` / `:focus-visible`（清晰聚焦环 `--neutral-focus`）/ `:disabled`（降透明、禁用悬停位移与阴影），且同类控件悬浮效果全站唯一：
 
-   | 控件类型 | `:hover` 统一规则 | `:active` 统一规则 |
+   | 控件类型 | `:hover` 统一规则 | `:active` / 聚焦统一规则 |
    | --- | --- | --- |
    | 主 CTA（`button.primary`） | `translate(-1px, -1px)` + 硬像素阴影增至 `4px` | `translate(2px, 2px)` + 阴影收至 `1px` |
-   | 次按钮（`button.secondary`） | 浅色走 `--light-hover-bg` / 深色走 `--hover` + 边框微深 | 轻微按压回馈（不跳饱和色） |
+   | 次按钮（`button.secondary`） | 浅色走 `--light-hover-bg` / 深色走 `--hover`（零描边） | 轻微按压回馈（不跳饱和色） |
    | 轻按钮 / 图标键（`button.ghost`） | 透明 → `--hover` 轻底 + 文字 `--muted → --ink`（危险键走 `--error` 12% 轻红底） | `scale(0.94)` 轻按回弹 |
-   | 分段槽（未选中项 / 选中项） | 未选项**仅文字 `--muted → --ink`（无背景块）**；选中项保持 `--card` 稳定不变色 | 立即切换浮块 |
-   | 可点击列表行 / 卡片 | 轻底 `--hover` 或边框微亮，按需显现行内次级图标（如 `⋯`） | 无夸张位移 |
+   | 分段槽（未选中项 / 选中项） | 未选项**仅文字 `--muted → --ink`（无背景块）**；选中项保持 `--seg-active` 稳定不变色 | 立即切换弹簧滑块 |
+   | **输入框 / 下拉框（方案 C）** | 凹槽底色 `--control → --selection`（零描边，严禁用 `background` 简写覆盖竖标） | **浮起至 `--seg-active` + `--focus-lift` 柔和投影 + 左侧 `3px × 16px` 强调色像素竖标弹簧展开 + 文字轻移至 `16px`**（与全站 `h1` 左侧竖标同源） |
+   | 可点击列表行 / 卡片 | 轻底 `--hover` 或背景微提亮，按需显现行内次级图标（如 `⋯`） | 无夸张位移 |
 2. **四大界面状态统一**：
    - **加载态（Loading）**：统一使用 `<PixelLoader />` 或 `pixelLoader()`，禁止另造旋转圆圈 spinner。
    - **空状态（Empty）**：居中图标框（`border-radius: var(--radius-icon)`）+ 简明标题 + 一行引导说明 + 最多 1 个操作按钮。

@@ -108,33 +108,57 @@ main {
   transform: scale(0.95);
 }
 
-/* Refined Controls & Inputs — Borderless Tonal Surface + Soft Focus Ring */
-input:not([type="checkbox"], [type="range"]),
+/* Refined Controls & Inputs — Scheme C: Elevated Lift + Left Accent Pixel Pillar */
+input:not([type="checkbox"], [type="range"], [type="color"]),
 select,
 textarea {
   min-height: 38px;
   border-radius: var(--radius-md);
   border: 0;
-  background: var(--control);
+  background-color: var(--control);
+  background-image: linear-gradient(var(--accent), var(--accent));
+  background-repeat: no-repeat;
+  background-position: 6px center;
+  background-size: 3px 0px;
+  caret-color: var(--accent);
   box-shadow: none;
-  transition: box-shadow var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    background-size var(--dur-panel) var(--spring),
+    padding-inline-start var(--dur-base) var(--spring),
+    box-shadow var(--dur-base) var(--ease-out);
 }
-:is(input:not([type="checkbox"], [type="range"]), textarea):hover:not(:focus):not(:disabled) {
-  background: var(--selection);
+textarea {
+  background-position: 6px 11px;
+}
+:is(input:not([type="checkbox"], [type="range"], [type="color"]), textarea):hover:not(:focus):not(:disabled) {
+  background-color: var(--selection);
 }
 select:enabled:not(:open) {
   border: 0;
   box-shadow: none;
 }
 select:enabled:not(:open):hover {
-  background: var(--selection);
+  background-color: var(--selection);
   box-shadow: none;
 }
-:is(input:not([type="checkbox"], [type="range"]), textarea):focus,
+:is(input:not([type="checkbox"], [type="range"], [type="color"]), textarea):focus,
 select:open,
 select:focus-visible {
-  background: var(--card);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  background-color: var(--seg-active);
+  background-size: 3px 16px;
+  padding-inline-start: 16px;
+  box-shadow: var(--focus-lift);
+}
+select:open::picker-icon {
+  color: var(--ink);
+}
+@media (prefers-reduced-motion: reduce) {
+  input:not([type="checkbox"], [type="range"], [type="color"]),
+  select,
+  textarea {
+    transition: background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+  }
 }
 input[type="range"] { accent-color: var(--accent); }
 input[type="checkbox"] { accent-color: var(--accent); }
@@ -1143,22 +1167,23 @@ button.account-bar-plus:hover {
   min-height: 26px;
   padding: 0 6px;
   margin-left: -6px;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--radius-sm);
-  background: transparent;
+  background-color: transparent;
   color: var(--ink);
   font-size: 15.5px;
   font-weight: 700;
   line-height: 24px;
   text-align: start;
-  transition: background-color 140ms ease, border-color 140ms ease;
 }
 .account-hero .offline-name:hover {
-  background: var(--hover);
+  background-color: var(--hover);
 }
 .account-hero .offline-name:focus {
-  background: var(--control);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  background-color: var(--seg-active);
+  background-size: 3px 14px;
+  padding-inline-start: 14px;
+  box-shadow: var(--focus-lift);
 }
 .account-hero-meta {
   display: flex;
@@ -1589,6 +1614,10 @@ button.home-coop-full-btn {
   padding: 0 9px;
   font-size: 12px;
 }
+.home-coop-input:focus {
+  padding-inline-start: 15px;
+  background-size: 3px 14px;
+}
 button.home-coop-join-btn {
   flex: none;
   min-height: 34px;
@@ -1884,7 +1913,7 @@ button.mp-seg-tab::after { display: none; }
   font-size: 14px;
   font-weight: 800;
   letter-spacing: 0.04em;
-  background: var(--card);
+  background-color: var(--card);
 }
 .mp-members {
   display: flex;
@@ -1922,6 +1951,9 @@ button.mp-seg-tab::after { display: none; }
   font-size: 14px;
   font-weight: 700;
   letter-spacing: 0.03em;
+}
+.mp-room-input:focus {
+  padding-inline-start: 18px;
 }
 button.mp-paste-btn {
   --button-hover-fill: transparent;
