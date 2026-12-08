@@ -111,9 +111,9 @@ const play = 'M6 4 L20 12 L6 20 Z'
           <path d="M12 4 V14.5 M7 10 L12 15 L17 10 M4 16.5 V20 H20 V16.5"/>
         </template>
         <template v-else-if="route === 'settings-launch'">
-          <path d="M4 7 H10 M16 7 H20 M4 17 H8 M14 17 H20"/>
-          <rect x="10" y="4" width="6" height="6"/>
-          <rect x="8" y="14" width="6" height="6"/>
+          <path stroke-width="1.9" stroke-linecap="round" d="M3.5 8 H12.8 M18.6 8 H20.5 M3.5 16 H5.4 M11.2 16 H20.5"/>
+          <circle cx="15.7" cy="8" r="2.7" stroke-width="1.9"/>
+          <circle cx="8.3" cy="16" r="2.7" stroke-width="1.9"/>
         </template>
         <template v-else>
           <path
@@ -129,10 +129,10 @@ const play = 'M6 4 L20 12 L6 20 Z'
         <path v-else-if="route === 'download-auto'"
           d="M10.2 3 H13.8 V9.5 H18.5 L12 16.5 L5.5 9.5 H10.2 Z M3 15.5 H5.4 V18.6 H18.6 V15.5 H21 V21 H3 Z"/>
         <template v-else-if="route === 'settings-launch'">
-          <rect x="3" y="6" width="18" height="2"/>
-          <rect x="3" y="16" width="18" height="2"/>
-          <rect x="9.5" y="3.5" width="7" height="7"/>
-          <rect x="7.5" y="13.5" width="7" height="7"/>
+          <rect x="3" y="7" width="18" height="2" rx="1"/>
+          <rect x="3" y="15" width="18" height="2" rx="1"/>
+          <circle cx="15.7" cy="8" r="3.4"/>
+          <circle cx="8.3" cy="16" r="3.4"/>
         </template>
         <path v-else
           d="M8.8 3.8a3.2 3 0 0 0 6.4 0h4.5a1.5 1.5 0 0 1 1.5 1.5v4.6a1.5 1.5 0 0 1-1.5 1.5h-2.2v7.5a1.5 1.5 0 0 1-1.5 1.5H8a1.5 1.5 0 0 1-1.5-1.5v-7.5H4.3a1.5 1.5 0 0 1-1.5-1.5V5.3a1.5 1.5 0 0 1 1.5-1.5h4.5Z"/>
