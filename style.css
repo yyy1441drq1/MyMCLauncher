@@ -1240,11 +1240,11 @@ button.home-server-join { flex: none; min-height: 25px; padding: 1px 6px; font-s
 .main-nav .tab[aria-current="page"] { background: transparent; }
 .main-nav .nav-indicator {
   position: absolute; inset: var(--nav-block-padding) auto var(--nav-block-padding) 0; width: 0; border-radius: var(--radius-pill);
-  background: var(--accent-wash); pointer-events: none;
+  background: var(--accent-wash); pointer-events: none; transform-origin: center center; will-change: transform;
 }
 @media (prefers-reduced-motion: no-preference) {
   .main-nav .nav-indicator.ready {
-    transition: transform 360ms var(--spring), width 360ms var(--spring);
+    transition: opacity 160ms ease;
   }
 }
 #back-to-top {

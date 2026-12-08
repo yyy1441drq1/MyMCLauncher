@@ -2284,6 +2284,7 @@ button.home-server-join:enabled:active {
   backdrop-filter: blur(12px);
   box-shadow: var(--nav-shadow);
   color: var(--muted);
+  overflow: hidden;
 }
 .glass-surface { display: none; }
 .main-nav.glass .nav-indicator {
@@ -2293,7 +2294,7 @@ button.home-server-join:enabled:active {
   background: var(--cta-bg);
   box-shadow: 2px 2px 0 0 var(--accent);
   transform-origin: center center;
-  will-change: translate, scale;
+  will-change: transform;
   opacity: 1;
   transition: opacity 160ms ease;
 }
@@ -2647,6 +2648,7 @@ button.home-server-join:enabled:active {
   backdrop-filter: none;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
   pointer-events: auto;
+  overflow: hidden;
   -webkit-app-region: no-drag;
 }
 :root[data-nav="top"] .header-nav-slot .main-nav.glass .nav-indicator {
@@ -2656,6 +2658,8 @@ button.home-server-join:enabled:active {
   background: var(--sel-bg);
   border: 0;
   box-shadow: none;
+  transform-origin: center center;
+  will-change: transform;
   opacity: 1;
   transition: opacity 160ms ease;
 }
