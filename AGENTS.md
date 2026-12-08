@@ -40,9 +40,9 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
 | --- | --- | --- |
 | `--radius-card` | `12px` | 主卡片、弹窗 `dialog`、浮层面板（`.card`、`.home-servers`、`.header-upd-pop`、`select::picker`） |
 | `--radius-sub` | `10px` | 卡片内嵌套子块 / 列表行 / **分段槽外框**（`button.home-modpack`、`.home-server-row`、`.home-side-tabs`、`.mp-seg-tabs`） |
-| `--radius-md` | `8px` | 标准按钮、输入框、下拉框、**分段槽内浮块**（`button.primary`、`button.secondary`、`input`、分段槽 `::before` 滑块） |
-| `--radius-sm` | `6px` | 小图标按钮、紧凑操作键、下拉选项、色块（`.home-server-icon-button`、`button.dt-icon-btn`、`select option`） |
-| `--radius-xs` | `4px` | 极小功能键与微元素（`button.back-button`、`.window-control`） |
+| `--radius-md` | `8px` | 所有标准按钮（`>=36px`，含首页主卡「启动游戏」与设置键、返回键）、输入框、下拉框、**分段槽内浮块** |
+| `--radius-sm` | `6px` | 紧凑操作键与小图标按钮（`26px–34px`）、下拉选项、色块（`.home-server-icon-button`、`button.dt-icon-btn`、`select option`） |
+| `--radius-xs` | `4px` | 仅限窗口控制键（`.window-control`）与极微元素，**禁止用于常规业务按钮** |
 | **`--radius-badge`** | **`3px`** | **状态语义徽章、前置状态、成员芯片**（`.cd-type-badge`、`.dt-status-badge`、`.tasks-status-pill`、`.tc-member-chip`） |
 | **`--radius-tag`** | **`2px`** | **核心版本号标签、次级属性标签**（`.home-server-version`、`.pill`、`.mp-engine-tag`） |
 | **`--radius-icon`** | **`12.5%`** | **所有方形业务图标（强制比例统一）**：整合包、服务器、实例主卡、顶栏切换图标、下载缩略图、任务图标；内部 `<img>` 必带 `border-radius: inherit` |
