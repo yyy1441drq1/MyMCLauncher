@@ -95,10 +95,10 @@ async function openExternal(url: string) {
       <button type="button" class="ghost" data-route="news">全部新闻</button>
     </div>
     <div v-else class="news-toolbar">
-      <div class="row" role="group" aria-label="新闻分类">
-        <button type="button" :class="current === 'community' ? 'primary' : 'ghost'" :aria-pressed="current === 'community'"
+      <div class="news-mode-switch" role="group" aria-label="新闻分类">
+        <button type="button" class="news-mode-btn" :aria-pressed="current === 'community'"
           @click="current = 'community'">社区动态</button>
-        <button type="button" :class="current === 'game' ? 'primary' : 'ghost'" :aria-pressed="current === 'game'"
+        <button type="button" class="news-mode-btn" :aria-pressed="current === 'game'"
           @click="current = 'game'">游戏更新</button>
       </div>
       <button type="button" class="secondary" :disabled="refreshing" @click="refresh(true)">

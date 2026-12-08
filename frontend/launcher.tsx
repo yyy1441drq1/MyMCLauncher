@@ -37,6 +37,7 @@ import { bindHeroGlass, bindNavigationGlass } from './glass'
 import { createDotMatrix } from './dot-matrix'
 import { attachTickerSprings } from './ticker-spring'
 import { createBootExperience } from './boot-onboarding'
+import { startSegmentedControls, syncAllSegmentedControls } from './segmented-tabs'
 import {
   account,
   accountAvatar,
@@ -766,6 +767,7 @@ function render({
   watchCatalogue(catalogue)
   updateBackToTop()
   renderTasksBadge()
+  syncAllSegmentedControls()
 }
 
 function setElementLoading(el: HTMLElement, label = '加载中', small = true) {
@@ -3742,6 +3744,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (scroller && step) scroller.scrollBy({ left: step, behavior: reducedMotion.matches ? 'auto' : 'smooth' })
   })
   new ResizeObserver(scheduleCatalogueWindow).observe(page)
+  startSegmentedControls()
   document.addEventListener(
     'error',
     (event) => {

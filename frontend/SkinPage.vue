@@ -669,7 +669,7 @@ onBeforeUnmount(() => {
                   <PxIcon name="search" />
                 </button>
               </form>
-              <div v-if="provider === 'little'" class="skin-sort tabs" role="group" aria-label="皮肤排序">
+              <div v-if="provider === 'little'" class="skin-sort" role="group" aria-label="皮肤排序">
                 <button v-for="choice in skinSortOptions" :key="choice.value" type="button" class="tab"
                   :class="{ active: skinSort === choice.value }" :aria-pressed="skinSort === choice.value"
                   @click="setSkinSort(choice.value)">{{ choice.label }}</button>

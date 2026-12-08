@@ -973,7 +973,6 @@ function viewAccountPanel(inline = false) {
       ) : null}
       <div class="account-card-bar">
         <div class="account-line-tabs" data-mode={mode || 'microsoft'} role="group" aria-label="账号类型">
-          <span class="account-mode-thumb" aria-hidden="true" />
           {[
             ['microsoft', '正版'],
             ['offline', '离线'],

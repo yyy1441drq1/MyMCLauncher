@@ -83,10 +83,11 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
    - 样式：透明底无描边 + `--muted` 字，悬停变 `--ink` 并显现轻底色；小图标键圆角统一 `var(--radius-sm)`；列表项里的辅助操作（如服务器行 `⋯`）优先平时弱化、悬停/聚焦显现，减少视觉噪音。
 4. **危险操作 — `button.danger` / `button.primary.stop-game`**
    - 仅用于「删除 / 结束游戏 / 关闭房间 / 断开连接」，使用 `--error` 语义色（轻底无描边）；不可逆破坏操作需二次确认。
-5. **双入口 / 多模式切换 — 统一分段槽（Segmented Control，全站唯一样式）**
-   - 外槽：`background: var(--surface); border: 0; padding: 3px; border-radius: var(--radius-md);`（大号四段槽可用 `padding: 4px; border-radius: var(--radius-sub);`）。
-   - 未选中项：`background: transparent; color: var(--muted); border-radius: calc(R_外 - padding);`，**悬浮时仅文字平滑变为 `--ink`（`background: transparent`），严禁弹出灰块或强调色块**。
-   - 选中项：**统一 `--seg-active` 实体浮块 + `--ink` 字 + 细腻浮起阴影**（浅色 `0 1px 3px rgba(15, 23, 42, 0.08)`，深色 `0 1px 4px rgba(0, 0, 0, 0.42)`），无描边，悬浮保持稳定不跳色；**严禁**把选中项涂成大块高饱和 `--sel-bg` 或纯黑 `--cta-bg`。
+5. **双入口 / 多模式切换 — 统一滑动分段槽（Segmented Control，全站唯一样式 + 统一弹簧滑块动画）**
+   - 所有水平分段切换必须接入 [frontend/segmented-tabs.ts](frontend/segmented-tabs.ts) 与 `glass.css` 统一选择器列表（禁止私自写独立分段样式或静态切换）。
+   - 外槽：`background: var(--surface); border: 0; padding: 3px; border-radius: var(--radius-md);`（大号四段槽用 `padding: 4px; border-radius: var(--radius-sub);`）。
+   - 滑动浮块（`::before`）：统一 `--seg-active` 实体浮块 + 细腻阴影 + `var(--dur-panel) var(--spring)` 弹簧滑动（自动测量激活项精确坐标与宽度，在 `prefers-reduced-motion: reduce` 下关闭过渡）。
+   - 按钮项：`background: transparent; color: var(--muted); border-radius: calc(R_外 - padding);`，**悬浮时仅文字平滑变为 `--ink`（无背景灰块或强调色块）**；激活态字重 `750`、`color: var(--ink)`，严禁涂成大块高饱和 `--sel-bg` 或纯黑 `--cta-bg`。
 
 ---
 
