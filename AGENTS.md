@@ -8,7 +8,7 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、圆角、�
 
 ---
 
-## 一、设计语言总纲：OKX × McLaren Clean Flat Pixel
+## 一、设计语言总纲：Clean Flat Pixel（扁平几何微像素）
 
 - **视觉定位**：极致利落的扁平几何 + 微像素硬朗秩序感（Porcelain 浅瓷白 / Obsidian 曜石黑），强调色高对比点缀，**克制留白、层次分明、拒绝廉价渐变与浮夸特效**。
 - **单一 Token 真源**：所有颜色、阴影、边框必须复用 `style.css` 与 `glass.css` 中已定义的 CSS 变量：
