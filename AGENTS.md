@@ -80,8 +80,10 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
    - 样式：透明底 + `--muted` 字，悬停变 `--ink` 并显现轻底色；小图标键圆角统一 `var(--radius-sm)`；列表项里的辅助操作（如服务器行 `⋯`）优先平时弱化、悬停/聚焦显现，减少视觉噪音。
 4. **危险操作 — `button.danger` / `button.primary.stop-game`**
    - 仅用于「删除 / 结束游戏 / 关闭房间 / 断开连接」，使用 `--error` 语义色；不可逆破坏操作需二次确认。
-5. **双入口 / 多模式切换 — 统一分段槽（Segmented Control）**
-   - 必须采用 **外层 `--surface` 浅底槽（`padding: 3px; border-radius: var(--radius-md)`）+ 选中项 `--card` 实体块（`border-radius: calc(var(--radius-md) - 3px)` + 轻微阴影）** 的同心结构，**禁止**把高饱和色块和白框按钮硬拼在同一行。
+5. **双入口 / 多模式切换 — 统一分段槽（Segmented Control，全站唯一样式）**
+   - 外槽：`background: var(--surface); border: 1px solid var(--divider); padding: 3px; border-radius: var(--radius-md);`（大号四段槽可用 `padding: 4px; border-radius: var(--radius-sub);`）。
+   - 未选中项：`background: transparent; color: var(--muted); border-radius: calc(R_外 - padding);`，**悬浮时仅文字平滑变为 `--ink`（`background: transparent`），严禁弹出灰块或强调色块**。
+   - 选中项：**统一 `--card` 实体浮块 + `--ink` 字 + 细腻浮起阴影**（浅色 `0 1px 3px rgba(15, 23, 42, 0.08)`，深色 `0 1px 4px rgba(0, 0, 0, 0.42)`），悬浮保持稳定不跳色；**严禁**把选中项涂成大块高饱和 `--sel-bg` 粉/青或纯黑 `--cta-bg`。
 
 ---
 
@@ -143,7 +145,15 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
 
 ## 八、交互状态、反馈与无障碍规范（States, Feedback & A11y）
 
-1. **交互五态完整覆盖**：所有可点击元素必须明确定义 `default` / `:hover` / `:active` / `:focus-visible`（清晰聚焦环 `--neutral-focus`）/ `:disabled`（降透明、禁用悬停位移与阴影）。
+1. **交互五态与全站悬浮效果矩阵（Hover Matrix）**：所有可点击元素必须明确定义 `default` / `:hover` / `:active` / `:focus-visible`（清晰聚焦环 `--neutral-focus`）/ `:disabled`（降透明、禁用悬停位移与阴影），且同类控件悬浮效果全站唯一：
+
+   | 控件类型 | `:hover` 统一规则 | `:active` 统一规则 |
+   | --- | --- | --- |
+   | 主 CTA（`button.primary`） | `translate(-1px, -1px)` + 硬像素阴影增至 `4px` | `translate(2px, 2px)` + 阴影收至 `1px` |
+   | 次按钮（`button.secondary`） | 浅色走 `--light-hover-bg` / 深色走 `--hover` + 边框微深 | 轻微按压回馈（不跳饱和色） |
+   | 轻按钮 / 图标键（`button.ghost`） | 透明 → `--hover` 轻底 + 文字 `--muted → --ink`（危险键走 `--error` 12% 轻红底） | `scale(0.94)` 轻按回弹 |
+   | 分段槽（未选中项 / 选中项） | 未选项**仅文字 `--muted → --ink`（无背景块）**；选中项保持 `--card` 稳定不变色 | 立即切换浮块 |
+   | 可点击列表行 / 卡片 | 轻底 `--hover` 或边框微亮，按需显现行内次级图标（如 `⋯`） | 无夸张位移 |
 2. **四大界面状态统一**：
    - **加载态（Loading）**：统一使用 `<PixelLoader />` 或 `pixelLoader()`，禁止另造旋转圆圈 spinner。
    - **空状态（Empty）**：居中图标框（`border-radius: var(--radius-icon)`）+ 简明标题 + 一行引导说明 + 最多 1 个操作按钮。
