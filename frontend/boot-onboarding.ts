@@ -148,7 +148,7 @@ export function createBootExperience(options: BootExperienceOptions): BootExperi
       return
     }
     el.classList.add('is-exiting')
-    const exitDelay = reducedMotion.matches ? 80 : 320
+    const exitDelay = reducedMotion.matches ? 60 : wantsOnboarding ? 260 : 140
     setTimeout(() => {
       cleanupSplash()
       if (wantsOnboarding) openOnboarding()
@@ -666,6 +666,12 @@ export function createBootExperience(options: BootExperienceOptions): BootExperi
     markStateReady(needsOnboarding: boolean) {
       stateReady = true
       wantsOnboarding = needsOnboarding
+      if (!needsOnboarding) {
+        // Returning users get an instant cold start without waiting for the 1.2s splash sequence
+        animDone = true
+        const rail = splashEl?.querySelector<HTMLElement>('.boot-rail-fill')
+        if (rail) rail.style.width = '100%'
+      }
       maybeExitSplash()
     },
     openOnboarding() {

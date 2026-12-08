@@ -262,10 +262,30 @@ impl AppState {
             .ok()
             .and_then(|raw| serde_json::from_str::<StoredState>(&raw).ok())
             .unwrap_or_default();
-        let paths_rewritten = migrated_from
+        let mut state_dirty = migrated_from
             .as_deref()
             .map(|old_root| rewrite_migrated_state(&mut stored, old_root, &data_root))
             .unwrap_or(false);
+
+        // Fallback when %APPDATA%\Pizza Launcher already existed AND an EXE-sibling `MC Launcher\`
+        // from v0.5.x is still sitting beside the executable (e.g. Desktop\MC Launcher):
+        // safely merge any unrecorded data and archive the legacy folder into migrated-backup\.
+        if migrated_from.is_none() && std::env::var("MC_LAUNCHER_DATA").map(|v| v.trim().is_empty()).unwrap_or(true) {
+            if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) {
+                let portable_active = exe_dir.join("portable.txt").exists()
+                    || exe_dir.join("Pizza Launcher").join("launcher.json").exists();
+                let sibling_legacy = exe_dir.join("MC Launcher");
+                if !portable_active
+                    && sibling_legacy != data_root
+                    && sibling_legacy.join("launcher.json").exists()
+                {
+                    if merge_and_archive_legacy_sibling(&sibling_legacy, &data_root, &mut stored) {
+                        state_dirty = true;
+                    }
+                }
+            }
+        }
+
         let mut s = Self {
             data_root,
             state_file,
@@ -280,13 +300,12 @@ impl AppState {
             pack_updates: HashMap::new(),
             sequence: 1,
         };
-        if paths_rewritten {
+        if state_dirty {
             let _ = s.save();
         }
         s.rescan_game_dirs();
-        if !s.stored.settings.game_dir_hints_dismissed {
-            s.game_dir_hints = game_dirs::detect_known_game_dirs(&s.stored.settings.game_dirs);
-        }
+        // NOTE: detect_known_game_dirs() runs asynchronously after window startup in run()
+        // so reg.exe / .lnk / 15-folder scanning never delays cold-start window creation.
         s
     }
 
@@ -339,6 +358,16 @@ impl AppState {
                             continue;
                         }
                         let ov = self.stored.external_settings.get(&id);
+                        let effective_iso = ov.and_then(|o| o.isolation).unwrap_or(item.isolated);
+                        let effective_dir = launch::resolve_effective_game_dir(
+                            Path::new(&item.root_dir),
+                            &item.version_id,
+                            Path::new(&item.game_dir),
+                            effective_iso,
+                            false,
+                        )
+                        .to_string_lossy()
+                        .to_string();
                         ext_instances.push(InstanceRecord {
                             id: id.clone(),
                             name: ov.and_then(|o| o.name.clone()).unwrap_or(item.name),
@@ -346,11 +375,11 @@ impl AppState {
                             loader: item.loader,
                             loader_version: item.loader_version,
                             version_id: item.version_id,
-                            directory: item.game_dir,
+                            directory: effective_dir,
                             mc_root: item.root_dir,
                             java: ov.and_then(|o| o.java.clone()),
                             memory: ov.and_then(|o| o.memory),
-                            isolation: ov.and_then(|o| o.isolation).or(Some(item.isolated)),
+                            isolation: Some(effective_iso),
                             jvm: ov.and_then(|o| o.jvm.clone()),
                             game_args: ov.and_then(|o| o.game_args.clone()),
                             join_server: ov.and_then(|o| o.join_server.clone()),
@@ -641,6 +670,106 @@ fn rewrite_migrated_state(stored: &mut StoredState, old_root: &Path, new_root: &
     changed
 }
 
+/// Safely merge non-duplicate data from an EXE-sibling legacy `MC Launcher/` folder into an
+/// already-initialized `%APPDATA%\Pizza Launcher/` root, move non-conflicting user subdirectories,
+/// and archive the leftover legacy folder under `primary/migrated-backup/` so the desktop stays clean.
+fn merge_and_archive_legacy_sibling(
+    sibling_legacy: &Path,
+    primary: &Path,
+    stored: &mut StoredState,
+) -> bool {
+    let mut changed = false;
+    let legacy_json = sibling_legacy.join("launcher.json");
+    if let Ok(raw) = fs::read_to_string(&legacy_json) {
+        if let Ok(mut legacy) = serde_json::from_str::<StoredState>(&raw) {
+            rewrite_migrated_state(&mut legacy, sibling_legacy, primary);
+
+            // Merge accounts not already present
+            for acc in legacy.accounts {
+                let exists = stored.accounts.iter().any(|a| {
+                    a.id == acc.id
+                        || (!acc.profile_id.is_empty() && a.profile_id.eq_ignore_ascii_case(&acc.profile_id) && a.account_type == acc.account_type)
+                        || (a.account_type == acc.account_type && a.name.eq_ignore_ascii_case(&acc.name))
+                });
+                if !exists {
+                    stored.accounts.push(acc);
+                    changed = true;
+                }
+            }
+            if stored.account.is_none() {
+                stored.account = legacy.account.or_else(|| stored.accounts.first().map(|a| a.id.clone()));
+                if stored.account.is_some() {
+                    changed = true;
+                }
+            }
+
+            // Merge registered game directories
+            let norm_key = |p: &str| p.trim().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+            for dir in legacy.settings.game_dirs {
+                let key = norm_key(&dir.path);
+                if !key.is_empty()
+                    && !stored.settings.game_dirs.iter().any(|d| norm_key(&d.path) == key)
+                {
+                    stored.settings.game_dirs.push(dir);
+                    changed = true;
+                }
+            }
+
+            // Merge managed instances
+            for inst in legacy.instances {
+                if !stored.instances.iter().any(|i| i.id == inst.id) {
+                    stored.instances.push(inst);
+                    changed = true;
+                }
+            }
+
+            // Merge external overrides without clobbering existing ones
+            for (k, v) in legacy.external_settings {
+                if !stored.external_settings.contains_key(&k) {
+                    stored.external_settings.insert(k, v);
+                    changed = true;
+                }
+            }
+
+            // Merge saved skins
+            for skin in legacy.skin_library {
+                if !stored.skin_library.iter().any(|s| s.id == skin.id) {
+                    stored.skin_library.push(skin);
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    // Move non-conflicting user data subdirectories into primary before archiving the legacy folder
+    for sub in ["instances", "runtime", "java", "skins", "backups"] {
+        let src = sibling_legacy.join(sub);
+        let dst = primary.join(sub);
+        if src.is_dir() && !dst.exists() {
+            let _ = fs::rename(&src, &dst);
+        }
+    }
+
+    // Archive leftover sibling legacy folder under primary/migrated-backup/ (instant NTFS move on same drive)
+    let backup_parent = primary.join("migrated-backup");
+    if fs::create_dir_all(&backup_parent).is_ok() {
+        let mut archive_dst = backup_parent.join("MC Launcher");
+        if archive_dst.exists() {
+            archive_dst = backup_parent.join(format!("MC Launcher-{}", now_ms()));
+        }
+        let _ = fs::rename(sibling_legacy, &archive_dst);
+    }
+
+    changed
+}
+
+fn parse_u64_value(value: &Value) -> Option<u64> {
+    value
+        .as_u64()
+        .or_else(|| value.as_f64().filter(|n| n.is_finite() && *n >= 0.0).map(|n| n.round() as u64))
+        .or_else(|| value.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+}
+
 fn effective_update_feed(stored: &str) -> String {
     std::env::var("PIZZA_UPDATE_FEED")
         .ok()
@@ -707,7 +836,7 @@ fn apply_setting(settings: &mut LaunchSettings, key: &str, value: &Value) -> Res
             }
         }
         "threads" => {
-            let n = value.as_u64().ok_or("线程数格式无效")?;
+            let n = parse_u64_value(value).ok_or("线程数格式无效")?;
             if !(1..=64).contains(&n) {
                 return Err("线程数需在 1–64 之间".into());
             }
@@ -723,7 +852,7 @@ fn apply_setting(settings: &mut LaunchSettings, key: &str, value: &Value) -> Res
             }
         }
         "memory" => {
-            let n = value.as_u64().ok_or("内存数值无效")?;
+            let n = parse_u64_value(value).ok_or("内存数值无效")?;
             if !(1..=128).contains(&n) {
                 return Err("内存范围无效".into());
             }
@@ -736,16 +865,18 @@ fn apply_setting(settings: &mut LaunchSettings, key: &str, value: &Value) -> Res
             }
         }
         "windowWidth" => {
-            let n = value.as_u64().ok_or("窗口宽度无效")?;
-            if (100..=8192).contains(&n) {
-                settings.window_width = n as u32;
+            let n = parse_u64_value(value).ok_or("窗口宽度无效")?;
+            if !(100..=8192).contains(&n) {
+                return Err("窗口宽度需在 100–8192 之间".into());
             }
+            settings.window_width = n as u32;
         }
         "windowHeight" => {
-            let n = value.as_u64().ok_or("窗口高度无效")?;
-            if (100..=8192).contains(&n) {
-                settings.window_height = n as u32;
+            let n = parse_u64_value(value).ok_or("窗口高度无效")?;
+            if !(100..=8192).contains(&n) {
+                return Err("窗口高度需在 100–8192 之间".into());
             }
+            settings.window_height = n as u32;
         }
         "launchVisibility" => {
             let v = as_str();
@@ -1279,7 +1410,7 @@ async fn launcher_call(
                     let ov = guard.stored.external_settings.entry(id.to_string()).or_default();
                     match key {
                         "java" => ov.java = Some(val.as_str().unwrap_or("").to_string()),
-                        "memory" => ov.memory = val.as_u64().map(|n| n as u32),
+                        "memory" => ov.memory = parse_u64_value(&val).filter(|&n| n > 0).map(|n| n as u32),
                         "isolation" => ov.isolation = val.as_bool(),
                         "jvm" => ov.jvm = Some(val.as_str().unwrap_or("").to_string()),
                         "gameArgs" => ov.game_args = Some(val.as_str().unwrap_or("").to_string()),
@@ -1290,8 +1421,29 @@ async fn launcher_call(
                 } else if let Some(inst) = guard.stored.instances.iter_mut().find(|i| i.id == id) {
                     match key {
                         "java" => inst.java = Some(val.as_str().unwrap_or("").to_string()),
-                        "memory" => inst.memory = val.as_u64().map(|n| n as u32),
-                        "isolation" => inst.isolation = val.as_bool(),
+                        "memory" => inst.memory = parse_u64_value(&val).filter(|&n| n > 0).map(|n| n as u32),
+                        "isolation" => {
+                            let next_iso = val.as_bool();
+                            inst.isolation = next_iso;
+                            if let Some(iso) = next_iso {
+                                if inst.pack.is_none() && !inst.mc_root.is_empty() {
+                                    let ver_id = if inst.version_id.is_empty() {
+                                        inst.version.as_str()
+                                    } else {
+                                        inst.version_id.as_str()
+                                    };
+                                    inst.directory = launch::resolve_effective_game_dir(
+                                        Path::new(&inst.mc_root),
+                                        ver_id,
+                                        Path::new(&inst.directory),
+                                        iso,
+                                        false,
+                                    )
+                                    .to_string_lossy()
+                                    .to_string();
+                                }
+                            }
+                        }
                         "jvm" => inst.jvm = Some(val.as_str().unwrap_or("").to_string()),
                         "gameArgs" => inst.game_args = Some(val.as_str().unwrap_or("").to_string()),
                         "joinServer" => inst.join_server = Some(val.as_str().unwrap_or("").to_string()),
@@ -1705,6 +1857,19 @@ async fn launcher_call(
             let (fullscreen, width, height) = match settings.window_mode.as_str() {
                 "fullscreen" => (true, None, None),
                 "custom" => (false, Some(settings.window_width), Some(settings.window_height)),
+                "launcher" => {
+                    let dims = win.as_ref().and_then(|w| {
+                        let phys = w.inner_size().ok()?;
+                        let scale = w.scale_factor().ok().unwrap_or(1.0).max(0.5);
+                        let lw = ((phys.width as f64) / scale).round() as u32;
+                        let lh = ((phys.height as f64) / scale).round() as u32;
+                        Some((lw.clamp(640, 8192), lh.saturating_sub(54).clamp(360, 8192)))
+                    });
+                    match dims {
+                        Some((w, h)) => (false, Some(w), Some(h)),
+                        None => (false, Some(1160), Some(686)),
+                    }
+                }
                 _ => (false, None, None),
             };
 
@@ -1737,18 +1902,30 @@ async fn launcher_call(
                 .or_else(|| (!settings.java.is_empty()).then_some(settings.java.as_str()))
                 .map(PathBuf::from);
             let launch_id = id.clone();
-            let launch_game_dir = PathBuf::from(&inst.directory);
+            let effective_iso = inst.isolation.unwrap_or(true);
+            let launch_game_dir = launch::resolve_effective_game_dir(
+                &mc_root,
+                &version_id,
+                Path::new(&inst.directory),
+                effective_iso,
+                inst.pack.is_some(),
+            );
             let launch_priority = settings.launch_priority.clone();
-            let launch_extra_jvm = format!(
-                "{} {}",
-                settings.jvm,
-                inst.jvm.clone().unwrap_or_default()
-            );
-            let launch_extra_game = format!(
-                "{} {}",
-                settings.game_args,
-                inst.game_args.clone().unwrap_or_default()
-            );
+            // Per UI spec: instance-specific JVM/game args override global args when non-empty
+            let launch_extra_jvm = inst
+                .jvm
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .unwrap_or_else(|| settings.jvm.clone());
+            let launch_extra_game = inst
+                .game_args
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .unwrap_or_else(|| settings.game_args.clone());
             let launch_log_file = data_root.join("logs").join(format!("game-{id}.log"));
             let launch_data_root = data_root.clone();
 
@@ -1807,9 +1984,14 @@ async fn launcher_call(
             }
             push_snapshot(&app, &state_arc, &running);
 
+            let hide_on_launch = settings.launch_visibility == "hide";
             if settings.launch_visibility == "minimize" {
                 if let Some(w) = win.as_ref() {
                     let _ = w.minimize();
+                }
+            } else if hide_on_launch {
+                if let Some(w) = win.as_ref() {
+                    let _ = w.hide();
                 }
             }
 
@@ -1835,6 +2017,13 @@ async fn launcher_call(
                     }
                     g.sequence += 1;
                     let _ = g.save();
+                }
+                if hide_on_launch {
+                    if let Some(w) = app_exit.get_webview_window("main") {
+                        let _ = w.show();
+                        let _ = w.unminimize();
+                        let _ = w.set_focus();
+                    }
                 }
                 push_snapshot(&app_exit, &state_exit, &run_exit);
             });
@@ -2098,6 +2287,8 @@ async fn launcher_call(
                         let isolated = match iso_mode {
                             "shared" => false,
                             "modded" => loader != "vanilla",
+                            "preview" => launch::is_preview_version(&version),
+                            "modded-preview" => loader != "vanilla" || launch::is_preview_version(&version),
                             _ => true,
                         };
                         let (mc_root_str, game_dir_path) = if let Some((_, _, ref dir_p)) = target_dir
@@ -4562,6 +4753,43 @@ pub fn run() {
                 }
             });
 
+            // Background cold-start tasks: detect known external launcher dirs + warm Java cache
+            // without blocking Tauri window creation or first paint.
+            let app_bg = app.handle().clone();
+            let st_bg = Arc::clone(&state_setup);
+            let rn_bg = Arc::clone(&run_setup);
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                let cfg = st_bg.lock().ok().map(|g| {
+                    (
+                        g.data_root.clone(),
+                        g.stored.settings.game_dir_hints_dismissed,
+                        g.stored.settings.game_dirs.clone(),
+                    )
+                });
+                if let Some((data_root, hints_dismissed, existing_dirs)) = cfg {
+                    let hints = tokio::task::spawn_blocking(move || {
+                        let h = if !hints_dismissed {
+                            game_dirs::detect_known_game_dirs(&existing_dirs)
+                        } else {
+                            Vec::new()
+                        };
+                        // Warm Java runtime cache so Launch / Settings->Launch respond in <1ms
+                        let _ = java::list_java(&[], &data_root);
+                        h
+                    })
+                    .await
+                    .unwrap_or_default();
+                    if !hints.is_empty() {
+                        if let Ok(mut g) = st_bg.lock() {
+                            g.game_dir_hints = hints;
+                            g.sequence += 1;
+                        }
+                        push_snapshot(&app_bg, &st_bg, &rn_bg);
+                    }
+                }
+            });
+
             // Auto-check for updates in background after launch if enabled (or if PIZZA_UPDATE_FEED override is set)
             let st_auto = Arc::clone(&state_setup);
             let env_feed = std::env::var("PIZZA_UPDATE_FEED")
@@ -4730,5 +4958,96 @@ mod migration_tests {
         assert!(expected_new.join("launcher.json").exists());
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn merges_and_archives_legacy_sibling_when_primary_already_exists() {
+        let base = std::env::temp_dir().join(format!("pizza-mig-merge-{}", uuid::Uuid::new_v4()));
+        let exe_dir = base.join("desktop");
+        let primary = base.join("roaming").join("Pizza Launcher");
+        let legacy_dir = exe_dir.join("MC Launcher");
+        fs::create_dir_all(&legacy_dir).unwrap();
+        fs::create_dir_all(&primary).unwrap();
+        fs::create_dir_all(legacy_dir.join("skins")).unwrap();
+        fs::write(legacy_dir.join("skins").join("custom.png"), b"png").unwrap();
+
+        let mut legacy_state = StoredState::default();
+        legacy_state.settings.game_dirs.push(RegisteredGameDir {
+            id: "old-dir".into(),
+            path: legacy_dir.join("minecraft").to_string_lossy().to_string(),
+            label: "旧目录".into(),
+            added_at: String::new(),
+        });
+        legacy_state.accounts.push(Account {
+            id: "acc-legacy".into(),
+            account_type: "offline".into(),
+            name: "LegacyPlayer".into(),
+            profile_id: "11111111111111111111111111111111".into(),
+            skin: None,
+            skin_model: None,
+            local_skin: None,
+            client_id: None,
+            server: None,
+            secret: None,
+        });
+        fs::write(
+            legacy_dir.join("launcher.json"),
+            serde_json::to_string_pretty(&legacy_state).unwrap(),
+        )
+        .unwrap();
+
+        let mut primary_state = StoredState::default();
+        primary_state.accounts.push(Account {
+            id: "acc-new".into(),
+            account_type: "offline".into(),
+            name: "PrimaryPlayer".into(),
+            profile_id: "22222222222222222222222222222222".into(),
+            skin: None,
+            skin_model: None,
+            local_skin: None,
+            client_id: None,
+            server: None,
+            secret: None,
+        });
+
+        let changed = merge_and_archive_legacy_sibling(&legacy_dir, &primary, &mut primary_state);
+        assert!(changed);
+        assert_eq!(primary_state.accounts.len(), 2);
+        assert_eq!(primary_state.settings.game_dirs.len(), 1);
+        assert_eq!(
+            primary_state.settings.game_dirs[0].path,
+            primary.join("minecraft").to_string_lossy().to_string()
+        );
+        assert!(primary.join("skins").join("custom.png").is_file());
+        assert!(!legacy_dir.exists(), "desktop MC Launcher folder should be moved cleanly");
+        assert!(primary.join("migrated-backup").join("MC Launcher").join("launcher.json").is_file());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn launch_settings_accept_both_numbers_and_numeric_strings() {
+        let mut s = LaunchSettings::default();
+        apply_setting(&mut s, "memoryMode", &json!("manual")).unwrap();
+        apply_setting(&mut s, "memory", &json!("8")).unwrap();
+        assert_eq!(s.memory, 8);
+        apply_setting(&mut s, "memory", &json!(12)).unwrap();
+        assert_eq!(s.memory, 12);
+
+        apply_setting(&mut s, "windowMode", &json!("launcher")).unwrap();
+        assert_eq!(s.window_mode, "launcher");
+        apply_setting(&mut s, "windowWidth", &json!("1280")).unwrap();
+        apply_setting(&mut s, "windowHeight", &json!("720")).unwrap();
+        assert_eq!((s.window_width, s.window_height), (1280, 720));
+
+        apply_setting(&mut s, "launchVisibility", &json!("hide")).unwrap();
+        assert_eq!(s.launch_visibility, "hide");
+        apply_setting(&mut s, "launchPriority", &json!("low")).unwrap();
+        assert_eq!(s.launch_priority, "low");
+        apply_setting(&mut s, "defaultIsolation", &json!("modded-preview")).unwrap();
+        assert_eq!(s.default_isolation, "modded-preview");
+        apply_setting(&mut s, "threads", &json!("32")).unwrap();
+        assert_eq!(s.threads, 32);
+        assert!(apply_setting(&mut s, "windowWidth", &json!("50")).is_err());
     }
 }

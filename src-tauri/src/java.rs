@@ -70,9 +70,11 @@ pub struct MemoryInfo {
 #[serde(rename_all = "camelCase")]
 pub struct JavaEntry {
     pub path: String,
+    pub location: String,
     pub version: String,
     pub major: u32,
     pub arch: String,
+    pub managed: bool,
 }
 
 pub fn system_memory_mib() -> (u64, u64) {
@@ -144,11 +146,14 @@ pub fn java_info(exe: &Path) -> Result<JavaEntry, String> {
     } else {
         "x86"
     };
+    let path_str = exe.to_string_lossy().to_string();
     Ok(JavaEntry {
-        path: exe.to_string_lossy().to_string(),
+        location: path_str.clone(),
+        path: path_str,
         version,
         major,
         arch: arch.to_string(),
+        managed: false,
     })
 }
 
@@ -257,12 +262,21 @@ pub fn list_java(extra_paths: &[String], data_root: &Path) -> Vec<JavaEntry> {
     }
 
     // Probe all discovered Java binaries in parallel instead of serially
+    let managed_root = std::fs::canonicalize(data_root.join("java"))
+        .unwrap_or_else(|_| data_root.join("java"))
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_ascii_lowercase();
+    let managed_prefix = format!("{}\\", managed_root.trim_end_matches(['\\', '/']));
     let results_mutex = Mutex::new(Vec::<JavaEntry>::new());
     std::thread::scope(|scope| {
         for path in &unique_paths {
             let out_ref = &results_mutex;
+            let m_prefix = &managed_prefix;
             scope.spawn(move || {
-                if let Ok(info) = java_info(Path::new(path)) {
+                if let Ok(mut info) = java_info(Path::new(path)) {
+                    let norm = info.path.replace('/', "\\").to_ascii_lowercase();
+                    info.managed = norm.starts_with(m_prefix);
                     if let Ok(mut g) = out_ref.lock() {
                         g.push(info);
                     }
@@ -305,9 +319,9 @@ mod tests {
     #[test]
     fn picks_matching_java_major_version() {
         let items = vec![
-            JavaEntry { path: "jdk25".into(), version: "25.0.3".into(), major: 25, arch: "x64".into() },
-            JavaEntry { path: "jdk21".into(), version: "21.0.7".into(), major: 21, arch: "x64".into() },
-            JavaEntry { path: "jdk17".into(), version: "17.0.15".into(), major: 17, arch: "x64".into() },
+            JavaEntry { path: "jdk25".into(), location: "jdk25".into(), version: "25.0.3".into(), major: 25, arch: "x64".into(), managed: false },
+            JavaEntry { path: "jdk21".into(), location: "jdk21".into(), version: "21.0.7".into(), major: 21, arch: "x64".into(), managed: true },
+            JavaEntry { path: "jdk17".into(), location: "jdk17".into(), version: "17.0.15".into(), major: 17, arch: "x64".into(), managed: false },
         ];
         assert_eq!(pick_java_for_major(&items, Some(17)).unwrap().path, "jdk17");
         assert_eq!(pick_java_for_major(&items, Some(21)).unwrap().path, "jdk21");

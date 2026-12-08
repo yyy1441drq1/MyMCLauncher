@@ -14,8 +14,6 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
-const HIGH_PRIORITY_CLASS: u32 = 0x0000_0080;
-#[cfg(windows)]
 const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
 #[cfg(windows)]
 const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
@@ -152,6 +150,54 @@ pub fn append_fallback_join_args(game_args: &mut Vec<String>, join_address: Opti
         game_args.push("--port".into());
         game_args.push(port.to_string());
     }
+}
+
+/// Returns true if a Minecraft version string represents a non-release preview/snapshot build.
+pub fn is_preview_version(version: &str) -> bool {
+    let low = version.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    if low.contains("-pre")
+        || low.contains("-rc")
+        || low.contains("snapshot")
+        || low.contains("alpha")
+        || low.contains("beta")
+        || low.contains("experimental")
+        || low.contains("combat")
+        || low.contains("pre-release")
+    {
+        return true;
+    }
+    // Weekly snapshot format like "24w14a" or "25w02a"
+    let bytes = low.as_bytes();
+    bytes.len() >= 6
+        && bytes[0].is_ascii_digit()
+        && bytes[1].is_ascii_digit()
+        && bytes[2] == b'w'
+        && bytes[3].is_ascii_digit()
+        && bytes[4].is_ascii_digit()
+}
+
+/// Resolve the effective game directory (`--gameDir`) given an instance's `mc_root`, `version_id`,
+/// stored `directory`, and `isolation` toggle.
+pub fn resolve_effective_game_dir(
+    mc_root: &Path,
+    version_id: &str,
+    stored_dir: &Path,
+    isolated: bool,
+    is_pack: bool,
+) -> PathBuf {
+    if is_pack {
+        return stored_dir.to_path_buf();
+    }
+    if !isolated {
+        return mc_root.to_path_buf();
+    }
+    if stored_dir != mc_root && !stored_dir.as_os_str().is_empty() {
+        return stored_dir.to_path_buf();
+    }
+    mc_root.join("versions").join(version_id)
 }
 
 pub fn required_java_major(mc_root: &Path, version_id: &str) -> Option<u32> {
@@ -661,9 +707,8 @@ pub fn spawn_minecraft(params: LaunchParams) -> Result<Child, String> {
     #[cfg(windows)]
     {
         let prio_flag = match params.priority.as_str() {
-            "high" => HIGH_PRIORITY_CLASS,
-            "above_normal" | "above-normal" => ABOVE_NORMAL_PRIORITY_CLASS,
-            "below_normal" | "below-normal" => BELOW_NORMAL_PRIORITY_CLASS,
+            "high" | "above_normal" | "above-normal" => ABOVE_NORMAL_PRIORITY_CLASS,
+            "low" | "below_normal" | "below-normal" => BELOW_NORMAL_PRIORITY_CLASS,
             _ => 0,
         };
         cmd.creation_flags(CREATE_NO_WINDOW | prio_flag);
@@ -776,5 +821,20 @@ mod tests {
         #[cfg(windows)]
         assert_eq!(resolve_launch_java_exe(&java), javaw);
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn detects_preview_versions_and_resolves_isolation_dirs() {
+        assert!(!is_preview_version("1.21.4"));
+        assert!(!is_preview_version("26.1.2"));
+        assert!(is_preview_version("24w14a"));
+        assert!(is_preview_version("1.21.5-pre2"));
+        assert!(is_preview_version("1.21.5-rc1"));
+        assert!(is_preview_version("25w10a"));
+
+        let root = Path::new(r"D:\mc\.minecraft");
+        let ver_dir = root.join("versions").join("1.21.4");
+        assert_eq!(resolve_effective_game_dir(root, "1.21.4", &ver_dir, false, false), root);
+        assert_eq!(resolve_effective_game_dir(root, "1.21.4", root, true, false), ver_dir);
     }
 }

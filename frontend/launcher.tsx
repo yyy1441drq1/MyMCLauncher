@@ -1258,7 +1258,7 @@ function refreshJavaList(force = false) {
   if (javaListRequest || (!force && ui.javaRuntimes)) return javaListRequest
   ui.javaStatus = '正在检测 Java…'
   if (force && launchSettingsVisible()) render()
-  javaListRequest = apiCall('listJava')
+  javaListRequest = apiCall('listJava', force ? { refresh: true } : undefined)
     .then((items) => {
       ui.javaRuntimes = items
       ui.javaStatus = items.length ? '' : '未检测到本地 Java，安装游戏时会下载相应版本。'
@@ -3284,7 +3284,12 @@ document.addEventListener('change', (event) => {
   )
     return
   const { field, setting, instanceSetting, fileToggle, type } = el.dataset
-  const value = el instanceof HTMLInputElement && el.type === 'checkbox' ? el.checked : el.value
+  const value =
+    el instanceof HTMLInputElement && el.type === 'checkbox'
+      ? el.checked
+      : el instanceof HTMLInputElement && (el.type === 'number' || el.type === 'range')
+        ? Number(el.value)
+        : el.value
   const run = async () => {
     if (el.dataset.installDir === '1') {
       installDirSelection = (el as HTMLInputElement).value
