@@ -3,9 +3,59 @@ use std::collections::HashSet;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
+const JAVA_CACHE_TTL: Duration = Duration::from_secs(90);
+
+struct JavaCacheEntry {
+    at: Instant,
+    key: String,
+    items: Vec<JavaEntry>,
+}
+
+fn java_cache() -> &'static Mutex<Option<JavaCacheEntry>> {
+    static CACHE: OnceLock<Mutex<Option<JavaCacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+pub fn invalidate_java_cache() {
+    if let Ok(mut g) = java_cache().lock() {
+        *g = None;
+    }
+}
+
+/// Select the best installed Java for a target Minecraft major version requirement:
+/// 1) Exact major match (prefer 64-bit)
+/// 2) Smallest compatible major >= required
+/// 3) Highest available major as fallback
+pub fn pick_java_for_major(entries: &[JavaEntry], required_major: Option<u32>) -> Option<&JavaEntry> {
+    if entries.is_empty() {
+        return None;
+    }
+    if let Some(req) = required_major {
+        if let Some(exact) = entries
+            .iter()
+            .find(|e| e.major == req && e.arch != "x86")
+            .or_else(|| entries.iter().find(|e| e.major == req))
+        {
+            return Some(exact);
+        }
+        if let Some(compat) = entries
+            .iter()
+            .filter(|e| e.major > req)
+            .min_by_key(|e| (e.arch == "x86", e.major))
+        {
+            return Some(compat);
+        }
+    }
+    entries
+        .iter()
+        .find(|e| e.arch != "x86")
+        .or_else(|| entries.first())
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -102,6 +152,24 @@ pub fn java_info(exe: &Path) -> Result<JavaEntry, String> {
     })
 }
 
+fn should_skip_non_java_dir(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    matches!(
+        low.as_str(),
+        "edge"
+            | "edgecore"
+            | "edgeupdate"
+            | "edgewebview"
+            | "temp"
+            | "office"
+            | "visual studio"
+            | "microsoft vs code"
+            | "windowsapps"
+            | "onedrive"
+            | "teams"
+    )
+}
+
 fn collect_java_in_dir(base: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     if depth == 0 || !base.is_dir() {
         return;
@@ -114,7 +182,12 @@ fn collect_java_in_dir(base: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(base) else {
         return;
     };
-    for entry in entries.flatten().take(40) {
+    for entry in entries.flatten().take(48) {
+        if let Some(name) = entry.file_name().to_str() {
+            if should_skip_non_java_dir(name) {
+                continue;
+            }
+        }
         if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
             collect_java_in_dir(&entry.path(), depth - 1, out);
         }
@@ -122,6 +195,15 @@ fn collect_java_in_dir(base: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 }
 
 pub fn list_java(extra_paths: &[String], data_root: &Path) -> Vec<JavaEntry> {
+    let cache_key = format!("{}|{}", data_root.to_string_lossy(), extra_paths.join(";"));
+    if let Ok(g) = java_cache().lock() {
+        if let Some(ref entry) = *g {
+            if entry.key == cache_key && entry.at.elapsed() < JAVA_CACHE_TTL {
+                return entry.items.clone();
+            }
+        }
+    }
+
     let mut candidates: Vec<PathBuf> = Vec::new();
 
     for p in extra_paths {
@@ -159,7 +241,7 @@ pub fn list_java(extra_paths: &[String], data_root: &Path) -> Vec<JavaEntry> {
     }
 
     let mut seen = HashSet::new();
-    let mut results = Vec::new();
+    let mut unique_paths: Vec<String> = Vec::new();
     for c in candidates {
         let canon = std::fs::canonicalize(&c).unwrap_or(c);
         let key = canon.to_string_lossy().to_ascii_lowercase();
@@ -171,11 +253,33 @@ pub fn list_java(extra_paths: &[String], data_root: &Path) -> Vec<JavaEntry> {
             .to_string_lossy()
             .trim_start_matches(r"\\?\")
             .to_string();
-        if let Ok(info) = java_info(Path::new(&clean_str)) {
-            results.push(info);
-        }
+        unique_paths.push(clean_str);
     }
+
+    // Probe all discovered Java binaries in parallel instead of serially
+    let results_mutex = Mutex::new(Vec::<JavaEntry>::new());
+    std::thread::scope(|scope| {
+        for path in &unique_paths {
+            let out_ref = &results_mutex;
+            scope.spawn(move || {
+                if let Ok(info) = java_info(Path::new(path)) {
+                    if let Ok(mut g) = out_ref.lock() {
+                        g.push(info);
+                    }
+                }
+            });
+        }
+    });
+
+    let mut results = results_mutex.into_inner().unwrap_or_default();
     results.sort_by(|a, b| b.major.cmp(&a.major).then_with(|| a.path.cmp(&b.path)));
+    if let Ok(mut g) = java_cache().lock() {
+        *g = Some(JavaCacheEntry {
+            at: Instant::now(),
+            key: cache_key,
+            items: results.clone(),
+        });
+    }
     results
 }
 
@@ -196,5 +300,18 @@ mod tests {
         assert!(info.total >= 512);
         assert!(info.recommended >= 512);
         assert!(info.limit >= 1);
+    }
+
+    #[test]
+    fn picks_matching_java_major_version() {
+        let items = vec![
+            JavaEntry { path: "jdk25".into(), version: "25.0.3".into(), major: 25, arch: "x64".into() },
+            JavaEntry { path: "jdk21".into(), version: "21.0.7".into(), major: 21, arch: "x64".into() },
+            JavaEntry { path: "jdk17".into(), version: "17.0.15".into(), major: 17, arch: "x64".into() },
+        ];
+        assert_eq!(pick_java_for_major(&items, Some(17)).unwrap().path, "jdk17");
+        assert_eq!(pick_java_for_major(&items, Some(21)).unwrap().path, "jdk21");
+        assert_eq!(pick_java_for_major(&items, Some(18)).unwrap().path, "jdk21");
+        assert_eq!(pick_java_for_major(&items, None).unwrap().path, "jdk25");
     }
 }

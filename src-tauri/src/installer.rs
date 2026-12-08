@@ -656,6 +656,7 @@ pub async fn resolve_or_download_java(
     if info.major != major {
         return Err(format!("自动下载的 Java 运行时版本（{}）与需求（{major}）不匹配", info.major));
     }
+    java::invalidate_java_cache();
     Ok(info.path)
 }
 

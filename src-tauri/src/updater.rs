@@ -156,12 +156,17 @@ pub fn build_update_feeds(custom_feed: &str, source_pref: &str) -> Vec<UpdateFee
 
     let mirrors = vec![
         UpdateFeed {
-            label: "GitHub 国内加速 (ghfast)".into(),
-            base_url: format!("https://ghfast.top/{GITHUB_FEED_BASE}"),
-            manifest_url: format!("https://ghfast.top/{GITHUB_FEED_BASE}{MANIFEST_NAME}"),
+            label: "GitHub 国内加速 (gh-proxy.org)".into(),
+            base_url: format!("https://gh-proxy.org/{GITHUB_FEED_BASE}"),
+            manifest_url: format!("https://gh-proxy.org/{GITHUB_FEED_BASE}{MANIFEST_NAME}"),
         },
         UpdateFeed {
-            label: "GitHub 国内加速 (gh-proxy)".into(),
+            label: "GitHub 国内加速 (cdn.gh-proxy)".into(),
+            base_url: format!("https://cdn.gh-proxy.org/{GITHUB_FEED_BASE}"),
+            manifest_url: format!("https://cdn.gh-proxy.org/{GITHUB_FEED_BASE}{MANIFEST_NAME}"),
+        },
+        UpdateFeed {
+            label: "GitHub 国内加速 (gh-proxy.com)".into(),
             base_url: format!("https://gh-proxy.com/{GITHUB_FEED_BASE}"),
             manifest_url: format!("https://gh-proxy.com/{GITHUB_FEED_BASE}{MANIFEST_NAME}"),
         },
@@ -310,32 +315,50 @@ impl AppUpdater {
         let feeds = build_update_feeds(custom_feed, source_pref);
         let client = make_http_client();
 
+        // Race all candidate feeds concurrently so dead mirrors or slow direct GitHub never block update detection
+        let mut set = tokio::task::JoinSet::new();
+        for feed in feeds.iter().cloned() {
+            let cli = client.clone();
+            set.spawn(async move {
+                let resp = cli
+                    .get(&feed.manifest_url)
+                    .header("Cache-Control", "no-cache")
+                    .timeout(Duration::from_secs(12))
+                    .send()
+                    .await;
+                match resp {
+                    Ok(r) if r.status().is_success() => match r.text().await {
+                        Ok(text) => match parse_portable_manifest(&text, &feed) {
+                            Some(mf) => Ok((feed, mf)),
+                            None => Err((false, "更新清单格式无效".to_string())),
+                        },
+                        Err(e) => Err((false, e.to_string())),
+                    },
+                    Ok(r) => {
+                        let code = r.status().as_u16();
+                        Err((code == 404, format!("HTTP {code}")))
+                    }
+                    Err(e) => Err((false, e.to_string())),
+                }
+            });
+        }
+
         let mut matched: Option<(UpdateFeed, PortableManifest)> = None;
         let mut saw_404 = false;
         let mut last_err = String::from("无法连接更新服务器");
 
-        for feed in &feeds {
-            let resp = client
-                .get(&feed.manifest_url)
-                .header("Cache-Control", "no-cache")
-                .timeout(Duration::from_secs(7))
-                .send()
-                .await;
-            match resp {
-                Ok(r) if r.status().is_success() => {
-                    if let Ok(text) = r.text().await {
-                        if let Some(mf) = parse_portable_manifest(&text, feed) {
-                            matched = Some((feed.clone(), mf));
-                            break;
-                        }
-                        last_err = "更新清单格式无效".into();
-                    }
+        while let Some(res) = set.join_next().await {
+            match res {
+                Ok(Ok(pair)) => {
+                    matched = Some(pair);
+                    set.abort_all();
+                    break;
                 }
-                Ok(r) => {
-                    if r.status().as_u16() == 404 {
+                Ok(Err((is_404, msg))) => {
+                    if is_404 {
                         saw_404 = true;
                     }
-                    last_err = format!("HTTP {}", r.status().as_u16());
+                    last_err = msg;
                 }
                 Err(e) => {
                     last_err = e.to_string();
@@ -718,7 +741,7 @@ mod tests {
         assert_eq!(compare_semver("1.0.0", "1.0.0-beta.1"), 1);
 
         let feeds = build_update_feeds("", "mirror");
-        assert!(feeds[0].manifest_url.contains("ghfast.top"));
+        assert!(feeds[0].manifest_url.contains("gh-proxy.org"));
         assert!(feeds.last().unwrap().manifest_url.contains("github.com"));
 
         let sha = "a".repeat(64);

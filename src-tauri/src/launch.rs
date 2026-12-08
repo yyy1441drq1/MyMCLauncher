@@ -3,10 +3,22 @@ use crate::servers::parse_server_address;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
+const HIGH_PRIORITY_CLASS: u32 = 0x0000_0080;
+#[cfg(windows)]
+const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
+#[cfg(windows)]
+const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
 
 pub struct LaunchParams {
     pub instance_id: String,
@@ -15,6 +27,7 @@ pub struct LaunchParams {
     pub game_dir: PathBuf,
     pub java_exe: PathBuf,
     pub memory_mib: u64,
+    pub priority: String,
     pub fullscreen: bool,
     pub width: Option<u32>,
     pub height: Option<u32>,
@@ -77,9 +90,11 @@ impl RunningGames {
             .ok()
             .and_then(|m| m.get(instance_id).copied())
             .ok_or("该实例当前未在运行")?;
-        let _ = Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .status();
+        let mut cmd = Command::new("taskkill");
+        cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let _ = cmd.status();
         Ok(())
     }
 }
@@ -137,6 +152,33 @@ pub fn append_fallback_join_args(game_args: &mut Vec<String>, join_address: Opti
         game_args.push("--port".into());
         game_args.push(port.to_string());
     }
+}
+
+pub fn required_java_major(mc_root: &Path, version_id: &str) -> Option<u32> {
+    let chain = load_version_chain(mc_root, version_id).ok()?;
+    chain
+        .iter()
+        .rev()
+        .filter_map(|v| v.pointer("/javaVersion/majorVersion").and_then(|x| x.as_u64()))
+        .find(|&m| m > 0)
+        .map(|m| m as u32)
+}
+
+/// Prefer sibling `javaw.exe` over `java.exe` on Windows so no console window is ever created
+/// and GPU drivers (NVIDIA Optimus / Intel) apply standard `javaw.exe` high-performance profiles.
+pub fn resolve_launch_java_exe(java_exe: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(name) = java_exe.file_name().and_then(|n| n.to_str()) {
+            if name.eq_ignore_ascii_case("java.exe") {
+                let javaw = java_exe.with_file_name("javaw.exe");
+                if javaw.is_file() {
+                    return javaw;
+                }
+            }
+        }
+    }
+    java_exe.to_path_buf()
 }
 
 fn load_version_chain(mc_root: &Path, version_id: &str) -> Result<Vec<Value>, String> {
@@ -248,7 +290,15 @@ fn maven_to_rel_path(name: &str, classifier: Option<&str>) -> Option<String> {
     Some(format!("{group}/{artifact}/{ver}/{file}"))
 }
 
-fn extract_natives(jar_path: &Path, natives_dir: &Path) {
+fn extract_natives(jar_path: &Path, natives_dir: &Path, extracted_stamps: &mut HashSet<String>) {
+    let stamp = jar_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !stamp.is_empty() && extracted_stamps.contains(&stamp) {
+        return;
+    }
     let Ok(file) = File::open(jar_path) else {
         return;
     };
@@ -274,6 +324,9 @@ fn extract_natives(jar_path: &Path, natives_dir: &Path) {
         if let Ok(mut out) = File::create(&dest) {
             let _ = io::copy(&mut entry, &mut out);
         }
+    }
+    if !stamp.is_empty() {
+        extracted_stamps.insert(stamp);
     }
 }
 
@@ -393,6 +446,13 @@ pub fn spawn_minecraft(params: LaunchParams) -> Result<Child, String> {
     let libraries_dir = params.mc_root.join("libraries");
     let empty_features: HashMap<&str, bool> = HashMap::new();
 
+    // Load previously extracted native JAR stamps so repeat launches skip reopening native ZIPs
+    let natives_stamp_path = natives_dir.join(".pizza-natives.stamp");
+    let mut extracted_stamps: HashSet<String> = fs::read_to_string(&natives_stamp_path)
+        .map(|s| s.lines().map(|l| l.trim().to_ascii_lowercase()).filter(|l| !l.is_empty()).collect())
+        .unwrap_or_default();
+    let initial_stamp_count = extracted_stamps.len();
+
     // Build classpath preserving child-first override by artifact group:name
     let mut cp_entries: Vec<PathBuf> = Vec::new();
     let mut seen_cp: HashSet<String> = HashSet::new();
@@ -420,7 +480,7 @@ pub fn spawn_minecraft(params: LaunchParams) -> Result<Child, String> {
                 {
                     let native_jar = libraries_dir.join(rel.replace('/', "\\"));
                     if native_jar.is_file() {
-                        extract_natives(&native_jar, &natives_dir);
+                        extract_natives(&native_jar, &natives_dir, &mut extracted_stamps);
                     }
                 }
             }
@@ -444,6 +504,12 @@ pub fn spawn_minecraft(params: LaunchParams) -> Result<Child, String> {
                 }
             }
         }
+    }
+
+    if extracted_stamps.len() > initial_stamp_count {
+        let mut lines: Vec<&str> = extracted_stamps.iter().map(String::as_str).collect();
+        lines.sort_unstable();
+        let _ = fs::write(&natives_stamp_path, lines.join("\n"));
     }
 
     // Add client JAR (check child version jar first, then inherited jar)
@@ -501,14 +567,43 @@ pub fn spawn_minecraft(params: LaunchParams) -> Result<Child, String> {
         vars.insert("quickPlayMultiplayer", addr.clone());
     }
 
-    let mut jvm_args: Vec<String> = vec![
-        format!("-Xmx{}M", params.memory_mib.max(512)),
-        "-XX:+UseG1GC".into(),
+    let extra_jvm_parsed = split_quoted_args(&params.extra_jvm);
+    let user_sets_xms = extra_jvm_parsed.iter().any(|a| a.starts_with("-Xms"));
+    let user_sets_gc = extra_jvm_parsed.iter().any(|a| {
+        matches!(
+            a.as_str(),
+            "-XX:+UseZGC"
+                | "-XX:+UseShenandoahGC"
+                | "-XX:+UseParallelGC"
+                | "-XX:+UseSerialGC"
+                | "-XX:+UseG1GC"
+        )
+    });
+
+    let max_mib = params.memory_mib.max(512);
+    let init_mib = (max_mib / 4).clamp(512, 1024).min(max_mib);
+
+    let mut jvm_args: Vec<String> = Vec::with_capacity(16);
+    if !user_sets_xms {
+        jvm_args.push(format!("-Xms{init_mib}M"));
+    }
+    jvm_args.push(format!("-Xmx{max_mib}M"));
+    if !user_sets_gc {
+        jvm_args.extend([
+            "-XX:+UnlockExperimentalVMOptions".into(),
+            "-XX:+UseG1GC".into(),
+            "-XX:G1NewSizePercent=20".into(),
+            "-XX:G1ReservePercent=20".into(),
+            "-XX:MaxGCPauseMillis=50".into(),
+            "-XX:G1HeapRegionSize=32M".into(),
+        ]);
+    }
+    jvm_args.extend([
         "-XX:-UseAdaptiveSizePolicy".into(),
         "-XX:-OmitStackTraceInFastThrow".into(),
         "-Dfml.ignoreInvalidMinecraftCertificates=true".into(),
         "-Dfml.ignorePatchDiscrepancies=true".into(),
-    ];
+    ]);
 
     let has_modern_jvm = chain.iter().any(|p| p.pointer("/arguments/jvm").is_some());
     if has_modern_jvm {
@@ -520,7 +615,7 @@ pub fn spawn_minecraft(params: LaunchParams) -> Result<Child, String> {
         jvm_args.push("-cp".into());
         jvm_args.push(classpath);
     }
-    jvm_args.extend(split_quoted_args(&params.extra_jvm));
+    jvm_args.extend(extra_jvm_parsed);
 
     let mut game_args: Vec<String> = Vec::new();
     let has_modern_game = chain.iter().any(|p| p.pointer("/arguments/game").is_some());
@@ -550,34 +645,51 @@ pub fn spawn_minecraft(params: LaunchParams) -> Result<Child, String> {
     if let Some(parent) = params.log_file.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let log_out = Arc::new(Mutex::new(
-        File::create(&params.log_file).map_err(|e| format!("无法创建游戏日志：{e}"))?,
-    ));
+    let log_file = File::create(&params.log_file).map_err(|e| format!("无法创建游戏日志：{e}"))?;
+    let log_out = Arc::new(Mutex::new(BufWriter::with_capacity(64 * 1024, log_file)));
 
-    let mut cmd = Command::new(&params.java_exe);
+    let launch_exe = resolve_launch_java_exe(&params.java_exe);
+    let mut cmd = Command::new(&launch_exe);
     cmd.current_dir(&params.game_dir)
         .args(&jvm_args)
         .arg(&main_class)
         .args(&game_args)
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+
+    #[cfg(windows)]
+    {
+        let prio_flag = match params.priority.as_str() {
+            "high" => HIGH_PRIORITY_CLASS,
+            "above_normal" | "above-normal" => ABOVE_NORMAL_PRIORITY_CLASS,
+            "below_normal" | "below-normal" => BELOW_NORMAL_PRIORITY_CLASS,
+            _ => 0,
+        };
+        cmd.creation_flags(CREATE_NO_WINDOW | prio_flag);
+    }
 
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("启动游戏进程失败（{}）：{e}", params.instance_id))?;
 
-    if let Some(stdout) = child.stdout.take() {
-        let log_writer = Arc::clone(&log_out);
-        let on_lan = params.on_lan_port.clone();
+    let spawn_pipe_reader = |stream: Box<dyn io::Read + Send>,
+                             log_writer: Arc<Mutex<BufWriter<File>>>,
+                             on_lan: Option<Arc<dyn Fn(u16) + Send + Sync>>| {
         std::thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            let mut buf = Vec::new();
+            let mut reader = BufReader::with_capacity(32 * 1024, stream);
+            let mut buf = Vec::with_capacity(512);
+            let mut last_flush = Instant::now();
             while let Ok(n) = reader.read_until(b'\n', &mut buf) {
                 if n == 0 {
                     break;
                 }
                 if let Ok(mut f) = log_writer.lock() {
                     let _ = f.write_all(&buf);
+                    if last_flush.elapsed() >= Duration::from_millis(500) {
+                        let _ = f.flush();
+                        last_flush = Instant::now();
+                    }
                 }
                 if let Some(ref cb) = on_lan {
                     let line = String::from_utf8_lossy(&buf);
@@ -587,30 +699,17 @@ pub fn spawn_minecraft(params: LaunchParams) -> Result<Child, String> {
                 }
                 buf.clear();
             }
+            if let Ok(mut f) = log_writer.lock() {
+                let _ = f.flush();
+            }
         });
+    };
+
+    if let Some(stdout) = child.stdout.take() {
+        spawn_pipe_reader(Box::new(stdout), Arc::clone(&log_out), params.on_lan_port.clone());
     }
     if let Some(stderr) = child.stderr.take() {
-        let log_writer = Arc::clone(&log_out);
-        let on_lan = params.on_lan_port.clone();
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(stderr);
-            let mut buf = Vec::new();
-            while let Ok(n) = reader.read_until(b'\n', &mut buf) {
-                if n == 0 {
-                    break;
-                }
-                if let Ok(mut f) = log_writer.lock() {
-                    let _ = f.write_all(&buf);
-                }
-                if let Some(ref cb) = on_lan {
-                    let line = String::from_utf8_lossy(&buf);
-                    if let Some(port) = parse_lan_port_from_log_line(&line) {
-                        cb(port);
-                    }
-                }
-                buf.clear();
-            }
-        });
+        spawn_pipe_reader(Box::new(stderr), Arc::clone(&log_out), params.on_lan_port.clone());
     }
 
     Ok(child)
@@ -663,5 +762,19 @@ mod tests {
             Some(45678)
         );
         assert_eq!(parse_lan_port_from_log_line("Normal log line"), None);
+    }
+
+    #[test]
+    fn prefers_sibling_javaw_when_available() {
+        let tmp = std::env::temp_dir().join(format!("pizza-javaw-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&tmp);
+        let java = tmp.join("java.exe");
+        let javaw = tmp.join("javaw.exe");
+        fs::write(&java, b"").unwrap();
+        assert_eq!(resolve_launch_java_exe(&java), java);
+        fs::write(&javaw, b"").unwrap();
+        #[cfg(windows)]
+        assert_eq!(resolve_launch_java_exe(&java), javaw);
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

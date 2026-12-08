@@ -1574,6 +1574,10 @@ async fn launcher_call(
             Ok(serde_json::to_value(java::memory_info(modded)).unwrap_or(json!({})))
         }
         "listJava" => {
+            let force_refresh = data.get("refresh").and_then(|v| v.as_bool()).unwrap_or(false);
+            if force_refresh {
+                java::invalidate_java_cache();
+            }
             let (extras, root) = {
                 let guard = state_arc.lock().map_err(|_| "状态锁异常")?;
                 let mut extras = vec![guard.stored.settings.java.clone()];
@@ -1679,18 +1683,16 @@ async fn launcher_call(
                 }
             }
 
-            // Pick Java: instance override -> global setting -> best auto-detected Java
-            let java_exe = inst
-                .java
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .or_else(|| (!settings.java.is_empty()).then_some(settings.java.as_str()))
-                .map(PathBuf::from)
-                .or_else(|| {
-                    let found = java::list_java(&[], &data_root);
-                    found.first().map(|j| PathBuf::from(&j.path))
-                })
-                .ok_or("未检测到可用的 Java，请在「设置 → 启动」中选择 java.exe")?;
+            let mc_root = if inst.mc_root.is_empty() {
+                PathBuf::from(&inst.directory)
+            } else {
+                PathBuf::from(&inst.mc_root)
+            };
+            let version_id = if inst.version_id.is_empty() {
+                inst.version.clone()
+            } else {
+                inst.version_id.clone()
+            };
 
             let memory_mib = if let Some(m) = inst.memory.filter(|&v| v > 0) {
                 (m as u64) * 1024
@@ -1718,17 +1720,6 @@ async fn launcher_call(
                 .filter(|s| !s.is_empty())
                 .map(String::from);
 
-            let mc_root = if inst.mc_root.is_empty() {
-                PathBuf::from(&inst.directory)
-            } else {
-                PathBuf::from(&inst.mc_root)
-            };
-            let version_id = if inst.version_id.is_empty() {
-                inst.version.clone()
-            } else {
-                inst.version_id.clone()
-            };
-
             let app_lan = app.clone();
             let state_lan = Arc::clone(&state_arc);
             let run_lan = Arc::clone(&running);
@@ -1738,33 +1729,63 @@ async fn launcher_call(
                 push_snapshot(&app_lan, &state_lan, &run_lan);
             });
 
-            let mut child = launch::spawn_minecraft(LaunchParams {
-                instance_id: id.clone(),
-                version_id,
-                mc_root,
-                game_dir: PathBuf::from(&inst.directory),
-                java_exe,
-                memory_mib,
-                fullscreen,
-                width,
-                height,
-                extra_jvm: format!(
-                    "{} {}",
-                    settings.jvm,
-                    inst.jvm.clone().unwrap_or_default()
-                ),
-                extra_game: format!(
-                    "{} {}",
-                    settings.game_args,
-                    inst.game_args.clone().unwrap_or_default()
-                ),
-                join_address,
-                join_world,
-                session,
-                log_file: data_root.join("logs").join(format!("game-{id}.log")),
-                launcher_version: APP_VERSION.into(),
-                on_lan_port: Some(on_lan_port),
-            })?;
+            // Offload Java resolution + classpath/natives prep + process spawn to blocking thread pool
+            let explicit_java = inst
+                .java
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or_else(|| (!settings.java.is_empty()).then_some(settings.java.as_str()))
+                .map(PathBuf::from);
+            let launch_id = id.clone();
+            let launch_game_dir = PathBuf::from(&inst.directory);
+            let launch_priority = settings.launch_priority.clone();
+            let launch_extra_jvm = format!(
+                "{} {}",
+                settings.jvm,
+                inst.jvm.clone().unwrap_or_default()
+            );
+            let launch_extra_game = format!(
+                "{} {}",
+                settings.game_args,
+                inst.game_args.clone().unwrap_or_default()
+            );
+            let launch_log_file = data_root.join("logs").join(format!("game-{id}.log"));
+            let launch_data_root = data_root.clone();
+
+            let mut child = tokio::task::spawn_blocking(move || -> Result<std::process::Child, String> {
+                let java_exe = match explicit_java {
+                    Some(p) => p,
+                    None => {
+                        let req_major = launch::required_java_major(&mc_root, &version_id);
+                        let found = java::list_java(&[], &launch_data_root);
+                        java::pick_java_for_major(&found, req_major)
+                            .map(|j| PathBuf::from(&j.path))
+                            .ok_or("未检测到可用的 Java，请在「设置 → 启动」中选择 java.exe")?
+                    }
+                };
+                launch::spawn_minecraft(LaunchParams {
+                    instance_id: launch_id,
+                    version_id,
+                    mc_root,
+                    game_dir: launch_game_dir,
+                    java_exe,
+                    memory_mib,
+                    priority: launch_priority,
+                    fullscreen,
+                    width,
+                    height,
+                    extra_jvm: launch_extra_jvm,
+                    extra_game: launch_extra_game,
+                    join_address,
+                    join_world,
+                    session,
+                    log_file: launch_log_file,
+                    launcher_version: APP_VERSION.into(),
+                    on_lan_port: Some(on_lan_port),
+                })
+            })
+            .await
+            .map_err(|e| format!("启动任务异常：{e}"))??;
 
             let pid = child.id();
             let started_at = now_ms();
@@ -1774,8 +1795,10 @@ async fn launcher_call(
                 guard.play_started_at.insert(id.clone(), started_at);
                 let iso_now = chrono::Utc::now().to_rfc3339();
                 if inst.external {
-                    guard.stored.external_settings.entry(id.clone()).or_default().played = Some(iso_now);
-                    guard.rescan_game_dirs();
+                    guard.stored.external_settings.entry(id.clone()).or_default().played = Some(iso_now.clone());
+                    if let Some(row) = guard.external_instances.iter_mut().find(|i| i.id == id) {
+                        row.played = Some(iso_now);
+                    }
                 } else if let Some(row) = guard.stored.instances.iter_mut().find(|i| i.id == id) {
                     row.played = Some(iso_now);
                 }
@@ -1803,8 +1826,10 @@ async fn launcher_call(
                 if let Ok(mut g) = state_exit.lock() {
                     g.play_started_at.remove(&id_exit);
                     if is_ext {
-                        g.stored.external_settings.entry(id_exit).or_default().playtime_ms += elapsed;
-                        g.rescan_game_dirs();
+                        g.stored.external_settings.entry(id_exit.clone()).or_default().playtime_ms += elapsed;
+                        if let Some(row) = g.external_instances.iter_mut().find(|i| i.id == id_exit) {
+                            row.playtime_ms += elapsed;
+                        }
                     } else if let Some(row) = g.stored.instances.iter_mut().find(|i| i.id == id_exit) {
                         row.playtime_ms += elapsed;
                     }
