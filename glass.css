@@ -1425,21 +1425,108 @@ button.account-cancel-add {
   font-weight: 800;
   letter-spacing: 0.02em;
 }
+.home-server-quick-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 8px;
+  margin: 0 0 10px;
+}
 button.home-server-discover {
   display: flex;
   align-items: center;
   justify-content: space-between;
   align-self: stretch;
-  margin: 0 0 10px;
-  padding: 9px 13px;
-  min-height: 38px;
+  margin: 0;
+  padding: 9px 12px;
+  min-height: 36px;
   border-radius: 8px;
   background: var(--sel-bg);
   border: 1px solid var(--sel-border);
   color: var(--sel-ink);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 800;
   transition: filter 120ms ease, transform 100ms ease;
+}
+button.home-server-public-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.multiplayer-page {
+  gap: 14px;
+}
+.tc-card-head {
+  align-items: center;
+  gap: 8px;
+}
+.tc-card-head h2 {
+  margin: 0;
+}
+.tc-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+.tc-pill.is-live {
+  background: rgba(27, 147, 103, 0.14);
+  border-color: rgba(27, 147, 103, 0.36);
+  color: #16885e;
+}
+:root[data-theme="dark"] .tc-pill.is-live {
+  color: #34d399;
+}
+.tc-pill.is-busy {
+  background: var(--sel-bg);
+  border-color: var(--sel-border);
+  color: var(--sel-ink);
+}
+.tc-members {
+  display: grid;
+  gap: 6px;
+}
+.tc-member-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  font-size: 12px;
+  font-weight: 600;
+}
+.lan-fold-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  list-style: none;
+}
+.lan-fold-summary::-webkit-details-marker {
+  display: none;
+}
+.lan-fold-body {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--divider);
+}
+.lan-fold-body h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
 }
 button.home-server-discover::after { display: none; }
 button.home-server-discover:hover { filter: brightness(1.08); }

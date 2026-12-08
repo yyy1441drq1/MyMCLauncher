@@ -126,8 +126,38 @@ pub struct JobHandle {
 }
 
 impl JobHandle {
+    pub fn job_id(&self) -> &str {
+        &self.job_id
+    }
+
     pub fn token(&self) -> Arc<JobToken> {
         Arc::clone(&self.token)
+    }
+
+    pub fn set_pack_review(&self, review: Option<Value>, detail: Option<&str>) {
+        let cb = {
+            let mut g = match self.manager.inner.lock() {
+                Ok(g) => g,
+                Err(_) => return,
+            };
+            if let Some(entry) = g.items.iter_mut().find(|it| it.view.id == self.job_id) {
+                entry.view.pack_review = review.clone();
+                if review.is_some() {
+                    entry.view.status = "paused".into();
+                    entry.view.speed = 0;
+                    if let Some(d) = detail {
+                        entry.view.detail = d.to_string();
+                    }
+                } else if entry.view.status == "paused" {
+                    entry.view.status = "running".into();
+                    if let Some(d) = detail {
+                        entry.view.detail = d.to_string();
+                    }
+                }
+            }
+            Arc::clone(&g.on_change)
+        };
+        cb();
     }
 
     pub async fn checkpoint(&self) -> Result<(), String> {

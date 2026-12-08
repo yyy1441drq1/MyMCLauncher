@@ -1170,9 +1170,48 @@ async function getFiles() {
   render()
 }
 
+let tcPollTimer: ReturnType<typeof setInterval> | undefined
+
+function syncTerracottaPolling() {
+  const active =
+    ui.route === 'settings-multiplayer' &&
+    Boolean(ui.terracotta && (ui.terracotta.running || ui.terracotta.downloading))
+  if (active && !tcPollTimer) {
+    tcPollTimer = setInterval(() => {
+      if (ui.route !== 'settings-multiplayer') {
+        clearInterval(tcPollTimer)
+        tcPollTimer = undefined
+        return
+      }
+      void refreshTerracotta()
+    }, 1200)
+  } else if (!active && tcPollTimer) {
+    clearInterval(tcPollTimer)
+    tcPollTimer = undefined
+  }
+}
+
+async function refreshTerracotta() {
+  try {
+    const next = await apiCall('terracottaState')
+    const changed = JSON.stringify(next) !== JSON.stringify(ui.terracotta)
+    ui.terracotta = next
+    syncTerracottaPolling()
+    if (changed && ui.route === 'settings-multiplayer') render()
+  } catch {
+    // Keep last known snapshot on transient poll errors
+  }
+}
+
 async function refreshRoom() {
   try {
-    ui.room = await apiCall('roomInfo')
+    const [room, tc] = await Promise.all([
+      apiCall('roomInfo'),
+      apiCall('terracottaState').catch(() => ui.terracotta),
+    ])
+    ui.room = room
+    if (tc) ui.terracotta = tc
+    syncTerracottaPolling()
     if (ui.route === 'settings-multiplayer') render()
   } catch (error) {
     fail(error)
@@ -2695,6 +2734,31 @@ const actions: Record<string, Action> = {
     await apiCall('copy', { text })
     notify('已复制')
   },
+  'terracotta-host': async () => {
+    ui.tcBusy = true
+    render()
+    try {
+      ui.terracotta = await apiCall('terracottaHost')
+      syncTerracottaPolling()
+      notify('陶瓦联机房主模式已开启，请在游戏内点「对局域网开放」')
+    } finally {
+      ui.tcBusy = false
+      if (ui.route === 'settings-multiplayer') render()
+    }
+  },
+  'terracotta-stop': async () => {
+    ui.tcBusy = true
+    render()
+    try {
+      ui.terracotta = await apiCall('terracottaStop')
+      syncTerracottaPolling()
+      notify('已关闭陶瓦联机')
+    } finally {
+      ui.tcBusy = false
+      if (ui.route === 'settings-multiplayer') render()
+    }
+  },
+  'terracotta-join-game': ({ address }) => launchSelected(selectedId(), address),
   probe: async () => {
     ui.roomStatus = '正在检测 TCP 连接…'
     render()
@@ -3147,7 +3211,8 @@ document.addEventListener('input', (event) => {
       fieldName === 'versionQuery' ||
       fieldName === 'fileQuery' ||
       fieldName === 'installName' ||
-      fieldName === 'joinAddress'
+      fieldName === 'joinAddress' ||
+      fieldName === 'tcRoomCode'
     )
       ui[fieldName] = el.value
     if (
@@ -3265,7 +3330,40 @@ const forms: Record<string, (data: FormValues) => unknown> = {
       ...(category !== undefined ? { category } : {}),
       ...(sort !== undefined ? { sort: sort as CatalogueSort } : {}),
     }),
-  join: ({ address }) => apiCall('launch', { id: selectedId(), address }),
+  'terracotta-guest': async ({ code }) => {
+    const trimmed = (code || ui.tcRoomCode || '').trim()
+    if (!trimmed) throw Error('请输入好友分享的联机码')
+    ui.tcRoomCode = trimmed
+    ui.tcBusy = true
+    render()
+    try {
+      ui.terracotta = await apiCall('terracottaGuest', { code: trimmed })
+      syncTerracottaPolling()
+      notify('正在加入陶瓦联机房间')
+    } finally {
+      ui.tcBusy = false
+      if (ui.route === 'settings-multiplayer') render()
+    }
+  },
+  join: async ({ address }) => {
+    const trimmed = (address || '').trim()
+    // If user accidentally pastes a Terracotta room code into LAN join, route cleanly to Terracotta
+    if (/^[UC]\/[A-Z0-9-]{8,}$/i.test(trimmed) || /^[A-Z0-9]{4}(-[A-Z0-9]{4}){3,}$/i.test(trimmed)) {
+      ui.tcRoomCode = trimmed
+      ui.tcBusy = true
+      render()
+      try {
+        ui.terracotta = await apiCall('terracottaGuest', { code: trimmed })
+        syncTerracottaPolling()
+        notify('识别为陶瓦联机码，已自动切换为跨网加入')
+      } finally {
+        ui.tcBusy = false
+        if (ui.route === 'settings-multiplayer') render()
+      }
+      return
+    }
+    await apiCall('launch', { id: selectedId(), address: trimmed })
+  },
 }
 
 document.addEventListener('submit', (event) => {

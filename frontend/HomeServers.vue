@@ -204,9 +204,15 @@ onBeforeUnmount(() => { active = false; clearInterval(timer); clearTimeout(probe
         </button>
       </div>
     </header>
-    <button type="button" class="home-server-discover" data-route="public-servers"><span>浏览公开服务器</span>
-      <PxIcon name="arrowRight" />
-    </button>
+    <div class="home-server-quick-row">
+      <button type="button" class="home-server-discover" data-route="settings-multiplayer">
+        <span>好友联机</span>
+        <PxIcon name="arrowRight" />
+      </button>
+      <button type="button" class="secondary home-server-public-btn" data-route="public-servers">
+        <span>公开服务器</span>
+      </button>
+    </div>
     <p v-if="error" class="small notice-error" role="alert">{{ error }}</p>
     <div v-else-if="loading && !groups.length" class="home-servers-loading"><PixelLoader small label="正在读取服务器" /></div>
     <p v-else-if="!visibleGroups.length" class="small muted">还没有保存的服务器。</p>

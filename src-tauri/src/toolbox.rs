@@ -287,9 +287,9 @@ pub fn trash_path(target: &Path) -> Result<(), String> {
     }
 }
 
-pub fn room_info() -> Value {
+fn collect_local_ipv4s() -> Vec<String> {
     let mut local = Vec::new();
-    // Outbound UDP socket trick reliably finds the primary active LAN IPv4 without extra crates
+    // Primary active route IPv4 first
     if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
         if sock.connect("8.8.8.8:80").is_ok() {
             if let Ok(addr) = sock.local_addr() {
@@ -300,7 +300,44 @@ pub fn room_info() -> Value {
             }
         }
     }
-    json!({ "local": local, "host": [] })
+    // Also probe additional private LAN interfaces via `ipconfig` on Windows
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if let Ok(out) = std::process::Command::new("ipconfig")
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines() {
+                if !line.contains("IPv4") {
+                    continue;
+                }
+                if let Some((_, rhs)) = line.rsplit_once(':') {
+                    let candidate = rhs.trim().trim_end_matches("(Preferred)").trim();
+                    if let Ok(v4) = candidate.parse::<std::net::Ipv4Addr>() {
+                        if !v4.is_loopback() && !v4.is_link_local() {
+                            let s = v4.to_string();
+                            if !local.contains(&s) {
+                                local.push(s);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    local
+}
+
+pub fn room_info(running_hosts: Vec<(String, u16)>) -> Value {
+    let local = collect_local_ipv4s();
+    let host: Vec<Value> = running_hosts
+        .into_iter()
+        .map(|(instance, port)| json!({ "instance": instance, "port": port }))
+        .collect();
+    json!({ "local": local, "host": host })
 }
 
 #[cfg(test)]

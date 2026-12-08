@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, UNIX_EPOCH};
 
-const MCIM_MIRROR: &str = "https://mod.mcimirror.top";
+pub(crate) const MCIM_MIRROR: &str = "https://mod.mcimirror.top";
 const MOD_CSV_GZ: &[u8] = include_bytes!("../../data/mod.csv.gz");
 const MODPACK_CSV_GZ: &[u8] = include_bytes!("../../data/modpack.csv.gz");
 
@@ -230,7 +230,7 @@ pub fn is_valid_wiki_url(url: &str) -> bool {
         || url.starts_with("https://www.mcmod.cn/modpack/")
 }
 
-fn url_encode(s: &str) -> String {
+pub(crate) fn url_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
@@ -246,7 +246,7 @@ fn url_encode(s: &str) -> String {
 
 // ==================== API HELPERS ====================
 
-async fn modrinth_json(client: &reqwest::Client, route: &str, prefer_mirror: bool) -> Result<Value, String> {
+pub(crate) async fn modrinth_json(client: &reqwest::Client, route: &str, prefer_mirror: bool) -> Result<Value, String> {
     let official = format!("https://api.modrinth.com/v2{route}");
     let mirror = format!("{MCIM_MIRROR}/modrinth/v2{route}");
     let urls = if prefer_mirror {
@@ -268,7 +268,7 @@ async fn modrinth_json(client: &reqwest::Client, route: &str, prefer_mirror: boo
     Err(last_err)
 }
 
-async fn curseforge_request(
+pub(crate) async fn curseforge_request(
     client: &reqwest::Client,
     route: &str,
     post_body: Option<Value>,
@@ -1390,30 +1390,25 @@ pub struct InstalledPackInfo {
     pub profile: String,
     pub game_dir: PathBuf,
     pub mc_root: PathBuf,
+    pub format: String,
+    pub release: Option<String>,
 }
 
-/// Download a Modrinth `.mrpack` or CurseForge `.zip` modpack archive to cache and install it as a new instance.
-#[allow(clippy::too_many_arguments)]
-pub async fn install_online_modpack(
+/// Download an online Modrinth `.mrpack` or CurseForge `.zip` archive to local cache and return `(archive_path, release_number)`.
+pub async fn download_online_pack_archive(
     platform: &str,
     project_id: &str,
     version_id: &str,
-    name_hint: &str,
-    instance_id: &str,
     data_root: &Path,
-    target_dir: Option<&Path>,
-    reuse_roots: &[PathBuf],
     prefer_mirror: bool,
-    threads: usize,
-    java_override: &str,
     job: &JobHandle,
-) -> Result<InstalledPackInfo, String> {
+) -> Result<(PathBuf, Option<String>), String> {
     let client = make_http_client();
     let cache_dir = data_root.join("cache").join("packs");
     fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
     job.report_percent("获取整合包信息", 3, 0, None);
 
-    let (pack_file, urls, sha1, size) = if platform == "curseforge" {
+    let (pack_file, urls, sha1, size, release_num) = if platform == "curseforge" {
         let resp = curseforge_request(
             &client,
             &format!("/mods/{project_id}/files/{version_id}"),
@@ -1425,6 +1420,11 @@ pub async fn install_online_modpack(
             .get("fileName")
             .and_then(|v| v.as_str())
             .unwrap_or("modpack.zip");
+        let display = file_obj
+            .get("displayName")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(String::from);
         let dl_url = file_obj
             .get("downloadUrl")
             .and_then(|v| v.as_str())
@@ -1441,9 +1441,21 @@ pub async fn install_online_modpack(
             })
             .map(String::from);
         let size = file_obj.get("fileLength").and_then(|v| v.as_u64());
-        (cache_dir.join(format!("cf-{version_id}-{fname}")), vec![dl_url], sha1, size)
+        (
+            cache_dir.join(format!("cf-{version_id}-{fname}")),
+            vec![dl_url],
+            sha1,
+            size,
+            display,
+        )
     } else {
         let ver = modrinth_json(&client, &format!("/version/{version_id}"), prefer_mirror).await?;
+        let release_num = ver
+            .get("version_number")
+            .and_then(|v| v.as_str())
+            .or_else(|| ver.get("name").and_then(|v| v.as_str()))
+            .filter(|s| !s.is_empty())
+            .map(String::from);
         let files = ver
             .get("files")
             .and_then(|v| v.as_array())
@@ -1476,7 +1488,13 @@ pub async fn install_online_modpack(
             .and_then(|v| v.as_str())
             .map(String::from);
         let size = primary.get("size").and_then(|v| v.as_u64());
-        (cache_dir.join(format!("mr-{version_id}-{fname}")), urls, sha1, size)
+        (
+            cache_dir.join(format!("mr-{version_id}-{fname}")),
+            urls,
+            sha1,
+            size,
+            release_num,
+        )
     };
 
     let art = DownloadArtifact {
@@ -1489,8 +1507,36 @@ pub async fn install_online_modpack(
         candidates: vec![],
     };
     download_file(&client, &art, &job.token(), |_, _, _| {}).await?;
+    Ok((pack_file, release_num))
+}
 
-    install_pack_archive(
+/// Download a Modrinth `.mrpack` or CurseForge `.zip` modpack archive to cache and install it as a new instance.
+#[allow(clippy::too_many_arguments)]
+pub async fn install_online_modpack(
+    platform: &str,
+    project_id: &str,
+    version_id: &str,
+    name_hint: &str,
+    instance_id: &str,
+    data_root: &Path,
+    target_dir: Option<&Path>,
+    reuse_roots: &[PathBuf],
+    prefer_mirror: bool,
+    threads: usize,
+    java_override: &str,
+    job: &JobHandle,
+) -> Result<InstalledPackInfo, String> {
+    let (pack_file, release_num) = download_online_pack_archive(
+        platform,
+        project_id,
+        version_id,
+        data_root,
+        prefer_mirror,
+        job,
+    )
+    .await?;
+
+    let mut info = install_pack_archive(
         &pack_file,
         name_hint,
         instance_id,
@@ -1502,7 +1548,11 @@ pub async fn install_online_modpack(
         java_override,
         job,
     )
-    .await
+    .await?;
+    if info.release.is_none() {
+        info.release = release_num;
+    }
+    Ok(info)
 }
 
 /// Inspect a local `.mrpack` or CurseForge `.zip` pack file and return preview metadata.
@@ -1532,6 +1582,11 @@ pub fn inspect_pack_file(path: &Path) -> Result<Value, String> {
             .and_then(|v| v.as_str())
             .unwrap_or(&fallback_name)
             .to_string();
+        let release = idx
+            .get("versionId")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(String::from);
         let file_count = idx
             .get("files")
             .and_then(|v| v.as_array())
@@ -1542,6 +1597,7 @@ pub fn inspect_pack_file(path: &Path) -> Result<Value, String> {
             "path": path.to_string_lossy(),
             "format": "mrpack",
             "name": name,
+            "release": release,
             "version": mc,
             "loader": loader,
             "loaderVersion": loader_ver,
@@ -1565,6 +1621,11 @@ pub fn inspect_pack_file(path: &Path) -> Result<Value, String> {
             .and_then(|v| v.as_str())
             .unwrap_or(&fallback_name)
             .to_string();
+        let release = mf
+            .get("version")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(String::from);
         let file_count = mf
             .get("files")
             .and_then(|v| v.as_array())
@@ -1575,6 +1636,7 @@ pub fn inspect_pack_file(path: &Path) -> Result<Value, String> {
             "path": path.to_string_lossy(),
             "format": "curseforge",
             "name": name,
+            "release": release,
             "version": mc,
             "loader": loader,
             "loaderVersion": loader_ver,
@@ -1838,6 +1900,11 @@ pub async fn install_pack_archive(
         }
     }
 
+    let download_records: Vec<(PathBuf, Option<String>, Option<u64>)> = downloads
+        .iter()
+        .map(|a| (a.target.clone(), a.sha1.clone(), a.size))
+        .collect();
+
     if !downloads.is_empty() {
         let j = job.clone();
         download_batch(&client, downloads, threads, job.token(), move |p| {
@@ -1852,8 +1919,30 @@ pub async fn install_pack_archive(
         .await?;
     }
 
-    // Step 3: Extract overrides/ and client-overrides/
+    // Step 3: Extract overrides/ and client-overrides/ & record managed manifest
     job.report_percent("解压整合包覆盖文件", 96, 0, None);
+    let mut managed_entries: Vec<crate::pack_update::ManagedFileEntry> = Vec::new();
+    for (target, known_sha1, known_size) in &download_records {
+        if let Ok(rel) = target.strip_prefix(&game_dir) {
+            let rel_s = rel.to_string_lossy().replace('\\', "/");
+            if !crate::pack_update::is_user_protected_path(&rel_s) {
+                let sha1 = known_sha1
+                    .clone()
+                    .or_else(|| crate::pack_update::sha1_file_hex(target))
+                    .unwrap_or_default();
+                let size = fs::metadata(target).map(|m| m.len()).unwrap_or(known_size.unwrap_or(0));
+                managed_entries.push(crate::pack_update::ManagedFileEntry {
+                    path: rel_s,
+                    sha1,
+                    size,
+                    source: "index".into(),
+                    project_id: None,
+                    file_id: None,
+                    required: true,
+                });
+            }
+        }
+    }
     {
         let f = File::open(archive_path).map_err(|e| e.to_string())?;
         let mut archive = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
@@ -1874,10 +1963,39 @@ pub async fn install_pack_archive(
                     }
                     let mut out = File::create(&dest).map_err(|e| e.to_string())?;
                     std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+                    drop(out);
+                    if !crate::pack_update::is_user_protected_path(rel) {
+                        if let Some(sha1) = crate::pack_update::sha1_file_hex(&dest) {
+                            let size = fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+                            managed_entries.retain(|m| !m.path.eq_ignore_ascii_case(rel));
+                            managed_entries.push(crate::pack_update::ManagedFileEntry {
+                                path: rel.to_string(),
+                                sha1,
+                                size,
+                                source: "override".into(),
+                                project_id: None,
+                                file_id: None,
+                                required: false,
+                            });
+                        }
+                    }
                 }
             }
         }
     }
+    let release = meta
+        .get("release")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let _ = crate::pack_update::save_pack_manifest(
+        &game_dir,
+        &crate::pack_update::PackManifestFile {
+            schema: 1,
+            release_id: release.clone(),
+            files: managed_entries,
+        },
+    );
 
     job.report_percent("整合包安装完成", 100, 0, Some(0));
     Ok(InstalledPackInfo {
@@ -1888,6 +2006,8 @@ pub async fn install_pack_archive(
         profile: installed.profile,
         game_dir,
         mc_root,
+        format: format.to_string(),
+        release,
     })
 }
 

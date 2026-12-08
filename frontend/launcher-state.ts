@@ -11,6 +11,7 @@ import type {
   ResourceSite,
   ResourceType,
   RoomInfo,
+  TerracottaState,
   VersionFilter,
 } from './launcher-types'
 
@@ -174,6 +175,9 @@ export const ui = {
   room: null as RoomInfo | null,
   joinAddress: '',
   roomStatus: '',
+  terracotta: null as TerracottaState | null,
+  tcRoomCode: '',
+  tcBusy: false,
   packTasks: [] as string[],
   packReturn: 'home',
   tasksReturn: 'home',

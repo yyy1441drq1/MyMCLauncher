@@ -3,10 +3,10 @@ use crate::servers::parse_server_address;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub struct LaunchParams {
     pub instance_id: String,
@@ -25,11 +25,13 @@ pub struct LaunchParams {
     pub session: AuthorizedSession,
     pub log_file: PathBuf,
     pub launcher_version: String,
+    pub on_lan_port: Option<Arc<dyn Fn(u16) + Send + Sync>>,
 }
 
 #[derive(Default)]
 pub struct RunningGames {
     children: Mutex<HashMap<String, u32>>,
+    lan_ports: Mutex<HashMap<String, u16>>,
 }
 
 impl RunningGames {
@@ -43,6 +45,22 @@ impl RunningGames {
         if let Ok(mut map) = self.children.lock() {
             map.remove(instance_id);
         }
+        if let Ok(mut lan) = self.lan_ports.lock() {
+            lan.remove(instance_id);
+        }
+    }
+
+    pub fn set_lan_port(&self, instance_id: &str, port: u16) {
+        if let Ok(mut lan) = self.lan_ports.lock() {
+            lan.insert(instance_id.to_string(), port);
+        }
+    }
+
+    pub fn lan_hosts(&self) -> Vec<(String, u16)> {
+        self.lan_ports
+            .lock()
+            .map(|m| m.iter().map(|(k, &v)| (k.clone(), v)).collect())
+            .unwrap_or_default()
     }
 
     pub fn is_running(&self, instance_id: &str) -> bool {
@@ -63,6 +81,61 @@ impl RunningGames {
             .args(["/PID", &pid.to_string(), "/T", "/F"])
             .status();
         Ok(())
+    }
+}
+
+pub fn parse_lan_port_from_log_line(line: &str) -> Option<u16> {
+    if let Some(start) = line.find("[AD]") {
+        let rest = &line[start + 4..];
+        if let Some(end) = rest.find("[/AD]") {
+            if let Ok(port) = rest[..end].trim().parse::<u16>() {
+                if port > 0 {
+                    return Some(port);
+                }
+            }
+        }
+    }
+    let markers = [
+        "Local game hosted on port",
+        "Started serving on",
+        "本地游戏已在端口",
+        "已在端口",
+        "本地遊戲已在連接埠",
+        "已在連接埠",
+    ];
+    for marker in markers {
+        if let Some(idx) = line.find(marker) {
+            let after = &line[idx + marker.len()..];
+            let digits: String = after
+                .chars()
+                .skip_while(|c| !c.is_ascii_digit())
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if let Ok(port) = digits.parse::<u16>() {
+                if port > 0 {
+                    return Some(port);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn append_fallback_join_args(game_args: &mut Vec<String>, join_address: Option<&str>) {
+    let Some(addr) = join_address.map(str::trim).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let already_has_join = game_args
+        .iter()
+        .any(|arg| arg == "--quickPlayMultiplayer" || arg == "--server");
+    if already_has_join {
+        return;
+    }
+    if let Ok((host, port, _)) = parse_server_address(addr) {
+        game_args.push("--server".into());
+        game_args.push(host);
+        game_args.push("--port".into());
+        game_args.push(port.to_string());
     }
 }
 
@@ -464,15 +537,10 @@ pub fn spawn_minecraft(params: LaunchParams) -> Result<Child, String> {
         for tok in split_quoted_args(legacy) {
             game_args.push(substitute_vars(&tok, &vars));
         }
-        if let Some(ref addr) = params.join_address {
-            if let Ok((host, port, _)) = parse_server_address(addr) {
-                game_args.push("--server".into());
-                game_args.push(host);
-                game_args.push("--port".into());
-                game_args.push(port.to_string());
-            }
-        }
     }
+
+    // Covers both legacy (<1.13) and modern pre-QuickPlay (1.13–1.19.4) versions
+    append_fallback_join_args(&mut game_args, params.join_address.as_deref());
 
     if params.fullscreen && !game_args.iter().any(|a| a == "--fullscreen") {
         game_args.push("--fullscreen".into());
@@ -482,19 +550,70 @@ pub fn spawn_minecraft(params: LaunchParams) -> Result<Child, String> {
     if let Some(parent) = params.log_file.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let log_out = File::create(&params.log_file).map_err(|e| format!("无法创建游戏日志：{e}"))?;
-    let log_err = log_out.try_clone().map_err(|e| e.to_string())?;
+    let log_out = Arc::new(Mutex::new(
+        File::create(&params.log_file).map_err(|e| format!("无法创建游戏日志：{e}"))?,
+    ));
 
     let mut cmd = Command::new(&params.java_exe);
     cmd.current_dir(&params.game_dir)
         .args(&jvm_args)
         .arg(&main_class)
         .args(&game_args)
-        .stdout(Stdio::from(log_out))
-        .stderr(Stdio::from(log_err));
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
-    cmd.spawn()
-        .map_err(|e| format!("启动游戏进程失败（{}）：{e}", params.instance_id))
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("启动游戏进程失败（{}）：{e}", params.instance_id))?;
+
+    if let Some(stdout) = child.stdout.take() {
+        let log_writer = Arc::clone(&log_out);
+        let on_lan = params.on_lan_port.clone();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut buf = Vec::new();
+            while let Ok(n) = reader.read_until(b'\n', &mut buf) {
+                if n == 0 {
+                    break;
+                }
+                if let Ok(mut f) = log_writer.lock() {
+                    let _ = f.write_all(&buf);
+                }
+                if let Some(ref cb) = on_lan {
+                    let line = String::from_utf8_lossy(&buf);
+                    if let Some(port) = parse_lan_port_from_log_line(&line) {
+                        cb(port);
+                    }
+                }
+                buf.clear();
+            }
+        });
+    }
+    if let Some(stderr) = child.stderr.take() {
+        let log_writer = Arc::clone(&log_out);
+        let on_lan = params.on_lan_port.clone();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stderr);
+            let mut buf = Vec::new();
+            while let Ok(n) = reader.read_until(b'\n', &mut buf) {
+                if n == 0 {
+                    break;
+                }
+                if let Ok(mut f) = log_writer.lock() {
+                    let _ = f.write_all(&buf);
+                }
+                if let Some(ref cb) = on_lan {
+                    let line = String::from_utf8_lossy(&buf);
+                    if let Some(port) = parse_lan_port_from_log_line(&line) {
+                        cb(port);
+                    }
+                }
+                buf.clear();
+            }
+        });
+    }
+
+    Ok(child)
 }
 
 #[cfg(test)]
@@ -513,5 +632,36 @@ mod tests {
             maven_to_rel_path("net.fabricmc:fabric-loader:0.16.10", None).unwrap(),
             "net/fabricmc/fabric-loader/0.16.10/fabric-loader-0.16.10.jar"
         );
+    }
+
+    #[test]
+    fn appends_fallback_server_args_for_pre_quickplay_versions() {
+        let mut modern_119 = vec!["--username".into(), "Steve".into()];
+        append_fallback_join_args(&mut modern_119, Some("play.example.com:25566"));
+        assert_eq!(
+            modern_119,
+            vec!["--username", "Steve", "--server", "play.example.com", "--port", "25566"]
+        );
+
+        let mut modern_121 = vec!["--quickPlayMultiplayer".into(), "play.example.com".into()];
+        append_fallback_join_args(&mut modern_121, Some("play.example.com:25566"));
+        assert_eq!(modern_121.len(), 2);
+    }
+
+    #[test]
+    fn parses_lan_port_from_en_zh_and_multicast_lines() {
+        assert_eq!(
+            parse_lan_port_from_log_line("[16:40:01] [Render thread/INFO]: Local game hosted on port 51234"),
+            Some(51234)
+        );
+        assert_eq!(
+            parse_lan_port_from_log_line("[16:40:01] [Render thread/INFO]: 本地游戏已在端口 54321 上开启"),
+            Some(54321)
+        );
+        assert_eq!(
+            parse_lan_port_from_log_line("[MOTD]Steve - New World[/MOTD][AD]45678[/AD]"),
+            Some(45678)
+        );
+        assert_eq!(parse_lan_port_from_log_line("Normal log line"), None);
     }
 }

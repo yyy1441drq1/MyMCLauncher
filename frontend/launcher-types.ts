@@ -331,6 +331,24 @@ export interface RoomInfo {
   host: { instance: string; port: number }[]
   local: string[]
 }
+export interface TerracottaProfile {
+  name: string
+  kind: string
+  vendor: string
+}
+export interface TerracottaState {
+  installed: boolean
+  version: string
+  running: boolean
+  downloading: boolean
+  downloadProgress?: number | null
+  state: string
+  room?: string | null
+  guestUrl?: string | null
+  difficulty?: string | null
+  profiles: TerracottaProfile[]
+  error?: string | null
+}
 export interface SavedServer {
   index: number
   name: string
@@ -383,6 +401,10 @@ interface LauncherResults {
   modMetadata: Pick<InstalledFile, 'name' | 'mtimeMs' | 'size' | 'mods'>[]
   instanceWorlds: { id: string; name: string }[]
   roomInfo: RoomInfo
+  terracottaState: TerracottaState
+  terracottaHost: TerracottaState
+  terracottaGuest: TerracottaState
+  terracottaStop: TerracottaState
   recentPlay: RecentPlay | null
   searchPublicServers: { results: PublicServer[]; next: number | null }
   publicServerDetails: PublicServerDetails

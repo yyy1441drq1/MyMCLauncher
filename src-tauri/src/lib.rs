@@ -9,8 +9,10 @@ mod launch;
 mod manifest;
 mod nbt;
 mod news;
+mod pack_update;
 mod servers;
 mod skins;
+mod terracotta;
 mod toolbox;
 mod updater;
 
@@ -176,6 +178,12 @@ pub struct InstanceRecord {
     pub dir_id: Option<String>,
     #[serde(default)]
     pub dir_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack: Option<pack_update::PackOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack_backup: Option<pack_update::PackBackupMeta>,
+    #[serde(default)]
+    pub pack_recovery_needed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -241,6 +249,7 @@ struct AppState {
     active_login: Option<ActiveLogin>,
     optifine_file: Option<PathBuf>,
     local_pack_previews: HashMap<String, PathBuf>,
+    pack_updates: HashMap<String, pack_update::PackUpdateHint>,
     sequence: u64,
 }
 
@@ -264,6 +273,7 @@ impl AppState {
             active_login: None,
             optifine_file: None,
             local_pack_previews: HashMap::new(),
+            pack_updates: HashMap::new(),
             sequence: 1,
         };
         s.rescan_game_dirs();
@@ -342,6 +352,9 @@ impl AppState {
                             external: true,
                             dir_id: Some(reg.id.clone()),
                             dir_label: Some(reg.label.clone()),
+                            pack: None,
+                            pack_backup: None,
+                            pack_recovery_needed: false,
                         });
                     }
                 }
@@ -408,6 +421,9 @@ impl AppState {
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("running".into(), json!(is_running));
                     obj.insert("playStartedAt".into(), json!(started));
+                    if let Some(upd) = self.pack_updates.get(&inst.id) {
+                        obj.insert("packUpdate".into(), json!(upd));
+                    }
                 }
                 val
             })
@@ -1591,6 +1607,15 @@ async fn launcher_call(
                 inst.version_id.clone()
             };
 
+            let app_lan = app.clone();
+            let state_lan = Arc::clone(&state_arc);
+            let run_lan = Arc::clone(&running);
+            let id_lan = id.clone();
+            let on_lan_port: Arc<dyn Fn(u16) + Send + Sync> = Arc::new(move |port| {
+                run_lan.set_lan_port(&id_lan, port);
+                push_snapshot(&app_lan, &state_lan, &run_lan);
+            });
+
             let mut child = launch::spawn_minecraft(LaunchParams {
                 instance_id: id.clone(),
                 version_id,
@@ -1616,6 +1641,7 @@ async fn launcher_call(
                 session,
                 log_file: data_root.join("logs").join(format!("game-{id}.log")),
                 launcher_version: APP_VERSION.into(),
+                on_lan_port: Some(on_lan_port),
             })?;
 
             let pid = child.id();
@@ -1971,6 +1997,9 @@ async fn launcher_call(
                                     external: false,
                                     dir_id: target_dir.as_ref().map(|(id, _, _)| id.clone()),
                                     dir_label: target_dir.as_ref().map(|(_, lbl, _)| lbl.clone()),
+                                    pack: None,
+                                    pack_backup: None,
+                                    pack_recovery_needed: false,
                                 });
                                 g.stored.selected = Some(inst_id.clone());
                                 g.sequence += 1;
@@ -2511,6 +2540,15 @@ async fn launcher_call(
                                     external: false,
                                     dir_id: target_dir.as_ref().map(|(id, _, _)| id.clone()),
                                     dir_label: target_dir.as_ref().map(|(_, lbl, _)| lbl.clone()),
+                                    pack: Some(pack_update::PackOrigin {
+                                        format: installed.format,
+                                        platform: Some(platform.clone()),
+                                        project: Some(proj_id.clone()),
+                                        release_id: Some(ver_id.clone()),
+                                        release: installed.release,
+                                    }),
+                                    pack_backup: None,
+                                    pack_recovery_needed: false,
                                 });
                                 g.stored.selected = Some(inst_id.clone());
                                 g.sequence += 1;
@@ -2754,18 +2792,81 @@ async fn launcher_call(
                     })
                     .unwrap_or_default()
             };
+            let existing_instances: Vec<InstanceRecord> = state_arc
+                .lock()
+                .map(|g| g.stored.instances.clone())
+                .unwrap_or_default();
+            let existing_names: HashSet<String> = existing_instances
+                .iter()
+                .map(|i| i.name.to_ascii_lowercase())
+                .collect();
+
             let mut results = Vec::new();
             let mut previews_to_store = Vec::new();
             for p in paths {
+                let file_label = p
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("整合包")
+                    .to_string();
                 match content::inspect_pack_file(&p) {
-                    Ok(meta) => {
+                    Ok(mut meta) => {
                         if let Some(pid) = meta.get("id").and_then(|v| v.as_str()) {
-                            previews_to_store.push((pid.to_string(), p));
+                            previews_to_store.push((pid.to_string(), p.clone()));
+                        }
+                        let base_name = meta
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("整合包")
+                            .to_string();
+                        let fmt = meta
+                            .get("format")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let conflict = existing_names.contains(&base_name.to_ascii_lowercase());
+                        let mut suggested = base_name.clone();
+                        if conflict {
+                            let mut n = 2usize;
+                            while existing_names.contains(&format!("{base_name} ({n})").to_ascii_lowercase()) {
+                                n += 1;
+                            }
+                            suggested = format!("{base_name} ({n})");
+                        }
+                        let targets: Vec<Value> = existing_instances
+                            .iter()
+                            .filter(|inst| {
+                                !running.is_running(&inst.id)
+                                    && inst.isolation != Some(false)
+                                    && !inst.external
+                                    && inst
+                                        .pack
+                                        .as_ref()
+                                        .map(|pk| pk.format.eq_ignore_ascii_case(&fmt))
+                                        .unwrap_or(false)
+                            })
+                            .map(|inst| {
+                                json!({
+                                    "id": inst.id,
+                                    "name": inst.name,
+                                    "version": inst.version,
+                                    "loader": inst.loader,
+                                    "release": inst.pack.as_ref().and_then(|pk| pk.release.clone()),
+                                })
+                            })
+                            .collect();
+                        if let Some(obj) = meta.as_object_mut() {
+                            obj.insert("label".into(), json!(file_label));
+                            obj.insert("suggested".into(), json!(suggested));
+                            obj.insert("conflict".into(), json!(conflict));
+                            obj.insert("verified".into(), json!(false));
+                            obj.insert("targets".into(), json!(targets));
                         }
                         results.push(meta);
                     }
                     Err(err) => {
                         results.push(json!({
+                            "label": file_label,
                             "path": p.to_string_lossy(),
                             "error": err,
                         }));
@@ -2797,6 +2898,11 @@ async fn launcher_call(
                 .ok_or("任务管理器未初始化")?
                 .inner()
                 .clone();
+            let broker = app
+                .try_state::<pack_update::PackReviewBroker>()
+                .ok_or("更新审核器未初始化")?
+                .inner()
+                .clone();
             let selections = data
                 .get("selections")
                 .and_then(|v| v.as_array())
@@ -2804,6 +2910,12 @@ async fn launcher_call(
             let mut results = Vec::new();
             for sel in selections {
                 let preview_id = sel.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                let mode = sel.get("action").and_then(|v| v.as_str()).unwrap_or("new");
+                let target_inst_id = sel
+                    .get("target")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty() && *s != "new")
+                    .map(String::from);
                 let name = sel
                     .get("name")
                     .and_then(|v| v.as_str())
@@ -2845,6 +2957,100 @@ async fn launcher_call(
                     results.push(json!({ "id": preview_id, "error": "该预览已失效，请重新选择文件" }));
                     continue;
                 };
+
+                if mode == "update" {
+                    let Some(existing_id) = target_inst_id else {
+                        results.push(json!({ "id": preview_id, "error": "请选择要更新的目标实例" }));
+                        continue;
+                    };
+                    if running.is_running(&existing_id) {
+                        results.push(json!({ "id": preview_id, "error": "目标实例正在运行，请先退出游戏" }));
+                        continue;
+                    }
+                    let target_inst = {
+                        let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                        g.stored.instances.iter().find(|i| i.id == existing_id).cloned()
+                    };
+                    let Some(inst) = target_inst else {
+                        results.push(json!({ "id": preview_id, "error": "找不到目标实例" }));
+                        continue;
+                    };
+                    let state_ref = Arc::clone(&state_arc);
+                    let app_ref = app.clone();
+                    let run_ref = Arc::clone(&running);
+                    let broker_ref = broker.clone();
+                    let inst_name = inst.name.clone();
+                    let task_id = job_mgr.add(
+                        format!("更新 {inst_name}"),
+                        Some(format!("pack-update/{existing_id}")),
+                        Some(jobs::JobPackMeta {
+                            name: inst_name.clone(),
+                            format: "local".into(),
+                            action: "update".into(),
+                        }),
+                        Arc::new(move |job_handle| {
+                            let pack_path = pack_path.clone();
+                            let inst = inst.clone();
+                            let data_root = data_root.clone();
+                            let reuse_roots = reuse_roots.clone();
+                            let default_java = default_java.clone();
+                            let state_ref = Arc::clone(&state_ref);
+                            let app_ref = app_ref.clone();
+                            let run_ref = Arc::clone(&run_ref);
+                            let broker_ref = broker_ref.clone();
+                            Box::pin(async move {
+                                let game_dir = PathBuf::from(&inst.directory);
+                                let mc_root = PathBuf::from(&inst.mc_root);
+                                let target_root = inst.dir_id.as_ref().map(|_| mc_root.clone());
+                                let upgraded = pack_update::run_in_place_pack_upgrade(
+                                    &inst.id,
+                                    &game_dir,
+                                    &mc_root,
+                                    target_root.as_deref(),
+                                    &inst.version,
+                                    &inst.loader,
+                                    &inst.loader_version,
+                                    &inst.version_id,
+                                    inst.pack.as_ref().and_then(|p| p.release.clone()),
+                                    inst.pack.as_ref().and_then(|p| p.release_id.clone()),
+                                    &pack_path,
+                                    None,
+                                    None,
+                                    &data_root,
+                                    &reuse_roots,
+                                    prefer_mirror,
+                                    threads,
+                                    &default_java,
+                                    &broker_ref,
+                                    &job_handle,
+                                )
+                                .await?;
+                                {
+                                    let mut g = state_ref.lock().map_err(|_| "状态锁异常".to_string())?;
+                                    if let Some(row) = g.stored.instances.iter_mut().find(|i| i.id == inst.id) {
+                                        row.version = upgraded.version;
+                                        row.loader = upgraded.loader;
+                                        row.loader_version = upgraded.loader_version;
+                                        row.version_id = upgraded.profile;
+                                        if let Some(ref mut pk) = row.pack {
+                                            pk.release = upgraded.release;
+                                            pk.release_id = None;
+                                        }
+                                        row.pack_backup = Some(upgraded.backup);
+                                    }
+                                    g.pack_updates.remove(&inst.id);
+                                    g.sequence += 1;
+                                    let _ = g.save();
+                                }
+                                push_snapshot(&app_ref, &state_ref, &run_ref);
+                                Ok(Some(inst.id))
+                            })
+                        }),
+                    );
+                    results.push(json!({ "id": preview_id, "task": task_id }));
+                    continue;
+                }
+
                 let inst_id = uuid::Uuid::new_v4().to_string();
                 let state_ref = Arc::clone(&state_arc);
                 let app_ref = app.clone();
@@ -2904,6 +3110,15 @@ async fn launcher_call(
                                     external: false,
                                     dir_id: target_dir.as_ref().map(|(id, _, _)| id.clone()),
                                     dir_label: target_dir.as_ref().map(|(_, lbl, _)| lbl.clone()),
+                                    pack: Some(pack_update::PackOrigin {
+                                        format: installed.format,
+                                        platform: None,
+                                        project: None,
+                                        release_id: None,
+                                        release: installed.release,
+                                    }),
+                                    pack_backup: None,
+                                    pack_recovery_needed: false,
                                 });
                                 g.stored.selected = Some(inst_id.clone());
                                 g.sequence += 1;
@@ -2917,6 +3132,335 @@ async fn launcher_call(
                 results.push(json!({ "id": preview_id, "task": task_id }));
             }
             Ok(Value::Array(results))
+        }
+        "packVersions" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            let (platform, project, prefer_mirror) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.find_instance(id).ok_or("找不到指定实例")?;
+                let pk = inst.pack.ok_or("该实例未关联线上整合包项目")?;
+                let platform = pk.platform.ok_or("该整合包缺少来源平台信息")?;
+                let project = pk.project.ok_or("该整合包缺少项目 ID")?;
+                (platform, project, g.stored.settings.source == "mirror")
+            };
+            pack_update::fetch_pack_versions(&platform, &project, prefer_mirror).await
+        }
+        "packRelease" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
+            let version_id = data.get("version").and_then(|v| v.as_str()).ok_or("缺少发布版本 ID")?;
+            let (platform, project, prefer_mirror) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.find_instance(id).ok_or("找不到指定实例")?;
+                let pk = inst.pack.ok_or("该实例未关联线上整合包项目")?;
+                let platform = pk.platform.ok_or("该整合包缺少来源平台信息")?;
+                let project = pk.project.ok_or("该整合包缺少项目 ID")?;
+                (platform, project, g.stored.settings.source == "mirror")
+            };
+            pack_update::fetch_pack_release(&platform, &project, version_id, prefer_mirror).await
+        }
+        "confirmPackUpdate" => {
+            let job_id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少任务 ID")?;
+            let revision = data.get("revision").and_then(|v| v.as_str()).ok_or("缺少更新修订号")?;
+            let use_new: Vec<String> = data
+                .get("useNew")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            let broker = app
+                .try_state::<pack_update::PackReviewBroker>()
+                .ok_or("更新审核器未初始化")?;
+            broker.confirm(job_id, revision, use_new)?;
+            Ok(json!({ "ok": true }))
+        }
+        "changePackVersion" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?.to_string();
+            let ver_id = data.get("version").and_then(|v| v.as_str()).ok_or("缺少目标版本 ID")?.to_string();
+            let separate = data.get("separate").and_then(|v| v.as_bool()).unwrap_or(false);
+            if !separate && running.is_running(&id) {
+                return Err("请先退出正在运行的游戏后再更新整合包".into());
+            }
+            let job_mgr = app
+                .try_state::<JobManager>()
+                .ok_or("任务管理器未初始化")?
+                .inner()
+                .clone();
+            let broker = app
+                .try_state::<pack_update::PackReviewBroker>()
+                .ok_or("更新审核器未初始化")?
+                .inner()
+                .clone();
+            let (inst, platform, project, data_root, prefer_mirror, threads, default_java, reuse_roots) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.stored.instances.iter().find(|i| i.id == id).cloned().ok_or("找不到目标实例")?;
+                let pk = inst.pack.clone().ok_or("该实例未关联线上整合包项目")?;
+                let platform = pk.platform.ok_or("缺少平台信息")?;
+                let project = pk.project.ok_or("缺少项目 ID")?;
+                let mut reuse = Vec::new();
+                if let Ok(appdata) = std::env::var("APPDATA") {
+                    reuse.push(PathBuf::from(appdata).join(".minecraft"));
+                }
+                for d in &g.stored.settings.game_dirs {
+                    reuse.push(PathBuf::from(&d.path));
+                }
+                (
+                    inst,
+                    platform,
+                    project,
+                    g.data_root.clone(),
+                    g.stored.settings.source == "mirror",
+                    g.stored.settings.threads as usize,
+                    g.stored.settings.java.clone(),
+                    reuse,
+                )
+            };
+
+            let state_ref = Arc::clone(&state_arc);
+            let app_ref = app.clone();
+            let run_ref = Arc::clone(&running);
+
+            if separate {
+                let new_inst_id = uuid::Uuid::new_v4().to_string();
+                let new_name = format!("{} (新版)", inst.name);
+                let task_id = job_mgr.add(
+                    format!("安装 {new_name}"),
+                    Some(format!("pack-separate/{project}/{ver_id}")),
+                    Some(jobs::JobPackMeta {
+                        name: new_name.clone(),
+                        format: platform.clone(),
+                        action: "new".into(),
+                    }),
+                    Arc::new(move |job_handle| {
+                        let platform = platform.clone();
+                        let project = project.clone();
+                        let ver_id = ver_id.clone();
+                        let new_name = new_name.clone();
+                        let new_inst_id = new_inst_id.clone();
+                        let data_root = data_root.clone();
+                        let reuse_roots = reuse_roots.clone();
+                        let default_java = default_java.clone();
+                        let state_ref = Arc::clone(&state_ref);
+                        let app_ref = app_ref.clone();
+                        let run_ref = Arc::clone(&run_ref);
+                        Box::pin(async move {
+                            let installed = content::install_online_modpack(
+                                &platform,
+                                &project,
+                                &ver_id,
+                                &new_name,
+                                &new_inst_id,
+                                &data_root,
+                                None,
+                                &reuse_roots,
+                                prefer_mirror,
+                                threads,
+                                &default_java,
+                                &job_handle,
+                            )
+                            .await?;
+                            {
+                                let mut g = state_ref.lock().map_err(|_| "状态锁异常".to_string())?;
+                                g.stored.instances.push(InstanceRecord {
+                                    id: new_inst_id.clone(),
+                                    name: installed.name,
+                                    version: installed.version,
+                                    loader: installed.loader,
+                                    loader_version: installed.loader_version,
+                                    version_id: installed.profile,
+                                    directory: installed.game_dir.to_string_lossy().to_string(),
+                                    mc_root: installed.mc_root.to_string_lossy().to_string(),
+                                    java: None,
+                                    memory: None,
+                                    isolation: Some(true),
+                                    jvm: None,
+                                    game_args: None,
+                                    join_server: None,
+                                    played: None,
+                                    playtime_ms: 0,
+                                    external: false,
+                                    dir_id: None,
+                                    dir_label: None,
+                                    pack: Some(pack_update::PackOrigin {
+                                        format: installed.format,
+                                        platform: Some(platform),
+                                        project: Some(project),
+                                        release_id: Some(ver_id),
+                                        release: installed.release,
+                                    }),
+                                    pack_backup: None,
+                                    pack_recovery_needed: false,
+                                });
+                                g.stored.selected = Some(new_inst_id.clone());
+                                g.sequence += 1;
+                                let _ = g.save();
+                            }
+                            push_snapshot(&app_ref, &state_ref, &run_ref);
+                            Ok(Some(new_inst_id))
+                        })
+                    }),
+                );
+                return Ok(Value::String(task_id));
+            }
+
+            let inst_name = inst.name.clone();
+            let task_id = job_mgr.add(
+                format!("更新 {inst_name}"),
+                Some(format!("pack-update/{id}")),
+                Some(jobs::JobPackMeta {
+                    name: inst_name.clone(),
+                    format: platform.clone(),
+                    action: "update".into(),
+                }),
+                Arc::new(move |job_handle| {
+                    let platform = platform.clone();
+                    let project = project.clone();
+                    let ver_id = ver_id.clone();
+                    let inst = inst.clone();
+                    let data_root = data_root.clone();
+                    let reuse_roots = reuse_roots.clone();
+                    let default_java = default_java.clone();
+                    let state_ref = Arc::clone(&state_ref);
+                    let app_ref = app_ref.clone();
+                    let run_ref = Arc::clone(&run_ref);
+                    let broker = broker.clone();
+                    Box::pin(async move {
+                        let (archive_path, release_num) = content::download_online_pack_archive(
+                            &platform,
+                            &project,
+                            &ver_id,
+                            &data_root,
+                            prefer_mirror,
+                            &job_handle,
+                        )
+                        .await?;
+                        let game_dir = PathBuf::from(&inst.directory);
+                        let mc_root = PathBuf::from(&inst.mc_root);
+                        let target_root = inst.dir_id.as_ref().map(|_| mc_root.clone());
+                        let upgraded = pack_update::run_in_place_pack_upgrade(
+                            &inst.id,
+                            &game_dir,
+                            &mc_root,
+                            target_root.as_deref(),
+                            &inst.version,
+                            &inst.loader,
+                            &inst.loader_version,
+                            &inst.version_id,
+                            inst.pack.as_ref().and_then(|p| p.release.clone()),
+                            inst.pack.as_ref().and_then(|p| p.release_id.clone()),
+                            &archive_path,
+                            release_num,
+                            Some(ver_id.clone()),
+                            &data_root,
+                            &reuse_roots,
+                            prefer_mirror,
+                            threads,
+                            &default_java,
+                            &broker,
+                            &job_handle,
+                        )
+                        .await?;
+                        {
+                            let mut g = state_ref.lock().map_err(|_| "状态锁异常".to_string())?;
+                            if let Some(row) = g.stored.instances.iter_mut().find(|i| i.id == inst.id) {
+                                row.version = upgraded.version;
+                                row.loader = upgraded.loader;
+                                row.loader_version = upgraded.loader_version;
+                                row.version_id = upgraded.profile;
+                                if let Some(ref mut pk) = row.pack {
+                                    pk.release = upgraded.release;
+                                    pk.release_id = Some(ver_id);
+                                }
+                                row.pack_backup = Some(upgraded.backup);
+                            }
+                            g.pack_updates.remove(&inst.id);
+                            g.sequence += 1;
+                            let _ = g.save();
+                        }
+                        push_snapshot(&app_ref, &state_ref, &run_ref);
+                        Ok(Some(inst.id))
+                    })
+                }),
+            );
+            Ok(Value::String(task_id))
+        }
+        "restorePack" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?.to_string();
+            if running.is_running(&id) {
+                return Err("请先退出正在运行的游戏后再恢复备份".into());
+            }
+            let job_mgr = app
+                .try_state::<JobManager>()
+                .ok_or("任务管理器未初始化")?
+                .inner()
+                .clone();
+            let (inst, backup, data_root) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let inst = g.stored.instances.iter().find(|i| i.id == id).cloned().ok_or("找不到指定实例")?;
+                let backup = inst.pack_backup.clone().ok_or("该实例没有可恢复的整合包备份")?;
+                (inst, backup, g.data_root.clone())
+            };
+            let state_ref = Arc::clone(&state_arc);
+            let app_ref = app.clone();
+            let run_ref = Arc::clone(&running);
+            let inst_name = inst.name.clone();
+            let task_id = job_mgr.add(
+                format!("恢复备份 {inst_name}"),
+                Some(format!("pack-restore/{id}")),
+                Some(jobs::JobPackMeta {
+                    name: inst_name.clone(),
+                    format: "backup".into(),
+                    action: "restore".into(),
+                }),
+                Arc::new(move |job_handle| {
+                    let inst = inst.clone();
+                    let backup = backup.clone();
+                    let data_root = data_root.clone();
+                    let state_ref = Arc::clone(&state_ref);
+                    let app_ref = app_ref.clone();
+                    let run_ref = Arc::clone(&run_ref);
+                    Box::pin(async move {
+                        job_handle.report_percent("正在恢复整合包备份", 35, 0, None);
+                        let game_dir = PathBuf::from(&inst.directory);
+                        let swapped = pack_update::restore_pack_backup(
+                            &data_root,
+                            &inst.id,
+                            &game_dir,
+                            &backup,
+                            inst.pack.as_ref().and_then(|p| p.release.clone()),
+                            inst.pack.as_ref().and_then(|p| p.release_id.clone()),
+                            &inst.version,
+                            &inst.loader,
+                            &inst.loader_version,
+                            &inst.version_id,
+                        )?;
+                        {
+                            let mut g = state_ref.lock().map_err(|_| "状态锁异常".to_string())?;
+                            if let Some(row) = g.stored.instances.iter_mut().find(|i| i.id == inst.id) {
+                                row.version = backup.version.clone();
+                                if !backup.loader.is_empty() {
+                                    row.loader = backup.loader.clone();
+                                }
+                                if !backup.loader_version.is_empty() {
+                                    row.loader_version = backup.loader_version.clone();
+                                }
+                                if !backup.version_id.is_empty() {
+                                    row.version_id = backup.version_id.clone();
+                                }
+                                if let Some(ref mut pk) = row.pack {
+                                    pk.release = backup.release.clone();
+                                    pk.release_id = backup.release_id.clone();
+                                }
+                                row.pack_backup = Some(swapped);
+                            }
+                            g.sequence += 1;
+                            let _ = g.save();
+                        }
+                        job_handle.report_percent("备份已恢复", 100, 0, Some(0));
+                        push_snapshot(&app_ref, &state_ref, &run_ref);
+                        Ok(Some(inst.id))
+                    })
+                }),
+            );
+            Ok(Value::String(task_id))
         }
         "serverOverview" => {
             let instances = {
@@ -3136,6 +3680,15 @@ async fn launcher_call(
                                     external: false,
                                     dir_id: None,
                                     dir_label: None,
+                                    pack: Some(pack_update::PackOrigin {
+                                        format: installed.format,
+                                        platform: Some("modrinth".into()),
+                                        project: Some(proj.clone()),
+                                        release_id: Some(ver_id.clone()),
+                                        release: installed.release,
+                                    }),
+                                    pack_backup: None,
+                                    pack_recovery_needed: false,
                                 });
                                 g.stored.selected = Some(inst_id.clone());
                                 g.sequence += 1;
@@ -3219,6 +3772,9 @@ async fn launcher_call(
                                 external: false,
                                 dir_id: None,
                                 dir_label: None,
+                                pack: None,
+                                pack_backup: None,
+                                pack_recovery_needed: false,
                             });
                             g.stored.selected = Some(inst_id.clone());
                             g.sequence += 1;
@@ -3622,7 +4178,71 @@ async fn launcher_call(
             toolbox::backup_saves(&game_dir, &out_path)?;
             Ok(Value::Bool(true))
         }
-        "roomInfo" => Ok(toolbox::room_info()),
+        "roomInfo" => Ok(toolbox::room_info(running.lan_hosts())),
+        "terracottaState" => {
+            let tc = app
+                .try_state::<terracotta::TerracottaManager>()
+                .ok_or("联机模块未初始化")?
+                .inner()
+                .clone();
+            let snap = tc.poll_state().await?;
+            Ok(serde_json::to_value(snap).unwrap_or(Value::Null))
+        }
+        "terracottaHost" => {
+            let tc = app
+                .try_state::<terracotta::TerracottaManager>()
+                .ok_or("联机模块未初始化")?
+                .inner()
+                .clone();
+            let (player, prefer_mirror) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let pname = g
+                    .stored
+                    .account
+                    .as_deref()
+                    .and_then(|aid| g.stored.accounts.iter().find(|a| a.id == aid))
+                    .map(|a| a.name.clone())
+                    .unwrap_or_else(|| "Player".into());
+                (pname, g.stored.settings.source == "mirror")
+            };
+            let snap = tc.start_host(&player, prefer_mirror).await?;
+            Ok(serde_json::to_value(snap).unwrap_or(Value::Null))
+        }
+        "terracottaGuest" => {
+            let room_code = data
+                .get("code")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let tc = app
+                .try_state::<terracotta::TerracottaManager>()
+                .ok_or("联机模块未初始化")?
+                .inner()
+                .clone();
+            let (player, prefer_mirror) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let pname = g
+                    .stored
+                    .account
+                    .as_deref()
+                    .and_then(|aid| g.stored.accounts.iter().find(|a| a.id == aid))
+                    .map(|a| a.name.clone())
+                    .unwrap_or_else(|| "Player".into());
+                (pname, g.stored.settings.source == "mirror")
+            };
+            let snap = tc.start_guest(&room_code, &player, prefer_mirror).await?;
+            Ok(serde_json::to_value(snap).unwrap_or(Value::Null))
+        }
+        "terracottaStop" => {
+            let tc = app
+                .try_state::<terracotta::TerracottaManager>()
+                .ok_or("联机模块未初始化")?
+                .inner()
+                .clone();
+            let snap = tc.stop().await?;
+            Ok(serde_json::to_value(snap).unwrap_or(Value::Null))
+        }
         "feedback" => {
             let text = data
                 .get("text")
@@ -3720,9 +4340,17 @@ pub fn run() {
     let state_setup = Arc::clone(&app_state);
     let run_setup = Arc::clone(&running);
 
+    let tc_data_root = app_state
+        .lock()
+        .map(|g| g.data_root.clone())
+        .unwrap_or_else(|_| resolve_data_root());
+    let tc_mgr = terracotta::TerracottaManager::new(tc_data_root);
+
     tauri::Builder::default()
         .manage(Arc::clone(&app_state))
         .manage(Arc::clone(&running))
+        .manage(pack_update::PackReviewBroker::default())
+        .manage(tc_mgr)
         .setup(move |app| {
             let app_change = app.handle().clone();
             let st_change = Arc::clone(&state_setup);
@@ -3813,11 +4441,55 @@ pub fn run() {
                 }
             });
 
+            // Background modpack update check for instances linked to online modpacks
+            let app_pk = app.handle().clone();
+            let st_pk = Arc::clone(&state_setup);
+            let rn_pk = Arc::clone(&run_setup);
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(3200)).await;
+                let (candidates, prefer_mirror) = match st_pk.lock() {
+                    Ok(g) => (
+                        g.stored
+                            .instances
+                            .iter()
+                            .filter_map(|inst| {
+                                inst.pack
+                                    .as_ref()
+                                    .filter(|p| p.platform.is_some() && p.project.is_some() && p.release_id.is_some())
+                                    .map(|p| (inst.id.clone(), p.clone(), inst.loader.clone()))
+                            })
+                            .collect::<Vec<_>>(),
+                        g.stored.settings.source == "mirror",
+                    ),
+                    Err(_) => return,
+                };
+                if candidates.is_empty() {
+                    return;
+                }
+                let mut found = HashMap::new();
+                for (inst_id, pack, loader) in candidates {
+                    if let Some(hint) = pack_update::check_single_pack_update(&pack, &loader, prefer_mirror).await {
+                        found.insert(inst_id, hint);
+                    }
+                }
+                if !found.is_empty() {
+                    if let Ok(mut g) = st_pk.lock() {
+                        g.pack_updates = found;
+                        g.sequence += 1;
+                    }
+                    push_snapshot(&app_pk, &st_pk, &rn_pk);
+                }
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![launcher_call])
         .on_window_event(|window, event| {
-            if let WindowEvent::Resized(_) = event {
+            if let WindowEvent::Destroyed = event {
+                if let Some(tc) = window.app_handle().try_state::<terracotta::TerracottaManager>() {
+                    tc.kill_sync();
+                }
+            } else if let WindowEvent::Resized(_) = event {
                 let app = window.app_handle();
                 if let (Some(st), Some(rn)) = (
                     app.try_state::<Arc<Mutex<AppState>>>(),
