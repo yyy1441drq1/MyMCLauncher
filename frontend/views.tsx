@@ -312,9 +312,9 @@ function viewHome(openModpack: (project: ResourceProject) => void) {
   const installed = state.instances
   const selectedId = visibleSelectedId()
   return (
-    <div class="home-page okx-home">
-      <div class="okx-home-grid">
-        <div class="okx-home-main">
+    <div class="home-page pz-home">
+      <div class="pz-home-grid">
+        <div class="pz-home-main">
           {installed.length ? (
             <nav class="card home-instance-ticker" aria-label="已安装游戏">
               <div class="home-instances-list">
@@ -370,17 +370,17 @@ function viewHome(openModpack: (project: ResourceProject) => void) {
             </nav>
           ) : null}
 
-          <section class={'card hero okx-hero-card' + text(item ? ' hero-instance' : '')}>
+          <section class={'card hero pz-hero-card' + text(item ? ' hero-instance' : '')}>
             {item ? (
               <>
-                <div class="okx-hero-top">
+                <div class="pz-hero-top">
                   {playStats(item)}
-                  <span class="okx-hero-playtime">
+                  <span class="pz-hero-playtime">
                     游玩时间 <strong id="hero-playtime">{playtimeText(item)}</strong>
                   </span>
                 </div>
-                <div class="okx-hero-body">
-                  <div class="okx-hero-identity">
+                <div class="pz-hero-body">
+                  <div class="pz-hero-identity">
                     <button
                       type="button"
                       class="hero-cover-button"
@@ -392,12 +392,12 @@ function viewHome(openModpack: (project: ResourceProject) => void) {
                     >
                       {instanceArt(item, true)}
                     </button>
-                    <div class="okx-hero-copy">
+                    <div class="pz-hero-copy">
                       {heroTitle(item.name, true)}
-                      <div class="okx-hero-tags">
-                        <span class="okx-tag">{text(item.version)}</span>
-                        <span class="okx-tag">{text([loaderNames[item.loader], item.loaderVersion].filter(Boolean).join(' '))}</span>
-                        {item.javaMajor ? <span class="okx-tag">Java {item.javaMajor}</span> : null}
+                      <div class="pz-hero-tags">
+                        <span class="pz-tag">{text(item.version)}</span>
+                        <span class="pz-tag">{text([loaderNames[item.loader], item.loaderVersion].filter(Boolean).join(' '))}</span>
+                        {item.javaMajor ? <span class="pz-tag">Java {item.javaMajor}</span> : null}
                       </div>
                     </div>
                   </div>
@@ -451,7 +451,7 @@ function viewHome(openModpack: (project: ResourceProject) => void) {
                     )}
                   </div>
                 </div>
-                <div class="okx-hero-footer">
+                <div class="pz-hero-footer">
                   {(() => {
                     const stats = ui.homeStats[item.id]
                     const memLabel = item.memory
@@ -463,20 +463,20 @@ function viewHome(openModpack: (project: ResourceProject) => void) {
                     const worldLabel = stats ? `${stats.worlds} 个存档` : ''
                     const tail = [worldLabel, memLabel, dirNote(item)].filter(Boolean).join(' · ')
                     return (
-                      <span class="muted okx-hero-meta">
-                        {stats ? <strong class="okx-stat-accent">{modLabel}</strong> : pixelLoader('读取 Mod 中', true)}
+                      <span class="muted pz-hero-meta">
+                        {stats ? <strong class="pz-stat-accent">{modLabel}</strong> : pixelLoader('读取 Mod 中', true)}
                         {tail ? ` · ${tail}` : ''}
                       </span>
                     )
                   })()}
-                  <div class="row okx-hero-quick">
+                  <div class="row pz-hero-quick">
                     {btn('Mod 管理', 'open-instance', { 'data-id': item.id, 'data-section': 'mods' }, 'ghost')}
                     {btn('打开目录', 'folder', { 'data-id': item.id, 'data-type': 'root' }, 'ghost')}
                   </div>
                 </div>
               </>
             ) : (
-              <div class="okx-hero-empty">
+              <div class="pz-hero-empty">
                 {heroTitle('Minecraft')}
                 <p class="muted">安装 Minecraft Java 版后即可启动游戏，或直接拖入 .mrpack / .zip 整合包。</p>
                 <div class="row wrap hero-actions">
@@ -493,7 +493,7 @@ function viewHome(openModpack: (project: ResourceProject) => void) {
           </div>
         </div>
 
-        <aside class="okx-home-side">
+        <aside class="pz-home-side">
           <section class="card home-account-card" aria-label="账号">
             {viewAccountPanel(true)}
           </section>

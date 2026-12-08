@@ -845,14 +845,14 @@ function enterSubpageElements(elements: Element[], sidebar = false, dir: 1 | -1 
 
 function enterHomePage(dir: 1 | -1 = 1) {
   if (reducedMotion.matches) return
-  const home = page.querySelector('.okx-home')
+  const home = page.querySelector('.pz-home')
   if (!home) return
   const blocks: Element[] = []
-  const hero = home.querySelector('.okx-hero-card')
+  const hero = home.querySelector('.pz-hero-card')
   if (hero) blocks.push(hero)
   const ticker = home.querySelector('.home-instance-ticker')
   if (ticker) blocks.push(ticker)
-  blocks.push(...home.querySelectorAll('.okx-home-side > *'))
+  blocks.push(...home.querySelectorAll('.pz-home-side > *'))
   blocks.push(...home.querySelectorAll('.home-community > *'))
   enterSubpageElements(blocks, false, dir)
 }

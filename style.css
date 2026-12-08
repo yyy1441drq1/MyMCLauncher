@@ -98,14 +98,14 @@
   --o2: transparent;
   --o3: transparent;
 }
-/* Presets: Fluorescent Orange / Electric Blue / OKX Green / Neon Pink + Legacy Compat (Light Mode) */
+/* Presets: Fluorescent Orange / Electric Blue / Neon Lime / Neon Pink + Legacy Compat (Light Mode) */
 [data-accent="papaya"], [data-accent="orange"] { --accent: #ff921a; --accent-text: #d96b00; --accent-wash: rgba(255, 146, 26, 0.16); --accent-ink: #000000; }
 [data-accent="blue"] { --accent: #2ef2ff; --accent-text: #008ca3; --accent-wash: rgba(46, 242, 255, 0.22); --accent-ink: #000000; }
 [data-accent="green"] { --accent: #bfff00; --accent-text: #2a9d00; --accent-wash: rgba(191, 255, 0, 0.34); --accent-ink: #000000; }
 [data-accent="pink"] { --accent: #ff55be; --accent-text: #d91c8f; --accent-wash: rgba(255, 85, 190, 0.16); --accent-ink: #000000; }
 [data-accent="gray"] { --accent: #525866; --accent-text: #3a3f4b; --accent-wash: rgba(82, 88, 102, 0.12); --accent-ink: #ffffff; }
 
-/* Presets: Fluorescent Orange / Electric Blue / OKX Green / Neon Pink + Legacy Compat (Dark Mode) */
+/* Presets: Fluorescent Orange / Electric Blue / Neon Lime / Neon Pink + Legacy Compat (Dark Mode) */
 [data-theme="dark"][data-accent="papaya"], [data-theme="dark"][data-accent="orange"] { --accent: #ff921a; --accent-text: #ffa63d; --accent-wash: rgba(255, 146, 26, 0.18); --accent-ink: #000000; }
 [data-theme="dark"][data-accent="blue"] { --accent: #2ef2ff; --accent-text: #4df5ff; --accent-wash: rgba(46, 242, 255, 0.16); --accent-ink: #000000; }
 [data-theme="dark"][data-accent="green"] { --accent: #bfff00; --accent-text: #bfff00; --accent-wash: rgba(191, 255, 0, 0.15); --accent-ink: #000000; }

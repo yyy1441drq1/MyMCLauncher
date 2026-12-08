@@ -1,5 +1,5 @@
 /* ==========================================================================
-   OKX × McLaren Clean Flat Pixel Design System (Plan C1)
+   PIZZA Clean Flat Pixel Design System
    Preserves all original page transitions, spring physics, and skin animations
    ========================================================================== */
 
@@ -338,30 +338,30 @@ button.back-button {
   overflow-x: hidden;
   overflow-y: auto;
 }
-#page:has(> .okx-home) {
+#page:has(> .pz-home) {
   scroll-snap-type: none;
 }
-.okx-home :is(.home-modpacks, .home-news-cards) {
+.pz-home :is(.home-modpacks, .home-news-cards) {
   scroll-snap-align: none;
 }
-.okx-home {
+.pz-home {
   max-width: 1080px;
   margin-inline: auto;
   padding-top: 8px;
 }
-.okx-home-grid {
+.pz-home-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 315px;
   gap: 16px;
   align-items: start;
 }
-.okx-home-main {
+.pz-home-main {
   display: flex;
   flex-direction: column;
   gap: 16px;
   min-width: 0;
 }
-.okx-home-side {
+.pz-home-side {
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -598,7 +598,7 @@ button.back-button {
 }
 
 /* Vertically Taller Plan C1 Hero Card (Fixed Height — Stable Across Instance Switches) */
-.hero.okx-hero-card {
+.hero.pz-hero-card {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -609,7 +609,7 @@ button.back-button {
   padding: 22px 26px;
   gap: 14px;
 }
-.okx-hero-top {
+.pz-hero-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -618,7 +618,7 @@ button.back-button {
   font-family: var(--font-mono);
   font-size: 12px;
 }
-.hero.okx-hero-card .hero-play-stats {
+.hero.pz-hero-card .hero-play-stats {
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -633,16 +633,16 @@ button.back-button {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.okx-hero-playtime {
+.pz-hero-playtime {
   color: var(--muted);
   white-space: nowrap;
   flex: none;
 }
-.okx-hero-playtime strong {
+.pz-hero-playtime strong {
   color: var(--ink);
   font-weight: 400;
 }
-.okx-hero-body {
+.pz-hero-body {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -651,14 +651,14 @@ button.back-button {
   flex: 1;
   min-height: 0;
 }
-.okx-hero-identity {
+.pz-hero-identity {
   display: flex;
   align-items: center;
   gap: 18px;
   min-width: 0;
   flex: 1 1 0;
 }
-.okx-hero-card .hero-cover-button {
+.pz-hero-card .hero-cover-button {
   inline-size: 104px;
   block-size: 104px;
   margin: 0;
@@ -669,40 +669,40 @@ button.back-button {
   place-items: center;
   flex: none;
 }
-.okx-hero-card .hero-cover-button::after {
+.pz-hero-card .hero-cover-button::after {
   display: none;
 }
-.okx-hero-card .hero-cover {
+.pz-hero-card .hero-cover {
   border: 0;
   border-radius: var(--radius-icon);
   background: transparent;
 }
-.okx-hero-card .hero-cover > .game-block-icon {
+.pz-hero-card .hero-cover > .game-block-icon {
   width: 100%;
   height: 100%;
 }
-.okx-hero-card .hero-cover:has(> img[data-loaded]) {
+.pz-hero-card .hero-cover:has(> img[data-loaded]) {
   inline-size: 82px;
   block-size: 82px;
 }
-.okx-hero-card .hero-cover > img {
+.pz-hero-card .hero-cover > img {
   border-radius: inherit;
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  .okx-hero-card .hero-cover-button {
+  .pz-hero-card .hero-cover-button {
     transition: transform 200ms var(--spring);
   }
-  .okx-hero-card .hero-cover-button:hover {
+  .pz-hero-card .hero-cover-button:hover {
     transform: scale(1.04);
   }
 }
-.okx-hero-copy {
+.pz-hero-copy {
   min-width: 0;
   display: grid;
   gap: 8px;
   align-content: center;
 }
-.okx-hero-card .hero-instance-name {
+.pz-hero-card .hero-instance-name {
   font-size: clamp(22px, 2.4vw, 28px);
   font-weight: 850;
   line-height: 1.15;
@@ -715,14 +715,14 @@ button.back-button {
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-.okx-hero-tags {
+.pz-hero-tags {
   display: flex;
   flex-wrap: nowrap;
   gap: 6px;
   min-width: 0;
   overflow: hidden;
 }
-.okx-tag {
+.pz-tag {
   display: inline-flex;
   align-items: center;
   padding: 2px 7px;
@@ -738,28 +738,28 @@ button.back-button {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.okx-hero-tags .okx-tag:first-child {
+.pz-hero-tags .pz-tag:first-child {
   background: var(--sel-bg);
   color: var(--sel-ink);
   border-color: var(--sel-border);
   font-weight: 800;
 }
-.okx-hero-card .hero-actions {
+.pz-hero-card .hero-actions {
   margin: 0;
   justify-content: flex-end;
   flex-wrap: nowrap;
   flex: none;
   gap: 10px;
 }
-.okx-hero-card .hero-actions button {
+.pz-hero-card .hero-actions button {
   min-height: 44px;
   border-radius: var(--radius-xs);
 }
-.okx-hero-card .hero-actions .primary {
+.pz-hero-card .hero-actions .primary {
   min-width: 146px;
   font-size: 15px;
 }
-.okx-hero-card .hero-actions button.hero-instance-settings {
+.pz-hero-card .hero-actions button.hero-instance-settings {
   inline-size: 44px;
   block-size: 44px;
   border-radius: var(--radius-xs);
@@ -770,11 +770,11 @@ button.back-button {
   -webkit-text-stroke: 0;
   box-shadow: none;
 }
-.okx-hero-card .hero-actions button.hero-instance-settings::before,
-.okx-hero-card .hero-actions button.hero-instance-settings::after {
+.pz-hero-card .hero-actions button.hero-instance-settings::before,
+.pz-hero-card .hero-actions button.hero-instance-settings::after {
   display: none;
 }
-.okx-hero-card .hero-actions button.hero-instance-settings svg {
+.pz-hero-card .hero-actions button.hero-instance-settings svg {
   filter: none;
   inline-size: 20px;
   block-size: 20px;
@@ -799,12 +799,12 @@ button.back-button {
     transform: rotate(90deg) scale(0.94);
   }
 }
-.okx-hero-card .hero-actions button.pack-version-update {
+.pz-hero-card .hero-actions button.pack-version-update {
   background: var(--sel-bg);
   color: var(--sel-ink);
   border-color: var(--sel-border);
 }
-.okx-hero-footer {
+.pz-hero-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -814,34 +814,34 @@ button.back-button {
   font-family: var(--font-mono);
   font-size: 11px;
 }
-.okx-hero-meta {
+.pz-hero-meta {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.okx-hero-meta .okx-stat-accent {
+.pz-hero-meta .pz-stat-accent {
   color: var(--ink);
   font-weight: 400;
 }
-.okx-hero-quick { gap: 4px; flex: none; }
-.okx-hero-quick button {
+.pz-hero-quick { gap: 4px; flex: none; }
+.pz-hero-quick button {
   min-height: 28px;
   padding-inline: 8px;
   font-size: 12px;
 }
-.okx-hero-empty {
+.pz-hero-empty {
   display: grid;
   justify-items: start;
   gap: 12px;
   margin-block: auto;
 }
-.okx-hero-empty h1 {
+.pz-hero-empty h1 {
   font-size: clamp(28px, 4vw, 40px);
   font-weight: 850;
 }
 
 /* Community Section inside Left Column (Modpacks 2x2 + News 3-col with Covers) */
-.okx-home .home-community {
+.pz-home .home-community {
   max-width: none;
   margin: 0;
   padding: 0;
@@ -849,7 +849,7 @@ button.back-button {
   display: grid;
   gap: 16px;
 }
-.okx-home .home-modpacks {
+.pz-home .home-modpacks {
   margin: 0;
   padding: 16px;
   border-radius: var(--radius-card);
@@ -858,7 +858,7 @@ button.back-button {
   box-shadow: var(--card-specular), var(--shadow);
   backdrop-filter: none;
 }
-.okx-home .home-modpack-grid {
+.pz-home .home-modpack-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
@@ -998,7 +998,7 @@ button.home-modpack:hover {
   font-weight: 800;
 }
 
-.okx-home .news-feed {
+.pz-home .news-feed {
   padding: 16px;
   border-radius: var(--radius-card);
   border: 1px solid var(--divider);
@@ -1006,12 +1006,12 @@ button.home-modpack:hover {
   box-shadow: var(--card-specular), var(--shadow);
   backdrop-filter: none;
 }
-.okx-home .home-news-card {
+.pz-home .home-news-card {
   border-radius: var(--radius-sub);
   border: 1px solid var(--divider);
   box-shadow: var(--control-shadow);
 }
-.okx-home .news-cache-note {
+.pz-home .news-cache-note {
   margin: 10px 0 0;
 }
 
@@ -1395,12 +1395,12 @@ button.account-cancel-add {
 }
 
 /* Right Servers Card & Solid Papaya Discover Button (Always #1) */
-.okx-home-side .home-side {
+.pz-home-side .home-side {
   margin: 0;
   grid-column: auto;
   grid-row: auto;
 }
-.okx-home-side .home-servers {
+.pz-home-side .home-servers {
   padding: 14px 16px;
   border-radius: var(--radius-card);
   border: 1px solid var(--divider);
@@ -2741,7 +2741,7 @@ button.home-server-join:enabled:active {
 
 /* ==========================================================================
    SUBPAGES (Download / Settings / Skin / Instances / Tasks / Public Servers)
-   Unified OKX × McLaren Pixel Aesthetic
+   PIZZA Clean Flat Pixel Aesthetic
    ========================================================================== */
 
 /* Page Headings & Section Titles */
@@ -7228,33 +7228,33 @@ pre {
 
 /* Responsive Breakpoints for Plan C1 */
 @media (max-width: 900px) {
-  .okx-home-grid {
+  .pz-home-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .okx-home-side {
+  .pz-home-side {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @media (max-width: 680px) {
-  .okx-home-side {
+  .pz-home-side {
     grid-template-columns: minmax(0, 1fr);
   }
-  .okx-home .home-modpack-grid,
+  .pz-home .home-modpack-grid,
   .home-news-cards {
     grid-template-columns: minmax(0, 1fr);
   }
-  .okx-hero-card {
+  .pz-hero-card {
     height: auto;
     padding: 18px;
   }
-  .okx-hero-body {
+  .pz-hero-body {
     flex-wrap: wrap;
   }
 }
 
 /* ==========================================================================
-   CUSTOM SKIN EDITOR STUDIO (Third Tab · Unified OKX × McLaren Design System)
+   CUSTOM SKIN EDITOR STUDIO (Third Tab · PIZZA Clean Flat Pixel Design System)
    ========================================================================== */
 .skin-editor {
   --se-stage-h: clamp(320px, calc(100dvh - var(--header-height) - var(--footer-height) - 218px), 520px);
@@ -7999,7 +7999,7 @@ pre {
   button.tile,
   button.mp-reset-btn,
   button.skin-rotate-btn.is-active,
-  .okx-hero-card .hero-actions button.pack-version-update,
+  .pz-hero-card .hero-actions button.pack-version-update,
   .swatch.team-swatch,
   .swatch.custom-color-swatch.active,
   .skin-grid .skin-tile,
@@ -8025,7 +8025,7 @@ pre {
   button.secondary:not(.danger):not(.pack-version-update):not(.is-active):not(.active):not([aria-pressed="true"]):not([aria-current="page"]):not(.home-server-join):enabled,
   button.back-button:enabled,
   .account-button:enabled,
-  .okx-hero-card .hero-actions button.hero-instance-settings:enabled,
+  .pz-hero-card .hero-actions button.hero-instance-settings:enabled,
   .ticker-scroll-btn:enabled,
   .ticker-manage:enabled,
   button.home-mode-btn:not([aria-pressed="true"]),
