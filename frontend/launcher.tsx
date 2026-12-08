@@ -1210,7 +1210,14 @@ async function refreshRoom() {
       apiCall('terracottaState').catch(() => ui.terracotta),
     ])
     ui.room = room
-    if (tc) ui.terracotta = tc
+    if (tc) {
+      ui.terracotta = tc
+      if (tc.state === 'host-scanning' || tc.state === 'host-starting' || tc.state === 'host-ok') {
+        ui.mpTab = 'host'
+      } else if (tc.state === 'guest-connecting' || tc.state === 'guest-starting' || tc.state === 'guest-ok') {
+        ui.mpTab = 'guest'
+      }
+    }
     syncTerracottaPolling()
     if (ui.route === 'settings-multiplayer') render()
   } catch (error) {
@@ -2734,7 +2741,25 @@ const actions: Record<string, Action> = {
     await apiCall('copy', { text })
     notify('已复制')
   },
+  'mp-tab': ({ id }) => {
+    if (id === 'host' || id === 'guest' || id === 'lan') {
+      ui.mpTab = id
+      render()
+    }
+  },
+  'paste-tc-code': async () => {
+    const raw = (await navigator.clipboard?.readText?.().catch(() => '')) || ''
+    const trimmed = raw.trim()
+    if (!trimmed) {
+      notify('剪贴板为空，请先复制好友分享的联机码')
+      return
+    }
+    ui.tcRoomCode = trimmed
+    render()
+    notify('已粘贴联机码')
+  },
   'terracotta-host': async () => {
+    ui.mpTab = 'host'
     ui.tcBusy = true
     render()
     try {
@@ -3333,6 +3358,7 @@ const forms: Record<string, (data: FormValues) => unknown> = {
   'terracotta-guest': async ({ code }) => {
     const trimmed = (code || ui.tcRoomCode || '').trim()
     if (!trimmed) throw Error('请输入好友分享的联机码')
+    ui.mpTab = 'guest'
     ui.tcRoomCode = trimmed
     ui.tcBusy = true
     render()
@@ -3349,6 +3375,7 @@ const forms: Record<string, (data: FormValues) => unknown> = {
     const trimmed = (address || '').trim()
     // If user accidentally pastes a Terracotta room code into LAN join, route cleanly to Terracotta
     if (/^[UC]\/[A-Z0-9-]{8,}$/i.test(trimmed) || /^[A-Z0-9]{4}(-[A-Z0-9]{4}){3,}$/i.test(trimmed)) {
+      ui.mpTab = 'guest'
       ui.tcRoomCode = trimmed
       ui.tcBusy = true
       render()

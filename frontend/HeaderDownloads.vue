@@ -177,21 +177,21 @@ const jobIndeterminate = (job: Task) => job.status === 'running' && jobProgressP
             stroke-dasharray="100" :stroke-dashoffset="ringDashOffset" />
         </svg>
         <span class="header-dl-icon-stage">
-          <svg class="header-dl-glyph is-idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg class="header-dl-glyph is-idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
             <path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14" />
           </svg>
-          <svg class="header-dl-glyph is-running" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <svg class="header-dl-glyph is-running" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
             <g class="header-dl-arrow-stem"><path d="M12 3.5v11.5m0 0-4-4m4 4 4-4" /></g>
             <path d="M5 19.5h14" opacity="0.85" />
           </svg>
-          <svg class="header-dl-glyph is-paused" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
+          <svg class="header-dl-glyph is-paused" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square">
             <path d="M9 5.5v13M15 5.5v13" />
           </svg>
-          <svg class="header-dl-glyph is-done" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <svg class="header-dl-glyph is-done" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter">
             <path class="header-dl-check-path" d="M5 12.5 10 17.5 19 7" />
           </svg>
-          <svg class="header-dl-glyph is-attention" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 7v6.5M12 17.2h.01" />
+          <svg class="header-dl-glyph is-attention" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter">
+            <path d="M12 6.5v7M12 17.2v.6" />
           </svg>
         </span>
       </span>

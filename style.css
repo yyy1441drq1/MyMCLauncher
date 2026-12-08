@@ -882,7 +882,7 @@ article.download-row:hover { background: var(--hover); }
 .library-art > svg { width: 60%; height: 60%; }
 .library-art > .game-block-icon { width: 86%; height: 86%; }
 .library-art > img {
-  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0;
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; border-radius: inherit; opacity: 0;
 }
 .library-art > img[data-loaded] { opacity: 1; }
 .library-art:has(> img[data-loaded]) > :is(svg, .game-block-icon) { visibility: hidden; }

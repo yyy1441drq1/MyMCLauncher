@@ -178,6 +178,7 @@ export const ui = {
   terracotta: null as TerracottaState | null,
   tcRoomCode: '',
   tcBusy: false,
+  mpTab: 'host' as 'host' | 'guest' | 'lan',
   packTasks: [] as string[],
   packReturn: 'home',
   tasksReturn: 'home',

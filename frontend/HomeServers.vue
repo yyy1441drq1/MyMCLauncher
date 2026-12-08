@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import type { Instance, SavedServer, ServerGroup, ServerStatus } from './launcher-types'
+import type { Instance, SavedServer, ServerGroup, ServerStatus, TerracottaState } from './launcher-types'
 import ServerOnlineStatus from './ServerOnlineStatus.vue'
 import PixelLoader from './PixelLoader.vue'
 import PxIcon from './PxIcon.vue'
@@ -25,9 +25,23 @@ let probeRequest = 0
 const editingGroup = computed(() => groups.value.find(({ id }) => id === editing.value?.id))
 const choices = computed(() => groups.value.filter(({ locked, error }) => !locked && !error))
 const visibleGroups = computed(() => groups.value.filter(({ servers, error }) => servers.length || error))
+const homeTab = ref<'servers' | 'coop'>('servers')
+const tc = ref<TerracottaState | null>(null)
+const tcCode = ref('')
+const tcBusy = ref(false)
+const tcError = ref('')
+const selectedInstance = computed(() => props.instances.find((item) => item.id === props.selectedId) ?? null)
+const tcState = computed(() => tc.value?.state || 'idle')
+const isTcDownloading = computed(() => Boolean(tc.value?.downloading || tcState.value === 'downloading'))
+const isTcStarting = computed(() => tcState.value === 'starting')
+const isTcHostActive = computed(() => ['host-scanning', 'host-starting', 'host-ok'].includes(tcState.value))
+const isTcGuestActive = computed(() => ['guest-connecting', 'guest-starting', 'guest-ok'].includes(tcState.value))
+const isTcLive = computed(() => tcState.value === 'host-ok' || tcState.value === 'guest-ok')
+const hasCoopBanner = computed(() => isTcDownloading.value || isTcStarting.value || isTcHostActive.value || isTcGuestActive.value)
 let listRequest = 0
 let statusRequest = 0
 let timer: ReturnType<typeof setInterval> | undefined
+let tcTimer: ReturnType<typeof setInterval> | undefined
 let active = true
 
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
@@ -178,70 +192,250 @@ async function save(action: 'add' | 'edit' | 'move' | 'remove', direction?: numb
   }
 }
 
+function syncTcPolling() {
+  const needPoll = Boolean(tc.value && (tc.value.running || tc.value.downloading))
+  if (needPoll && !tcTimer) {
+    tcTimer = setInterval(() => { void loadTerracotta() }, 1500)
+  } else if (!needPoll && tcTimer) {
+    clearInterval(tcTimer)
+    tcTimer = undefined
+  }
+}
+
+async function loadTerracotta() {
+  try {
+    const next = await api.call('terracottaState')
+    if (!active) return
+    tc.value = next
+    syncTcPolling()
+  } catch {
+    // Silent on transient poll errors
+  }
+}
+
+async function startTcHost() {
+  if (tcBusy.value) return
+  tcBusy.value = true
+  tcError.value = ''
+  try {
+    tc.value = await api.call('terracottaHost')
+    syncTcPolling()
+  } catch (cause) {
+    tcError.value = message(cause)
+  } finally {
+    if (active) tcBusy.value = false
+  }
+}
+
+async function joinTcGuest() {
+  const code = tcCode.value.trim()
+  if (!code) {
+    tcError.value = '请输入好友分享的联机码'
+    return
+  }
+  if (tcBusy.value) return
+  tcBusy.value = true
+  tcError.value = ''
+  try {
+    tc.value = await api.call('terracottaGuest', { code })
+    syncTcPolling()
+  } catch (cause) {
+    tcError.value = message(cause)
+  } finally {
+    if (active) tcBusy.value = false
+  }
+}
+
+async function stopTc() {
+  if (tcBusy.value) return
+  tcBusy.value = true
+  tcError.value = ''
+  try {
+    tc.value = await api.call('terracottaStop')
+    syncTcPolling()
+  } catch (cause) {
+    tcError.value = message(cause)
+  } finally {
+    if (active) tcBusy.value = false
+  }
+}
+
+function selectHomeTab(tab: 'servers' | 'coop') {
+  homeTab.value = tab
+  if (tab === 'coop') void loadTerracotta()
+}
+
 watch(() => JSON.stringify(props.instances.map(({ id, directory, name, version, loader, running }) => [id, directory, name, version, loader, running])),
   () => { void loadServers() }, { immediate: true })
 onMounted(() => {
+  void loadTerracotta()
   timer = setInterval(() => {
     if (!loading.value && !saving.value && props.instances.some(({ running }) => running)) void loadServers({ quiet: true })
   }, 3000)
 })
-onBeforeUnmount(() => { active = false; clearInterval(timer); clearTimeout(probeTimer) })
+onBeforeUnmount(() => { active = false; clearInterval(timer); clearInterval(tcTimer); clearTimeout(probeTimer) })
 </script>
 
 <template>
   <div class="home-side">
-  <aside class="home-servers" aria-labelledby="home-servers-title">
+  <aside class="home-servers" aria-label="实时服务器与好友联机">
     <header class="home-servers-header">
-      <h2 id="home-servers-title">实时服务器</h2>
+      <div class="home-side-tabs" role="tablist" aria-label="侧栏切换">
+        <button type="button" role="tab" class="home-side-tab" :class="{ 'is-active': homeTab === 'servers' }"
+          :aria-selected="homeTab === 'servers'" @click="selectHomeTab('servers')">服务器</button>
+        <button type="button" role="tab" class="home-side-tab" :class="{ 'is-active': homeTab === 'coop' }"
+          :aria-selected="homeTab === 'coop'" @click="selectHomeTab('coop')">
+          <span class="home-side-tab-dot" :class="{ 'is-live': isTcLive }" aria-hidden="true"></span>
+          <span>好友联机</span>
+        </button>
+      </div>
       <div class="row">
-        <button type="button" class="ghost home-server-icon-button" aria-label="刷新服务器" title="刷新服务器"
+        <button v-if="homeTab === 'servers'" type="button" class="ghost home-server-icon-button" aria-label="刷新服务器" title="刷新服务器"
           :disabled="loading" @click="loadServers({ refresh: true })">
           <PxIcon name="refresh" />
         </button>
-        <button type="button" class="ghost home-server-icon-button" aria-label="添加服务器" title="添加服务器"
+        <button v-else type="button" class="ghost home-server-icon-button" aria-label="刷新联机状态" title="刷新联机状态"
+          :disabled="tcBusy" @click="loadTerracotta()">
+          <PxIcon name="refresh" />
+        </button>
+        <button v-if="homeTab === 'servers'" type="button" class="ghost home-server-icon-button" aria-label="添加服务器" title="添加服务器"
           :disabled="loading || launching || !choices.length" @click="edit()">
           <PxIcon name="plus" />
         </button>
       </div>
     </header>
-    <div class="home-server-quick-row">
-      <button type="button" class="home-server-discover" data-route="settings-multiplayer">
-        <span>好友联机</span>
+
+    <div v-if="hasCoopBanner" class="home-coop-banner" :class="{ 'is-live': isTcLive }">
+      <div class="home-coop-banner-info">
+        <div class="home-coop-banner-title">
+          <span class="home-coop-pulse" :class="{ 'is-live': isTcLive }" aria-hidden="true"></span>
+          <span v-if="isTcDownloading">下载联机核心 {{ tc?.downloadProgress ?? 0 }}%</span>
+          <span v-else-if="isTcStarting">正在启动陶瓦核心…</span>
+          <span v-else-if="tcState === 'host-ok'">房间已就绪</span>
+          <span v-else-if="tcState === 'host-starting'">正在建立 P2P 组网…</span>
+          <span v-else-if="tcState === 'host-scanning'">等待游戏开放局域网…</span>
+          <span v-else-if="tcState === 'guest-ok'">已连入好友房间</span>
+          <span v-else>正在连接好友房间…</span>
+        </div>
+        <div v-if="tcState === 'host-ok' && tc?.room" class="home-coop-banner-sub mono" :title="tc.room">{{ tc.room }}</div>
+        <div v-else-if="tcState === 'guest-ok' && tc?.guestUrl" class="home-coop-banner-sub mono" :title="tc.guestUrl">{{ tc.guestUrl }}</div>
+        <div v-else-if="tcState === 'host-scanning'" class="home-coop-banner-sub">进存档后点「对局域网开放」</div>
+      </div>
+      <div class="home-coop-banner-actions">
+        <button v-if="tcState === 'host-ok' && tc?.room" type="button" class="secondary home-coop-mini-btn"
+          data-action="copy" :data-text="tc.room">复制</button>
+        <button v-else-if="tcState === 'guest-ok' && tc?.guestUrl" type="button" class="primary home-coop-mini-btn"
+          data-action="terracotta-join-game" :data-address="tc.guestUrl"
+          :disabled="!selectedInstance || selectedInstance.running || launching">进服</button>
+        <button v-else-if="tcState === 'host-scanning' && selectedInstance && !selectedInstance.running" type="button"
+          class="secondary home-coop-mini-btn" data-action="launch" :disabled="launching">启动</button>
+        <button v-if="!isTcDownloading" type="button" class="ghost home-server-icon-button home-coop-stop-x"
+          aria-label="停止联机" title="停止联机" :disabled="tcBusy" @click="stopTc">
+          <PxIcon name="close" />
+        </button>
+      </div>
+    </div>
+
+    <template v-if="homeTab === 'servers'">
+      <p v-if="error" class="small notice-error" role="alert">{{ error }}</p>
+      <div v-else-if="loading && !groups.length" class="home-servers-loading"><PixelLoader small label="正在读取服务器" /></div>
+      <p v-else-if="!visibleGroups.length" class="small muted home-servers-empty">还没有保存的服务器。</p>
+      <div v-else class="home-servers-list">
+        <section v-for="group in visibleGroups" :key="group.id" class="home-server-group">
+          <h3 :title="group.version ? group.name + ' · ' + group.version : group.name">
+            <span class="home-server-group-name">{{ group.name }}</span>
+            <span v-if="group.version" class="home-server-version">{{ group.version }}</span>
+          </h3>
+          <p v-if="group.error" class="small notice-error">{{ group.error }}</p>
+          <ul v-else>
+            <li v-for="server in group.servers" :key="server.index + ':' + server.address" class="home-server-row">
+              <span class="home-server-art" aria-hidden="true"><img v-if="serverIcon(server)" :src="serverIcon(server)" alt=""></span>
+              <div class="home-server-info">
+                <strong class="home-server-name" :title="serverName(server)">{{ serverName(server) }}</strong>
+                <ServerOnlineStatus :status="statuses.get(statusKey(server.address))" :missing-address="!server.address.trim()" />
+              </div>
+              <div class="home-server-controls">
+                <button type="button" class="ghost home-server-icon-button home-server-more-btn" :aria-label="'管理 ' + serverName(server)" title="管理服务器"
+                  :disabled="group.locked || launching" @click="edit(group, server)">
+                  <PxIcon name="more" />
+                </button>
+                <button type="button" class="secondary home-server-join" data-action="join-server" :data-id="group.id"
+                  :data-address="server.address" :aria-label="'用 ' + group.name + ' 加入 ' + serverName(server)"
+                  :disabled="group.locked || launching || !server.address.trim()">加入</button>
+              </div>
+            </li>
+          </ul>
+        </section>
+      </div>
+      <button type="button" class="home-side-footer-link" data-route="public-servers">
+        <span>浏览公开服务器</span>
         <PxIcon name="arrowRight" />
       </button>
-      <button type="button" class="secondary home-server-public-btn" data-route="public-servers">
-        <span>公开服务器</span>
+    </template>
+
+    <div v-else class="home-coop-panel">
+      <div v-if="!isTcHostActive && !isTcGuestActive" class="home-coop-box">
+        <div class="home-coop-box-head">
+          <strong>陶瓦跨网开房</strong>
+          <span class="home-coop-compat mono">HMCL · PCL2 互通</span>
+        </div>
+        <button type="button" class="primary home-coop-full-btn" :disabled="tcBusy || isTcDownloading" @click="startTcHost">
+          <PixelLoader v-if="isTcDownloading" small :label="'下载核心 ' + (tc?.downloadProgress ?? 0) + '%'" />
+          <PixelLoader v-else-if="tcBusy" small label="启动中" />
+          <span v-else>一键创建联机房间</span>
+        </button>
+      </div>
+
+      <form v-if="!isTcHostActive && !isTcGuestActive" class="home-coop-box" @submit.prevent="joinTcGuest">
+        <strong class="home-coop-box-label">粘贴联机码加入</strong>
+        <div class="home-coop-guest-row">
+          <input v-model="tcCode" class="mono home-coop-input" placeholder="U/XXXX-XXXX-XXXX-XXXX"
+            :disabled="tcBusy || isTcDownloading" />
+          <button type="submit" class="secondary home-coop-join-btn" :disabled="tcBusy || isTcDownloading">加入</button>
+        </div>
+      </form>
+
+      <div v-if="isTcHostActive" class="home-coop-box">
+        <p class="small muted home-coop-hint">
+          {{ tcState === 'host-ok' ? '把上方联机码发给好友即可进服，不限对方启动器。' : '请在单人世界按 ESC → 点击「对局域网开放」，检测后自动生成联机码。' }}
+        </p>
+        <div v-if="tc?.profiles?.length" class="home-coop-members">
+          <span v-for="p in tc.profiles" :key="p.name" class="tc-member-chip">{{ p.name }}</span>
+        </div>
+        <div class="home-coop-row-actions">
+          <button type="button" class="secondary home-coop-flex-btn" data-action="launch"
+            :disabled="!selectedInstance || selectedInstance.running || launching">
+            {{ selectedInstance?.running ? '游戏运行中' : '启动当前实例' }}
+          </button>
+          <button type="button" class="ghost danger" :disabled="tcBusy" @click="stopTc">关闭房间</button>
+        </div>
+      </div>
+
+      <div v-if="isTcGuestActive" class="home-coop-box">
+        <p class="small muted home-coop-hint">
+          {{ tcState === 'guest-ok' ? 'P2P 隧道已就绪，可直接启动直连或在游戏多人列表加入。' : '正在通过 EasyTier P2P 寻找并连接房主…' }}
+        </p>
+        <div v-if="tc?.profiles?.length" class="home-coop-members">
+          <span v-for="p in tc.profiles" :key="p.name" class="tc-member-chip">{{ p.name }}</span>
+        </div>
+        <div class="home-coop-row-actions">
+          <button v-if="tcState === 'guest-ok' && tc?.guestUrl" type="button" class="primary home-coop-flex-btn"
+            data-action="terracotta-join-game" :data-address="tc.guestUrl"
+            :disabled="!selectedInstance || selectedInstance.running || launching">
+            {{ selectedInstance?.running ? '游戏运行中' : '一键启动并进服' }}
+          </button>
+          <button type="button" class="ghost danger" :disabled="tcBusy" @click="stopTc">
+            {{ tcState === 'guest-ok' ? '断开联机' : '取消连接' }}
+          </button>
+        </div>
+      </div>
+
+      <p v-if="tcError || tc?.error" class="small notice-error" role="alert">{{ tcError || tc?.error }}</p>
+
+      <button type="button" class="home-side-footer-link" data-route="settings-multiplayer">
+        <span>局域网直连与详细设置</span>
+        <PxIcon name="arrowRight" />
       </button>
-    </div>
-    <p v-if="error" class="small notice-error" role="alert">{{ error }}</p>
-    <div v-else-if="loading && !groups.length" class="home-servers-loading"><PixelLoader small label="正在读取服务器" /></div>
-    <p v-else-if="!visibleGroups.length" class="small muted">还没有保存的服务器。</p>
-    <div v-else class="home-servers-list">
-      <section v-for="group in visibleGroups" :key="group.id" class="home-server-group">
-        <h3 :title="group.version ? group.name + ' · ' + group.version : group.name">
-          <span class="home-server-group-name">{{ group.name }}</span>
-          <span v-if="group.version" class="home-server-version">{{ group.version }}</span>
-        </h3>
-        <p v-if="group.error" class="small notice-error">{{ group.error }}</p>
-        <ul v-else>
-          <li v-for="server in group.servers" :key="server.index + ':' + server.address" class="home-server-row">
-            <span class="home-server-art" aria-hidden="true"><img v-if="serverIcon(server)" :src="serverIcon(server)" alt=""></span>
-            <div class="home-server-info">
-              <strong class="home-server-name" :title="serverName(server)">{{ serverName(server) }}</strong>
-              <ServerOnlineStatus :status="statuses.get(statusKey(server.address))" :missing-address="!server.address.trim()" />
-            </div>
-            <div class="home-server-controls">
-              <button type="button" class="ghost home-server-icon-button" :aria-label="'管理 ' + serverName(server)" title="管理服务器"
-                :disabled="group.locked || launching" @click="edit(group, server)">
-                <PxIcon name="more" />
-              </button>
-              <button type="button" class="secondary home-server-join" data-action="join-server" :data-id="group.id"
-                :data-address="server.address" :aria-label="'用 ' + group.name + ' 加入 ' + serverName(server)"
-                :disabled="group.locked || launching || !server.address.trim()">加入</button>
-            </div>
-          </li>
-        </ul>
-      </section>
     </div>
     <Teleport to="body">
       <dialog ref="dialog" aria-labelledby="home-server-dialog-title" @cancel="saving && $event.preventDefault()">

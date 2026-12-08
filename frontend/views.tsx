@@ -3317,206 +3317,339 @@ function viewMultiplayer() {
   const isGuestActive = tcState === 'guest-connecting' || tcState === 'guest-starting' || tcState === 'guest-ok'
   const isDownloading = Boolean(tc?.downloading || tcState === 'downloading')
   const isStarting = tcState === 'starting'
+  const current = selected()
+  const activeTab = ui.mpTab
 
-  const hostStatusText =
-    isDownloading
-      ? `正在首次下载陶瓦联机核心（${tc?.downloadProgress ?? 0}%）`
-      : isStarting
-        ? '正在启动陶瓦联机核心…'
-        : tcState === 'host-scanning'
-          ? '正在等待 Minecraft 局域网世界：请启动游戏并在存档内点击「对局域网开放」'
-          : tcState === 'host-starting'
-            ? '已捕获局域网端口，正在建立 P2P 组网…'
-            : tcState === 'host-ok'
-              ? '房间已就绪，把下方联机码发给好友即可（兼容 HMCL / PCL2 / FCL）'
-              : '无需公网 IP 或端口映射，基于 EasyTier P2P 免费跨网联机（与 HMCL / PCL2 互通）。'
+  const engineTag = isDownloading
+    ? `正在下载核心 ${tc?.downloadProgress ?? 0}%`
+    : tc?.installed
+      ? 'Terracotta v0.4.2 · EasyTier P2P'
+      : 'Terracotta v0.4.2 · 首次自动下载'
 
-  const guestStatusText =
-    isDownloading
-      ? `正在首次下载陶瓦联机核心（${tc?.downloadProgress ?? 0}%）`
-      : tcState === 'guest-connecting'
-        ? '正在通过 P2P 网络搜索并连接房主…'
-        : tcState === 'guest-starting'
-          ? `已找到房主，正在建立联机隧道${tc?.difficulty ? ' · ' + tc.difficulty : ''}…`
-          : tcState === 'guest-ok'
-            ? `已连通房间！可直接点下方按钮进服，或在游戏「多人游戏」列表双击加入`
-            : '输入好友的陶瓦联机码（如 U/XXXX-XXXX-XXXX-XXXX），不限对方使用的启动器。'
+  const mpTabs: ReadonlyArray<['host' | 'guest' | 'lan', string, boolean]> = [
+    ['host', '创建跨网房间', isHostActive],
+    ['guest', '输入联机码加入', isGuestActive],
+    ['lan', '局域网直连', Boolean(code)],
+  ]
+
+  const renderMembers = (label: string) =>
+    tc?.profiles?.length ? (
+      <div class="mp-members">
+        <span class="small muted">{label}（{tc.profiles.length}）：</span>
+        <div class="row wrap">
+          {tc.profiles.map((p) => (
+            <span class="tc-member-chip">{text(p.name)}</span>
+          ))}
+        </div>
+      </div>
+    ) : null
 
   return (
-    <div class="stack multiplayer-page">
-      <div class="two-col multiplayer-grid">
-        <section class="card section tc-card">
-          <div class="row between tc-card-head">
-            <h2>跨网开房（陶瓦联机）</h2>
-            <span class={'tc-pill' + (tcState === 'host-ok' ? ' is-live' : isHostActive ? ' is-busy' : '')}>
-              {tcState === 'host-ok' ? '房间已开启' : isHostActive ? '等待开房' : tc?.installed ? '已就绪' : '首次自动下载'}
-            </span>
-          </div>
-          <p class="muted small">{text(hostStatusText)}</p>
-          {tc?.room && isHostActive ? (
-            <div class="field">
-              <label for="tc-host-code">联机码</label>
-              <div class="row">
-                <input class="grow mono" id="tc-host-code" value={text(tc.room)} readonly />
-                {btn('复制联机码', 'copy', { 'data-text': tc.room }, 'primary')}
-              </div>
+    <div class="mp-cockpit">
+      <div class="card mp-status-bar">
+        <div class="mp-status-left">
+          <span
+            class={
+              'mp-status-dot' +
+              (tcState === 'host-ok' || tcState === 'guest-ok' || tc?.installed
+                ? ' is-ok'
+                : isDownloading || isStarting
+                  ? ' is-busy'
+                  : '')
+            }
+            aria-hidden="true"
+          />
+          <strong class="mp-status-title">陶瓦联机核心</strong>
+          <span class="mp-engine-tag">{text(engineTag)}</span>
+        </div>
+        <div class="mp-status-right">
+          <span class="muted">跨启动器互通：</span>
+          <strong>PIZZA · HMCL · PCL2 · FCL</strong>
+        </div>
+      </div>
+
+      <section class="card mp-cockpit-card">
+        <div class="mp-seg-tabs" role="tablist" aria-label="联机模式">
+          {mpTabs.map(([id, label, live]) => (
+            <button
+              type="button"
+              role="tab"
+              class={'mp-seg-tab' + (activeTab === id ? ' is-active' : '')}
+              aria-selected={activeTab === id}
+              data-action="mp-tab"
+              data-id={id}
+            >
+              {live ? <span class="mp-seg-dot" aria-hidden="true" /> : null}
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+
+        {activeTab === 'host' ? (
+          <div class="mp-tab-panel">
+            <div class="mp-panel-head">
+              <h2>作为房主创建跨网房间</h2>
+              <p class="muted small">无需公网 IP 或端口映射，基于 EasyTier P2P 自动打洞，退出启动器自动清理进程。</p>
             </div>
-          ) : null}
-          {tc?.profiles?.length && isHostActive ? (
-            <div class="tc-members">
-              <span class="small muted">当前成员（{tc.profiles.length}）：</span>
-              <div class="row wrap">
-                {tc.profiles.map((p) => (
-                  <span class="tc-member-chip">{text(p.name)}</span>
-                ))}
-              </div>
-            </div>
-          ) : null}
-          {tc?.error && !isGuestActive ? <p class="small notice-error" role="alert">{text(tc.error)}</p> : null}
-          <div class="row wrap multiplayer-actions">
-            {isHostActive ? (
+
+            {tcState === 'host-ok' && tc?.room ? (
               <>
-                {btn(
-                  selected()?.running ? '游戏运行中' : '启动当前实例',
-                  'launch',
-                  { disabled: !selected() || selected()?.running || state.launching },
-                  'secondary',
-                )}
-                {btn('关闭房间', 'terracotta-stop', { disabled: ui.tcBusy }, 'ghost danger')}
+                <div class="mp-state-box is-live">
+                  <div class="mp-state-head">
+                    <span class="mp-state-label">
+                      <span class="mp-pulse-dot is-ok" aria-hidden="true" />
+                      房间已就绪 · 等待好友加入
+                    </span>
+                    <span class="mp-state-mono">P2P 直连</span>
+                  </div>
+                  <div class="mp-code-row">
+                    <input class="grow mono mp-code-input" id="tc-host-code" value={text(tc.room)} readonly />
+                    {btn('复制联机码', 'copy', { 'data-text': tc.room }, 'primary')}
+                  </div>
+                  {renderMembers('在线成员')}
+                </div>
+                <div class="mp-actions">
+                  {btn(
+                    current?.running ? '游戏运行中' : '启动当前实例',
+                    'launch',
+                    { disabled: !current || current.running || state.launching },
+                    'secondary',
+                  )}
+                  {btn('关闭房间', 'terracotta-stop', { disabled: ui.tcBusy }, 'ghost danger')}
+                </div>
+              </>
+            ) : isHostActive || isStarting ? (
+              <>
+                <div class="mp-state-box is-accent">
+                  <div class="mp-state-head">
+                    <span class="mp-state-label">
+                      <span class="mp-pulse-dot is-accent" aria-hidden="true" />
+                      {isStarting
+                        ? '正在启动陶瓦联机核心…'
+                        : tcState === 'host-starting'
+                          ? '已捕获局域网端口，正在建立 P2P 组网…'
+                          : '正在监听游戏内局域网世界…'}
+                    </span>
+                  </div>
+                  <p class="small muted mp-state-desc">
+                    请在 Minecraft 单人存档中按 <kbd class="mp-kbd">ESC</kbd> → 点击 <strong>「对局域网开放」</strong>，检测到端口后将自动生成联机码。
+                  </p>
+                  {tc?.room ? (
+                    <div class="mp-code-row">
+                      <input class="grow mono mp-code-input" id="tc-host-code" value={text(tc.room)} readonly />
+                      {btn('复制联机码', 'copy', { 'data-text': tc.room }, 'secondary')}
+                    </div>
+                  ) : null}
+                </div>
+                <div class="mp-actions">
+                  {btn(
+                    current?.running ? '游戏运行中' : '启动当前实例',
+                    'launch',
+                    { disabled: !current || current.running || state.launching },
+                    'primary',
+                  )}
+                  {btn('取消', 'terracotta-stop', { disabled: ui.tcBusy }, 'secondary')}
+                </div>
               </>
             ) : (
-              <button
-                type="button"
-                class="primary"
-                data-action="terracotta-host"
-                disabled={ui.tcBusy || isDownloading || isGuestActive}
-              >
-                {isDownloading ? pixelLoader('下载核心中', true) : ui.tcBusy ? pixelLoader('启动中', true) : '创建跨网房间'}
-              </button>
+              <>
+                <ol class="mp-steps">
+                  <li>
+                    <span class="mp-step-num">1</span>
+                    <span>点击下方开启跨网房间</span>
+                  </li>
+                  <li>
+                    <span class="mp-step-num">2</span>
+                    <span>进入单人世界 → <strong>对局域网开放</strong></span>
+                  </li>
+                  <li>
+                    <span class="mp-step-num">3</span>
+                    <span>自动生成联机码，发给好友即可进服</span>
+                  </li>
+                </ol>
+                {tc?.error && !isGuestActive ? <p class="small notice-error" role="alert">{text(tc.error)}</p> : null}
+                <div class="mp-actions">
+                  <button
+                    type="button"
+                    class="primary mp-cta-full"
+                    data-action="terracotta-host"
+                    disabled={ui.tcBusy || isDownloading || isGuestActive}
+                  >
+                    {isDownloading
+                      ? pixelLoader(`下载核心中 ${tc?.downloadProgress ?? 0}%`, true)
+                      : ui.tcBusy
+                        ? pixelLoader('启动中', true)
+                        : '创建跨网房间'}
+                  </button>
+                </div>
+                {isGuestActive ? <p class="small muted">当前已连入好友房间，如需自己开房请先断开现有连接。</p> : null}
+              </>
             )}
           </div>
-        </section>
+        ) : activeTab === 'guest' ? (
+          <div class="mp-tab-panel">
+            <div class="mp-panel-head">
+              <h2>输入联机码加入好友</h2>
+              <p class="muted small">支持 PIZZA、HMCL、PCL2 社区版与 FCL 生成的陶瓦联机码，一键建立 P2P 隧道。</p>
+            </div>
 
-        <section class="card section tc-card">
-          <div class="row between tc-card-head">
-            <h2>加入跨网房间（联机码）</h2>
-            <span class={'tc-pill' + (tcState === 'guest-ok' ? ' is-live' : isGuestActive ? ' is-busy' : '')}>
-              {tcState === 'guest-ok' ? '已连通' : isGuestActive ? '连接中' : 'P2P 直连'}
-            </span>
-          </div>
-          <p class="muted small">{text(guestStatusText)}</p>
-          <form data-form="terracotta-guest" class="stack">
-            {textInput('好友联机码', 'tc-room-code', {
-              name: 'code',
-              value: ui.tcRoomCode,
-              'data-field': 'tcRoomCode',
-              placeholder: 'U/XXXX-XXXX-XXXX-XXXX',
-              disabled: isGuestActive,
-              required: true,
-            })}
-            {tc?.guestUrl && tcState === 'guest-ok' ? (
-              <div class="field">
-                <label for="tc-guest-url">本地转发地址</label>
-                <div class="row">
-                  <input class="grow mono" id="tc-guest-url" value={text(tc.guestUrl)} readonly />
-                  {btn('复制', 'copy', { 'data-text': tc.guestUrl })}
+            {tcState === 'guest-ok' && tc?.guestUrl ? (
+              <>
+                <div class="mp-state-box is-live">
+                  <div class="mp-state-head">
+                    <span class="mp-state-label">
+                      <span class="mp-pulse-dot is-ok" aria-hidden="true" />
+                      已连通房主房间
+                    </span>
+                    {tc.difficulty ? <span class="mp-state-mono">{text(tc.difficulty)}</span> : <span class="mp-state-mono">P2P 隧道就绪</span>}
+                  </div>
+                  <div class="mp-code-row">
+                    <input class="grow mono mp-code-input" id="tc-guest-url" value={text(tc.guestUrl)} readonly />
+                    {btn('复制', 'copy', { 'data-text': tc.guestUrl }, 'secondary')}
+                  </div>
+                  {renderMembers('房间成员')}
+                  <p class="small muted mp-state-desc">可直接点击下方按钮启动并直连，或在游戏「多人游戏」列表双击刷出的房间进入。</p>
                 </div>
-              </div>
-            ) : null}
-            {tc?.profiles?.length && isGuestActive ? (
-              <div class="tc-members">
-                <span class="small muted">房间成员（{tc.profiles.length}）：</span>
-                <div class="row wrap">
-                  {tc.profiles.map((p) => (
-                    <span class="tc-member-chip">{text(p.name)}</span>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-            {tc?.error && isGuestActive ? <p class="small notice-error" role="alert">{text(tc.error)}</p> : null}
-            <div class="row wrap multiplayer-actions">
-              {tcState === 'guest-ok' && tc?.guestUrl ? (
-                <>
+                <div class="mp-actions">
                   {btn(
-                    selected()?.running ? '游戏运行中' : '一键启动并进服',
+                    current?.running ? '游戏运行中' : '一键启动并进服',
                     'terracotta-join-game',
-                    { 'data-address': tc.guestUrl, disabled: !selected() || selected()?.running || state.launching },
+                    { 'data-address': tc.guestUrl, disabled: !current || current.running || state.launching },
                     'primary',
                   )}
                   {btn('断开联机', 'terracotta-stop', { disabled: ui.tcBusy }, 'ghost danger')}
-                </>
-              ) : isGuestActive ? (
-                btn('取消连接', 'terracotta-stop', { disabled: ui.tcBusy }, 'ghost danger')
-              ) : (
-                <button
-                  type="submit"
-                  class="primary"
-                  disabled={ui.tcBusy || isDownloading || isHostActive}
-                >
-                  {isDownloading ? pixelLoader('下载核心中', true) : ui.tcBusy ? pixelLoader('连接中', true) : '加入联机房间'}
-                </button>
-              )}
-            </div>
-            <p class="notice-error form-error" role="alert" hidden />
-          </form>
-        </section>
-      </div>
+                </div>
+              </>
+            ) : (
+              <form data-form="terracotta-guest" class="mp-guest-form">
+                <div class="mp-input-wrap">
+                  <input
+                    id="tc-room-code"
+                    name="code"
+                    class="mono mp-room-input"
+                    value={text(ui.tcRoomCode)}
+                    data-field="tcRoomCode"
+                    placeholder="U/XXXX-XXXX-XXXX-XXXX"
+                    disabled={isGuestActive}
+                    required
+                  />
+                  {!isGuestActive ? (
+                    <button type="button" class="mp-paste-btn" data-action="paste-tc-code">
+                      粘贴
+                    </button>
+                  ) : null}
+                </div>
 
-      <details class="card section lan-fold" open={Boolean(code)}>
-        <summary class="lan-fold-summary">
-          <strong>同局域网直连（LAN）</strong>
-          <span class="small muted">{code ? `已检测到开放端口 ${code}` : '同一路由器 / 虚拟局域网内直连 IP:端口'}</span>
-        </summary>
-        <div class="two-col multiplayer-grid lan-fold-body">
-          <div class="stack">
-            <h3>本机局域网房间</h3>
-            <p class="muted small">启动实例并在游戏内点「对局域网开放」，会自动识别端口并生成可分享地址。</p>
-            {room.local.length > 1 ? (
-              <div class="field">
-                <label for="room-interface">局域网网卡</label>
-                {select(
-                  room.local.map((address) => [address, address]),
-                  ip,
-                  { id: 'room-interface', 'data-field': 'localAddress' },
+                {current ? (
+                  <div class="mp-instance-bar">
+                    <span class="muted">将使用实例</span>
+                    <span class="mp-instance-picked">
+                      <strong>{text(current.name)}</strong>
+                      <span class="home-server-version">{text(current.version)}</span>
+                    </span>
+                  </div>
+                ) : (
+                  <div class="mp-instance-bar">
+                    <span class="muted">尚未选择游戏实例，请先前往首页或下载页安装实例</span>
+                  </div>
                 )}
+
+                {isGuestActive ? (
+                  <div class="mp-state-box is-accent">
+                    <div class="mp-state-head">
+                      <span class="mp-state-label">
+                        <span class="mp-pulse-dot is-accent" aria-hidden="true" />
+                        {tcState === 'guest-starting'
+                          ? `已找到房主，正在建立联机隧道${tc?.difficulty ? ' · ' + tc.difficulty : ''}…`
+                          : '正在通过 P2P 网络搜索并连接房主…'}
+                      </span>
+                    </div>
+                  </div>
+                ) : null}
+
+                {tc?.error && isGuestActive ? <p class="small notice-error" role="alert">{text(tc.error)}</p> : null}
+                <p class="notice-error form-error" role="alert" hidden />
+
+                <div class="mp-actions">
+                  {isGuestActive ? (
+                    btn('取消连接', 'terracotta-stop', { disabled: ui.tcBusy }, 'ghost danger')
+                  ) : (
+                    <button
+                      type="submit"
+                      class="primary mp-cta-full"
+                      disabled={ui.tcBusy || isDownloading || isHostActive}
+                    >
+                      {isDownloading
+                        ? pixelLoader(`下载核心中 ${tc?.downloadProgress ?? 0}%`, true)
+                        : ui.tcBusy
+                          ? pixelLoader('连接中', true)
+                          : '加入联机房间'}
+                    </button>
+                  )}
+                </div>
+                {isHostActive ? <p class="small muted">当前正在作为房主开房，如需加入他人房间请先关闭当前房间。</p> : null}
+              </form>
+            )}
+          </div>
+        ) : (
+          <div class="mp-tab-panel">
+            <div class="mp-panel-head">
+              <h2>同局域网直连</h2>
+              <p class="muted small">同一路由器或已有虚拟局域网时，直接通过本机 IP 与端口互通。</p>
+            </div>
+            <div class="mp-lan-grid">
+              <div class="mp-lan-col">
+                <h3>本机局域网广播</h3>
+                <p class="muted small">启动实例并在游戏内点「对局域网开放」，会自动识别端口并生成可分享地址。</p>
+                {room.local.length > 1 ? (
+                  <div class="field">
+                    <label for="room-interface">局域网网卡</label>
+                    {select(
+                      room.local.map((address) => [address, address]),
+                      ip,
+                      { id: 'room-interface', 'data-field': 'localAddress' },
+                    )}
+                  </div>
+                ) : null}
+                <div class="field">
+                  <label for="room-code">局域网地址</label>
+                  <div class="row">
+                    <input class="grow mono" id="room-code" value={text(code)} placeholder="等待游戏开放局域网" readonly />
+                    {btn('复制', 'copy', { 'data-text': code, disabled: !code })}
+                  </div>
+                </div>
               </div>
-            ) : null}
-            <div class="field">
-              <label for="room-code">局域网地址</label>
-              <div class="row">
-                <input class="grow mono" id="room-code" value={text(code)} placeholder="等待游戏开放局域网" readonly />
-                {btn('复制', 'copy', { 'data-text': code, disabled: !code })}
-              </div>
+
+              <form data-form="join" class="mp-lan-col">
+                <h3>直连 IP / 端口</h3>
+                {textInput('服务器或局域网地址', 'join-address', {
+                  name: 'address',
+                  value: ui.joinAddress,
+                  'data-field': 'joinAddress',
+                  placeholder: '192.168.1.10:25565',
+                  required: true,
+                })}
+                <div class="row wrap">
+                  {btn('检测连接', 'probe')}
+                  <button
+                    type="submit"
+                    class="primary"
+                    disabled={!current || current.running || state.launching}
+                  >
+                    启动并加入
+                  </button>
+                </div>
+                <p class="small muted">
+                  {ui.roomStatus === '正在检测 TCP 连接…'
+                    ? pixelLoader('正在检测 TCP 连接', true)
+                    : text(ui.roomStatus || (room.local.length ? `本机 IP：${ip}` : '暂无可用的局域网接口'))}
+                </p>
+                <p class="notice-error form-error" role="alert" hidden />
+              </form>
             </div>
           </div>
-          <form data-form="join" class="stack">
-            <h3>直连地址</h3>
-            {textInput('服务器或局域网地址', 'join-address', {
-              name: 'address',
-              value: ui.joinAddress,
-              'data-field': 'joinAddress',
-              placeholder: '192.168.1.10:25565',
-              required: true,
-            })}
-            <div class="row wrap">
-              {btn('检测连接', 'probe')}
-              <button
-                type="submit"
-                class="primary"
-                disabled={!selected() || selected()?.running || state.launching}
-              >
-                启动并加入
-              </button>
-            </div>
-            <p class="small muted">
-              {ui.roomStatus === '正在检测 TCP 连接…'
-                ? pixelLoader('正在检测 TCP 连接', true)
-                : text(ui.roomStatus || (room.local.length ? `本机 IP：${ip}` : '暂无可用的局域网接口'))}
-            </p>
-            <p class="notice-error form-error" role="alert" hidden />
-          </form>
-        </div>
-      </details>
+        )}
+      </section>
     </div>
   )
 }

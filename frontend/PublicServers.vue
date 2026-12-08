@@ -293,11 +293,7 @@ onBeforeUnmount(() => {
                       <div v-if="details.pack" class="ps-spec-cell">
                         <span class="ps-spec-label">所需整合包</span>
                         <strong class="ps-spec-value ps-spec-with-icon" :title="[details.pack.name || server.name, details.release].filter(Boolean).join(' · ')">
-                          <svg class="ps-spec-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
-                            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M4 8.5 7 4h10l3 4.5V18.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5V8.5Z"/>
-                            <path d="M4 8.5h16M12 4v4.5M9.5 13h5"/>
-                          </svg>
+                          <PxIcon name="modpack" class="ps-spec-svg" />
                           <span class="ps-spec-text">{{ [details.pack.name || server.name, details.release].filter(Boolean).join(' · ') }}</span>
                         </strong>
                       </div>
