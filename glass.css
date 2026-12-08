@@ -322,8 +322,8 @@ button.secondary.danger:enabled:hover {
   background: color-mix(in srgb, var(--error) 12%, transparent);
 }
 button.back-button {
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  border: 0;
   background: var(--control);
   inline-size: 38px;
   block-size: 38px;
@@ -776,7 +776,7 @@ button.back-button {
 }
 .pz-hero-card .hero-actions button {
   min-height: 44px;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-md);
 }
 .pz-hero-card .hero-actions .primary {
   min-width: 146px;
@@ -785,9 +785,9 @@ button.back-button {
 .pz-hero-card .hero-actions button.hero-instance-settings {
   inline-size: 44px;
   block-size: 44px;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-md);
   background: var(--control);
-  border: 1px solid var(--line);
+  border: 0;
   color: var(--ink);
   text-shadow: none;
   -webkit-text-stroke: 0;
@@ -944,7 +944,7 @@ button.home-more-btn {
   min-height: 28px;
   height: 28px;
   padding: 0 8px;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
@@ -3982,7 +3982,7 @@ button.cd-mini-btn {
   min-height: 30px;
   height: 30px;
   padding: 0 10px;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   font-size: 12px;
   font-weight: 650;
   white-space: nowrap;
@@ -4369,7 +4369,7 @@ button.cd-dl-btn {
   min-height: 30px;
   height: 30px;
   padding: 0 12px;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   font-size: 12px;
   font-weight: 750;
   white-space: nowrap;
@@ -4535,9 +4535,8 @@ button.cd-dl-btn.primary:enabled:active {
 .mod-library-controls {
   gap: 8px;
 }
-.mod-library-controls button,
-.mod-library-filters button {
-  border-radius: var(--radius-xs);
+.mod-library-controls button {
+  border-radius: var(--radius-md);
 }
 .mod-library-title > span,
 .mod-library-meta {
@@ -4973,7 +4972,7 @@ button.tile:hover {
   min-height: 0;
   inline-size: 30px;
   block-size: 30px;
-  border-radius: var(--radius-badge);
+  border-radius: var(--radius-sm);
   box-shadow: none;
   transform: translateY(-50%);
   transition: transform 120ms var(--ease-out), background-color 120ms ease, color 120ms ease, border-color 120ms ease;
@@ -5066,7 +5065,7 @@ button.tile:hover {
   min-height: 28px;
   height: 28px;
   padding: 0 8px;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
@@ -5116,7 +5115,7 @@ button.skin-rotate-btn.is-active:hover {
   border: 1px solid var(--line);
 }
 .skin-page-numbers button {
-  border-radius: var(--radius-badge);
+  border-radius: var(--radius-sm);
   font-family: var(--font-mono);
 }
 .skin-page-numbers [aria-current="page"] {
