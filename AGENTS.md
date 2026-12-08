@@ -1,5 +1,5 @@
 ---
-description: PIZZA 启动器前端设计系统规范（视觉 Token、圆角、按钮、标签、图标与布局铁律）及工程工作流约定
+description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、圆角、排版、按钮、标签、图标、交互反馈与工程约定）
 ---
 
 # PIZZA 项目全局规则（Design System & Engineering Rules）
@@ -11,12 +11,17 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、圆角、�
 ## 一、设计语言总纲：Clean Flat Pixel（扁平几何微像素）
 
 - **视觉定位**：极致利落的扁平几何 + 微像素硬朗秩序感（Porcelain 浅瓷白 / Obsidian 曜石黑），强调色高对比点缀，**克制留白、层次分明、拒绝廉价渐变与浮夸特效**。
+- **表面深度层级（Surface Elevation）**：靠明度差与 1px 细边框建立秩序，严禁在同一卡片内乱叠重阴影：
+  1. `--bg`：页面最底层画布
+  2. `--card`：主内容卡片 / 弹窗（`1px solid var(--divider)` + `--card-specular` + `--shadow`）
+  3. `--control`：卡片内操作容器、输入框、次操作按钮（`1px solid var(--line)` 或 `--divider`）
+  4. `--surface`：凹陷底槽（分段槽外框、标签底、只读预览区）
 - **单一 Token 真源**：所有颜色、阴影、边框必须复用 `style.css` 与 `glass.css` 中已定义的 CSS 变量：
   - 表面与文字：`--bg`、`--card`、`--control`、`--surface`、`--hover`、`--selection`、`--ink`、`--muted`、`--dim`
-  - 边框与投影：`--line`、`--line-strong`、`--divider`、`--card-specular`、`--control-shadow`、`--shadow`
-  - 主题强调色：`--accent`、`--accent-text`、`--accent-wash`、`--sel-bg`、`--sel-ink`、`--sel-border`、`--cta-bg`、`--cta-ink`
-  - 语义色：`--online`（在线绿）、`--error`（危险红）
-- **严禁写死明暗色值**：禁止在通用组件中写死 `#fff` / `#000` / `rgba(0,0,0,...)` 而忽略 `:root[data-theme="dark"]` 适配；所有新组件必须同时在浅色 + 深色 + 粉/青/橙/绿/灰全部主题色下清晰可读。
+  - 边框与投影：`--line`、`--line-strong`、`--divider`、`--card-specular`、`--control-shadow`、`--shadow`、`--nav-shadow`
+  - 主题强调色：`--accent`、`--accent-text`、`--accent-wash`、`--sel-bg`、`--sel-ink`、`--sel-border`、`--cta-bg`、`--cta-ink`、`--cta-hover`
+  - 语义色：`--online`（在线绿 / 成功）、`--error`（危险红 / 错误）
+- **严禁写死明暗色值**：禁止在通用组件中写死 `#fff` / `#000` / `rgba(0,0,0,...)` 而忽略 `:root[data-theme="dark"]` 适配；所有新组件必须同时在**浅色 + 深色 + 荧光橙/蓝/绿/粉/自定义强调色**下清晰可读。
 
 ---
 
@@ -42,45 +47,63 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、圆角、�
 
 ---
 
-## 三、按钮规范（全站只允许 4 种按钮层级 + 1 种分段槽）
+## 三、间距、尺寸与排版阶梯（Spacing, Sizing & Typography）
+
+- **4px 基准网格**：容器间距与内边距统一落在 `4 / 8 / 12 / 16 / 20px` 节奏（主卡片内边距 `14px`–`20px`，卡片间距 `12px`–`16px`，表单项间距 `10px`–`12px`）。
+- **控件高度分级**：
+  - 紧凑行内按钮 / 分段 Tab：`26px`–`30px`
+  - 工具栏按钮 / 侧栏输入框：`32px`–`36px`
+  - 标准主 CTA / 表单输入框：`38px`–`44px`
+- **字号与字重阶梯**：
+  - 页面主标题 `h1`：`22px`–`24px`，`font-weight: 800`–`850`，`letter-spacing: -0.025em`
+  - 卡片标题 `h2`：`15px`–`16px`，`font-weight: 800`
+  - 子区块标题 `h3` / 列表主名：`13px`–`14px`，`font-weight: 700`–`750`
+  - 正文与说明：`12.5px`–`13.5px`（辅助说明用 `--muted`）
+  - 微型标签与元数据：`10.5px`–`11.5px`，`font-weight: 700`–`800`
+- **动态数字强制等宽**：所有进度百分比、下载速度、在线人数、端口、联机码、计时与版本号必须启用 `font-variant-numeric: tabular-nums`（编码/地址另加 `.mono` / `var(--font-mono)`），防止实时刷新时左右抖动。
+- **单行截断防爆框**：卡片内动态名称（实例名、服务器名、联机码、文件路径）必须加 `min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;`，并补齐完整 `title` 提示。
+
+---
+
+## 四、按钮规范（全站只允许 4 种按钮层级 + 1 种分段槽）
 
 新增任何操作必须直接复用现有 class，**严禁每做一个新页面就发明一套新按钮样式**：
 
 1. **主操作 CTA — `button.primary`**
-   - 样式：`--cta-bg` 底 + `--cta-ink` 字 + `box-shadow: 3px 3px 0 0 var(--accent)`（标志性像素硬偏移投影）。
+   - 样式：`--cta-bg` 底 + `--cta-ink` 字 + `border-radius: var(--radius-md)` + `box-shadow: 3px 3px 0 0 var(--accent)`（标志性像素硬偏移投影）。
    - 交互：悬停 `translate(-1px, -1px)` 投影 `4px`；按下 `translate(2px, 2px)` 投影 `1px`。
-   - **节制原则**：每张卡片或弹窗最多 **1 个** 主 CTA；**禁止**用整块高饱和 `--sel-bg` 大粉/大青按钮直接盖在普通白色卡片顶部与下方版本号标签抢色！
+   - **节制原则**：每张卡片或弹窗最多 **1 个** 主 CTA；**禁止**用整块高饱和 `--sel-bg` 大色块按钮盖在普通白色卡片顶部与下方版本号标签抢色。
 2. **次操作 — `button.secondary`**
-   - 样式：`--control` 底 + `1px solid var(--line)` + `--control-shadow`，`border-radius: 8px`，`font-weight: 600`。
+   - 样式：`--control` 底 + `1px solid var(--line)` + `--control-shadow`，`border-radius: var(--radius-md)`，`font-weight: 600`。
    - 浅色模式悬停遵守既有规则（墨黑反色 / 边框加深，不刺眼）。
 3. **轻操作 / 图标键 — `button.ghost`**
-   - 样式：透明底 + `--muted` 字，悬停变 `--ink` 并显现轻底色；列表项里的辅助操作（如服务器行 `⋯`）优先平时弱化/悬停显现，减少视觉噪音。
+   - 样式：透明底 + `--muted` 字，悬停变 `--ink` 并显现轻底色；小图标键圆角统一 `var(--radius-sm)`；列表项里的辅助操作（如服务器行 `⋯`）优先平时弱化、悬停/聚焦显现，减少视觉噪音。
 4. **危险操作 — `button.danger` / `button.primary.stop-game`**
-   - 仅用于「删除 / 结束游戏 / 关闭房间 / 断开连接」，使用 `--error` 语义色。
+   - 仅用于「删除 / 结束游戏 / 关闭房间 / 断开连接」，使用 `--error` 语义色；不可逆破坏操作需二次确认。
 5. **双入口 / 多模式切换 — 统一分段槽（Segmented Control）**
-   - 必须采用 **外层 `--surface` 浅底槽（`padding: 3px; border-radius: 8px`）+ 选中项 `--card` 实体块（轻微阴影）** 的结构（参照首页整合包「热门 / 最新更新」或联机 Tab），**禁止**把一个大粉块和一个大白框硬拼在同一行。
+   - 必须采用 **外层 `--surface` 浅底槽（`padding: 3px; border-radius: var(--radius-md)`）+ 选中项 `--card` 实体块（`border-radius: calc(var(--radius-md) - 3px)` + 轻微阴影）** 的同心结构，**禁止**把高饱和色块和白框按钮硬拼在同一行。
 
 ---
 
-## 四、标签与徽章规范（Tags & Badges）
+## 五、标签与徽章规范（Tags & Badges）
 
 1. **核心版本号标签**（主卡版本、首页服务器分组版本）：
-   - 统一 `background: var(--sel-bg); color: var(--sel-ink); border: 1px solid var(--sel-border); border-radius: 2px; font-family: var(--font-mono); font-weight: 800;`
-2. **次级属性标签**（加载器、Java 版本、分类标签）：
-   - 统一 `background: var(--surface); color: var(--muted); border: 1px solid var(--line); border-radius: 2px; font-family: var(--font-mono); font-weight: 600;`
-3. **状态语义标签**（正式版 / 测试版 / 联机状态 / 已安装依赖）：
-   - 统一 `border-radius: 3px; height: 19px; padding: 0 6px; font-size: 10.5px; font-weight: 700;`（复用 `.cd-type-badge` 体系）。
+   - 统一 `background: var(--sel-bg); color: var(--sel-ink); border: 1px solid var(--sel-border); border-radius: var(--radius-tag); font-family: var(--font-mono); font-weight: 800;`
+2. **次级属性标签**（加载器、Java 版本、分类、引擎版本标签）：
+   - 统一 `background: var(--surface); color: var(--muted); border: 1px solid var(--divider); border-radius: var(--radius-tag); font-family: var(--font-mono); font-weight: 600;`
+3. **状态语义徽章**（正式版 / 测试版 / 下载状态 / 联机成员 / 已安装依赖）：
+   - 统一 `border-radius: var(--radius-badge); height: 19px–22px; padding: 0 7px; font-size: 10.5px–11.5px; font-weight: 700;`（复用 `.cd-type-badge` / `.dt-status-badge` 体系）。
 
 ---
 
-## 五、图标规范（Single Source of Truth — 严禁风格混杂）
+## 六、图标规范（Single Source of Truth — 严禁风格混杂）
 
 1. **唯一图标库**：所有业务图标必须注册在 [frontend/icons.ts](frontend/icons.ts) 并通过 `<PxIcon name="..." />`（Vue）或 `pxIcon('...')`（TSX）调用。
 2. **统一笔触基因**：
    - `viewBox="0 0 24 24"`、`fill="none"`、`stroke="currentColor"`、`stroke-width="2"`、`stroke-linecap="square"`、`stroke-linejoin="miter"`。
-   - 保持**硬朗、方正、几何像素风**；**严禁**在页面里随手粘贴圆润 Lucide SVG、Material SVG 或用 Emoji（如 🔥✨🎮）替代 UI 图标。
+   - 保持**硬朗、方正、几何像素风**；**严禁**在页面里随手粘贴圆润第三方 SVG 或用 Emoji（如 🔥✨🎮）替代 UI 图标。
 3. **禁止擅自修改既有品牌/导航图标外形**：
-   - 未经用户明确要求更换造型，绝不把既有的方块/像素图标改圆或改画风（例如顶栏 `Navigation.vue` 的方块滑块图标必须保持原造型）。
+   - 未经用户明确要求更换造型，绝不把既有的方块/像素图标改圆或改画风（例如顶栏 [Navigation.vue](frontend/Navigation.vue) 的方块滑块图标必须保持原造型）。
 4. **草方块 vs 自定义实心图标的光学等大规则**：
    - 默认草方块/命令方块 PNG（`96×96`）带透明边距，有效视觉面积仅 `49%`。凡是与自定义实心方形 Logo 混排的位置必须做光学补偿：
      - 首页顶部圆形实例切换栏：草方块 `32×32` vs 已加载 `<img>` 收为 `24×24`。
@@ -88,23 +111,44 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、圆角、�
 
 ---
 
-## 六、布局、排版与文案铁律
+## 七、交互状态、反馈与无障碍规范（States, Feedback & A11y）
 
-1. **并排卡片视觉等重**：两列并排的卡片内容密度必须大致均衡，**严禁**一侧有表单/步骤而另一侧留出大片空白空洞；如果两个动作权重不对等或互斥，改用「微步骤引导填充」或「分段 Tab 单舱切换」。
-2. **可折叠区域必须有明确视觉提示**：`<details>` / 手风琴折叠条右侧必须有清晰的展开/收起图标（`PxIcon` 箭头或明确标签），让用户一眼知道可点击。
-3. **文案去工程化、去冗余括号**：
-   - 禁止在卡片标题里堆叠技术括号，例如把 `跨网开房（陶瓦联机）` 写成简洁标题 **`创建房间`** + 独立的副标题/状态徽章。
-   - 首页主卡底部 Mod 数量统一格式为 **`X / Y 个 Mod 已启用`**（不再按是否全启用拆成两种文案）。
-4. **克制动效**：保留已有弹簧导航与平滑过渡，**永久禁用**干扰阅读的文字磁吸效果（`magneticTitle` 已移除）。
-5. **滚动条统一细弱化**：所有局部滚动容器必须配置 `scrollbar-width: thin` 及柔和滑块色，禁止出现粗灰原生滚动条贴边。
+1. **交互五态完整覆盖**：所有可点击元素必须明确定义 `default` / `:hover` / `:active` / `:focus-visible`（清晰聚焦环 `--neutral-focus`）/ `:disabled`（降透明、禁用悬停位移与阴影）。
+2. **四大界面状态统一**：
+   - **加载态（Loading）**：统一使用 `<PixelLoader />` 或 `pixelLoader()`，禁止另造旋转圆圈 spinner。
+   - **空状态（Empty）**：居中图标框（`border-radius: var(--radius-icon)`）+ 简明标题 + 一行引导说明 + 最多 1 个操作按钮。
+   - **错误态（Error）**：行内错误统一使用 `class="small notice-error" role="alert"`；禁止使用浏览器原生 `alert()` / `confirm()` / `prompt()`。
+   - **成功/瞬时提示（Toast）**：统一通过 `notify(...)` 轻提示反馈（如复制成功、切换模式、已加入下载队列）。
+3. **无障碍与键盘友好**：
+   - 仅含图标的按钮必须提供 `aria-label` 与 `title`，内部图标带 `aria-hidden="true"`。
+   - 分段切换必须带 `role="tablist"` / `role="tab"` / `aria-selected`；开关按钮带 `aria-pressed`。
+   - 动效与过渡必须遵守 `@media (prefers-reduced-motion: reduce)`，避免无休止高频闪烁。
 
 ---
 
-## 七、开发、测试与清理约定
+## 八、布局、文案与滚动条铁律
+
+1. **并排卡片视觉等重**：两列并排卡片的内容密度必须大致均衡，**严禁**一侧有表单/步骤而另一侧留出大片空白空洞；权重不对等或互斥的流程统一改为「居中单舱 + 分段 Tab 切换」。
+2. **可折叠区域必须有明确视觉提示**：`<details>` / 手风琴折叠条右侧必须有清晰的展开/收起图标（`PxIcon` 箭头或明确标签），让用户一眼知道可点击。
+3. **文案去工程化、去冗余括号**：
+   - 禁止在卡片标题里堆叠技术括号，例如将 `跨网开房（陶瓦联机）` 写成简洁标题 **`作为房主创建跨网房间`** + 顶部独立的状态/引擎徽章。
+   - 首页主卡底部 Mod 数量统一格式为 **`X / Y 个 Mod 已启用`**（不再按是否全启用拆成两种文案）。
+4. **克制动效**：保留已有弹簧导航与平滑过渡，**永久禁用**干扰阅读的文字磁吸效果（`magneticTitle` 已移除）。
+5. **滚动条统一细弱化（含 WebView2 适配）**：所有局部滚动容器必须同时配置 `scrollbar-width: thin` 与 WebKit 规则（`::-webkit-scrollbar` 宽 `5px`、透明轨道、`::-webkit-scrollbar-button { display: none; }`、柔和悬停滑块），杜绝 Windows 下出现粗灰带箭头的原生滚动条。
+
+---
+
+## 九、开发、测试、提交前自检与清理约定
 
 - **技术栈**：纯 Tauri v2 + Rust + Vue 3 + TypeScript（旧 Electron 架构已彻底移除）。
+- **前端提交前自检清单**：
+  1. 是否全部使用 `--radius-*` / 颜色 Token，无新增魔数圆角或硬编码明暗色值？
+  2. 是否在浅色、深色及多种强调色下均清晰可读、无抢色？
+  3. 图标是否来自 `PxIcon` / `icons.ts`（`square`/`miter` 笔触）且未误改既有导航图标？
+  4. 动态数字是否启用 `tabular-nums`，长文本是否做了省略号截断？
+  5. 是否已运行 `npm run build:ui`（`vue-tsc --noEmit && vite build`）且零报错？
 - **构建与预览**：
-  - 前端修改后务必运行 `npm run build:ui`（`vue-tsc --noEmit && vite build`）；Rust 修改后运行 `cargo test --lib` 并预编译调试版（若用户开着 `Pizza.exe` 占用文件，**绝不强杀用户窗口**，提示用户关闭后双击桌面 `PIZZA-预览版` 即可）。
+  - Rust 修改后运行 `cargo test --lib` 并预编译调试版（若用户开着 `Pizza.exe` 占用文件，**绝不强杀用户窗口**，提示用户关闭后双击桌面 `PIZZA-预览版` 即可）。
 - **数据目录与产物**：
   - 默认数据目录为 `%APPDATA%\Pizza Launcher`（仅 EXE 同级存在 `portable.txt` 时启用便携模式）；正式单文件 EXE 为 `Pizza.exe`，同步打包 `Pizza-Windows-x64.zip`。
   - `frontend-dist/` 已加入 `.gitignore`，禁止重新提交编译产物进 Git。
