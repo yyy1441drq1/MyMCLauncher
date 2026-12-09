@@ -3317,43 +3317,44 @@ function viewSettingTools(page: string) {
   }
 }
 
+function formatTrafficGb(rawBytes: number) {
+  if (!Number.isFinite(rawBytes) || rawBytes <= 0) return '0 MB'
+  const gb = rawBytes / (1024 ** 3)
+  if (gb >= 1) return `${gb.toFixed(gb >= 100 ? 0 : 1)} GB`
+  return `${Math.max(1, Math.round(rawBytes / (1024 ** 2)))} MB`
+}
+
 function viewMultiplayer() {
   const room = ui.room || { host: [], local: [] }
   const hosted = room.host.find((item) => item.instance === visibleSelectedId()) || room.host[0]
   const ip = room.local.includes(ui.localAddress) ? ui.localAddress : room.local[0] || ''
   const code = hosted && ip ? ip + ':' + hosted.port : ''
-  const tc = ui.terracotta
-  const tcState = tc?.state || 'idle'
-  const isHostActive = tcState === 'host-scanning' || tcState === 'host-starting' || tcState === 'host-ok'
-  const isGuestActive = tcState === 'guest-connecting' || tcState === 'guest-starting' || tcState === 'guest-ok'
-  const isDownloading = Boolean(tc?.downloading || tcState === 'downloading')
-  const isStarting = tcState === 'starting'
+  const sk = ui.sakura
+  const skState = sk?.state || 'idle'
+  const isDownloading = Boolean(sk?.downloading || skState === 'downloading')
+  const isStarting = skState === 'starting'
+  const isRunning = skState === 'running'
+  const isTunnelLive = isRunning || isStarting
   const current = selected()
   const activeTab = ui.mpTab
 
+  const tcpTunnels = (sk?.tunnels || []).filter((t) => t.tunnelType === 'tcp')
+  const creatableNodes = (sk?.nodes || []).filter((n) => n.allowCreate && !n.offline)
+  const selectedTunnel = tcpTunnels.find((t) => t.id === ui.sakuraSelectedTunnel) || tcpTunnels[0]
+  const effectivePort = ui.sakuraLocalPort || (hosted ? String(hosted.port) : String(selectedTunnel?.localPort || 25565))
+  const showCreateBox = ui.sakuraCreating || (Boolean(sk?.hasToken && sk?.user) && tcpTunnels.length === 0)
+
   const engineTag = isDownloading
-    ? `正在下载核心 ${tc?.downloadProgress ?? 0}%`
-    : tc?.installed
-      ? 'Terracotta v0.4.2 · EasyTier P2P'
-      : 'Terracotta v0.4.2 · 首次自动下载'
+    ? `正在下载 frpc ${sk?.downloadProgress ?? 0}%`
+    : sk?.installed
+      ? `frpc ${sk.frpcVersion || 'SakuraFrp'}`
+      : 'SakuraFrp · 首次启动自动下载 frpc'
 
   const mpTabs: ReadonlyArray<['host' | 'guest' | 'lan', string, boolean]> = [
-    ['host', '创建跨网房间', isHostActive],
-    ['guest', '输入联机码加入', isGuestActive],
+    ['host', '开启樱花穿透', isTunnelLive],
+    ['guest', '加入好友房间', false],
     ['lan', '局域网直连', Boolean(code)],
   ]
-
-  const renderMembers = (label: string) =>
-    tc?.profiles?.length ? (
-      <div class="mp-members">
-        <span class="small muted">{label}（{tc.profiles.length}）：</span>
-        <div class="row wrap">
-          {tc.profiles.map((p) => (
-            <span class="tc-member-chip">{text(p.name)}</span>
-          ))}
-        </div>
-      </div>
-    ) : null
 
   return (
     <div class="mp-cockpit">
@@ -3362,20 +3363,32 @@ function viewMultiplayer() {
           <span
             class={
               'mp-status-dot' +
-              (tcState === 'host-ok' || tcState === 'guest-ok' || tc?.installed
-                ? ' is-ok'
-                : isDownloading || isStarting
-                  ? ' is-busy'
-                  : '')
+              (isRunning || sk?.installed ? ' is-ok' : isDownloading || isStarting ? ' is-busy' : '')
             }
             aria-hidden="true"
           />
-          <strong class="mp-status-title">陶瓦联机核心</strong>
+          <strong class="mp-status-title">樱花联机 · SakuraFrp</strong>
           <span class="mp-engine-tag">{text(engineTag)}</span>
         </div>
         <div class="mp-status-right">
-          <span class="muted">跨启动器互通：</span>
-          <strong>PIZZA · HMCL · PCL2 · FCL</strong>
+          {sk?.hasToken && sk.user ? (
+            <>
+              <span class="sk-user-chip">
+                <strong>{text(sk.user.name)}</strong>
+                <span class="muted">· {text(sk.user.groupName)}</span>
+                {sk.user.trafficRemain > 0 ? (
+                  <span class="muted mono">· 剩 {formatTrafficGb(sk.user.trafficRemain)}</span>
+                ) : null}
+              </span>
+              {btn('刷新', 'sakura-refresh', { disabled: ui.sakuraBusy }, 'ghost')}
+              {btn('解绑', 'sakura-logout', { disabled: ui.sakuraBusy }, 'ghost danger')}
+            </>
+          ) : (
+            <>
+              <span class="muted">公网地址直连 ·</span>
+              <strong>好友免装任何客户端</strong>
+            </>
+          )}
         </div>
       </div>
 
@@ -3399,26 +3412,107 @@ function viewMultiplayer() {
         {activeTab === 'host' ? (
           <div class="mp-tab-panel">
             <div class="mp-panel-head">
-              <h2>作为房主创建跨网房间</h2>
-              <p class="muted small">无需公网 IP 或端口映射，基于 EasyTier P2P 自动打洞，退出启动器自动清理进程。</p>
+              <h2>作为房主开启樱花穿透</h2>
+              <p class="muted small">
+                绑定自己的 SakuraFrp 访问密钥，将本地 Minecraft 局域网端口映射为公网地址；退出启动器自动清理 frpc 进程。
+              </p>
             </div>
 
-            {tcState === 'host-ok' && tc?.room ? (
+            {!sk?.hasToken ? (
+              <form data-form="sakura-login" class="mp-guest-form">
+                <ol class="mp-steps">
+                  <li>
+                    <span class="mp-step-num">1</span>
+                    <span>登录樱花官网 →「用户信息」复制<strong>访问密钥（Token）</strong></span>
+                  </li>
+                  <li>
+                    <span class="mp-step-num">2</span>
+                    <span>粘贴到下方绑定（仅经 Windows DPAPI 加密存于本机）</span>
+                  </li>
+                  <li>
+                    <span class="mp-step-num">3</span>
+                    <span>选择或一键新建 TCP 隧道即可开启公网联机</span>
+                  </li>
+                </ol>
+
+                <div class="mp-input-wrap">
+                  <input
+                    id="sakura-token"
+                    name="token"
+                    type="password"
+                    class="mono mp-room-input"
+                    value={text(ui.sakuraTokenDraft)}
+                    data-field="sakuraTokenDraft"
+                    placeholder="粘贴 SakuraFrp 访问密钥（Token）"
+                    disabled={ui.sakuraBusy}
+                    required
+                  />
+                  <button
+                    type="button"
+                    class="mp-paste-btn"
+                    data-action="paste-sakura-token"
+                    disabled={ui.sakuraBusy}
+                  >
+                    粘贴
+                  </button>
+                </div>
+
+                {sk?.error ? <p class="small notice-error" role="alert">{text(sk.error)}</p> : null}
+                <p class="notice-error form-error" role="alert" hidden />
+
+                <div class="mp-actions">
+                  <button type="submit" class="primary" disabled={ui.sakuraBusy}>
+                    {ui.sakuraBusy ? pixelLoader('验证中', true) : '绑定访问密钥'}
+                  </button>
+                  {btn('去樱花面板获取密钥 ↗', 'sakura-open-panel', {}, 'secondary')}
+                </div>
+              </form>
+            ) : isTunnelLive ? (
               <>
-                <div class="mp-state-box is-live">
+                <div class={'mp-state-box ' + (isRunning ? 'is-live' : 'is-accent')}>
                   <div class="mp-state-head">
                     <span class="mp-state-label">
-                      <span class="mp-pulse-dot is-ok" aria-hidden="true" />
-                      房间已就绪 · 等待好友加入
+                      <span class={'mp-pulse-dot ' + (isRunning ? 'is-ok' : 'is-accent')} aria-hidden="true" />
+                      {isRunning
+                        ? `穿透已就绪 · ${sk.activeTunnelName || 'TCP 隧道'}`
+                        : `正在连接樱花节点 · ${sk.activeNodeName || '请稍候'}…`}
                     </span>
-                    <span class="mp-state-mono">P2P 直连</span>
+                    <span class="mp-state-mono">
+                      {text(`${sk.activeNodeName || 'SakuraFrp'} · 127.0.0.1:${sk.localPort || effectivePort}`)}
+                    </span>
                   </div>
-                  <div class="mp-code-row">
-                    <input class="grow mono mp-code-input" id="tc-host-code" value={text(tc.room)} readonly />
-                    {btn('复制联机码', 'copy', { 'data-text': tc.room }, 'primary')}
-                  </div>
-                  {renderMembers('在线成员')}
+
+                  {sk.publicAddress ? (
+                    <div class="mp-code-row">
+                      <input
+                        class="grow mono mp-code-input"
+                        id="sakura-public-addr"
+                        value={text(sk.publicAddress)}
+                        readonly
+                      />
+                      {btn('复制联机地址', 'copy', { 'data-text': sk.publicAddress }, 'primary')}
+                    </div>
+                  ) : null}
+
+                  <p class="small muted mp-state-desc">
+                    请确保已在游戏单人存档中按 <kbd class="mp-kbd">ESC</kbd> → <strong>「对局域网开放」</strong>（端口{' '}
+                    <span class="mono">{text(sk.localPort || effectivePort)}</span>）。好友无需装樱花，直接输入上方地址即可进服。
+                  </p>
+
+                  {sk.logs.length ? (
+                    <div class="sk-logs-wrap">
+                      <button type="button" class="ghost sk-logs-toggle" data-action="sakura-toggle-logs">
+                        {ui.sakuraShowLogs ? '收起运行日志' : `查看 frpc 运行日志（${sk.logs.length} 条）`}
+                      </button>
+                      {ui.sakuraShowLogs ? (
+                        <pre class="sk-logs mono">{text(sk.logs.join('\n'))}</pre>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
+
+                {sk.error ? <p class="small notice-error" role="alert">{text(sk.error)}</p> : null}
+
                 <div class="mp-actions">
                   {btn(
                     current?.running ? '游戏运行中' : '启动当前实例',
@@ -3426,181 +3520,228 @@ function viewMultiplayer() {
                     { disabled: !current || current.running || state.launching },
                     'secondary',
                   )}
-                  {btn('关闭房间', 'terracotta-stop', { disabled: ui.tcBusy }, 'ghost danger')}
-                </div>
-              </>
-            ) : isHostActive || isStarting ? (
-              <>
-                <div class="mp-state-box is-accent">
-                  <div class="mp-state-head">
-                    <span class="mp-state-label">
-                      <span class="mp-pulse-dot is-accent" aria-hidden="true" />
-                      {isStarting
-                        ? '正在启动陶瓦联机核心…'
-                        : tcState === 'host-starting'
-                          ? '已捕获局域网端口，正在建立 P2P 组网…'
-                          : '正在监听游戏内局域网世界…'}
-                    </span>
-                  </div>
-                  <p class="small muted mp-state-desc">
-                    请在 Minecraft 单人存档中按 <kbd class="mp-kbd">ESC</kbd> → 点击 <strong>「对局域网开放」</strong>，检测到端口后将自动生成联机码。
-                  </p>
-                  {tc?.room ? (
-                    <div class="mp-code-row">
-                      <input class="grow mono mp-code-input" id="tc-host-code" value={text(tc.room)} readonly />
-                      {btn('复制联机码', 'copy', { 'data-text': tc.room }, 'secondary')}
-                    </div>
-                  ) : null}
-                </div>
-                <div class="mp-actions">
-                  {btn(
-                    current?.running ? '游戏运行中' : '启动当前实例',
-                    'launch',
-                    { disabled: !current || current.running || state.launching },
-                    'primary',
-                  )}
-                  {btn('取消', 'terracotta-stop', { disabled: ui.tcBusy }, 'secondary')}
+                  {btn('停止穿透', 'sakura-stop', { disabled: ui.sakuraBusy }, 'ghost danger')}
                 </div>
               </>
             ) : (
               <>
-                <ol class="mp-steps">
-                  <li>
-                    <span class="mp-step-num">1</span>
-                    <span>点击下方开启跨网房间</span>
-                  </li>
-                  <li>
-                    <span class="mp-step-num">2</span>
-                    <span>进入单人世界 → <strong>对局域网开放</strong></span>
-                  </li>
-                  <li>
-                    <span class="mp-step-num">3</span>
-                    <span>自动生成联机码，发给好友即可进服</span>
-                  </li>
-                </ol>
-                {tc?.error && !isGuestActive ? <p class="small notice-error" role="alert">{text(tc.error)}</p> : null}
+                {sk.user?.banned ? (
+                  <p class="small notice-error" role="alert">{text(sk.user.banned)}</p>
+                ) : null}
+
+                <div class="sk-port-bar">
+                  <div class="sk-port-left">
+                    <label for="sakura-local-port" class="sk-section-label">本地游戏端口</label>
+                    <input
+                      id="sakura-local-port"
+                      type="number"
+                      min="1"
+                      max="65535"
+                      class="mono sk-port-input"
+                      value={text(effectivePort)}
+                      data-field="sakuraLocalPort"
+                      placeholder="25565"
+                    />
+                  </div>
+                  <div class="sk-port-right">
+                    {hosted ? (
+                      <button
+                        type="button"
+                        class="secondary sk-lan-detect"
+                        data-action="sakura-use-lan-port"
+                        data-port={String(hosted.port)}
+                      >
+                        <span class="mp-pulse-dot is-ok" aria-hidden="true" />
+                        <span>检测到局域网端口 {hosted.port} · 点击填入</span>
+                      </button>
+                    ) : (
+                      <span class="small muted">启动游戏点「对局域网开放」后将自动侦测端口</span>
+                    )}
+                  </div>
+                </div>
+
+                <div class="sk-section-head">
+                  <span class="sk-section-label">
+                    选择 TCP 隧道{tcpTunnels.length ? `（${tcpTunnels.length} 条）` : ''}
+                  </span>
+                  <div class="row">
+                    {btn(showCreateBox && tcpTunnels.length ? '收起新建' : '+ 新建隧道', 'sakura-toggle-create', { disabled: ui.sakuraBusy }, 'secondary')}
+                  </div>
+                </div>
+
+                {showCreateBox ? (
+                  <form data-form="sakura-create-tunnel" class="sk-create-box">
+                    <div class="sk-create-grid">
+                      <div class="field">
+                        <label for="sakura-new-node">穿透节点</label>
+                        {select(
+                          creatableNodes.length
+                            ? creatableNodes.map((n) => [
+                                String(n.id),
+                                `${n.name}${n.allowGame ? ' [公开多线]' : n.mainland ? ' [内地]' : ''}${n.load > 0 ? ` · 负载 ${Math.round(n.load)}%` : ''}`,
+                              ])
+                            : [['0', '暂无可创建节点（请刷新或前往官网）']],
+                          String(ui.sakuraNewNodeId || creatableNodes[0]?.id || 0),
+                          { id: 'sakura-new-node', name: 'nodeId', 'data-field': 'sakuraNewNodeId' },
+                        )}
+                      </div>
+                      <div class="field">
+                        <label for="sakura-new-name">隧道名称</label>
+                        <input
+                          id="sakura-new-name"
+                          name="name"
+                          value={text(ui.sakuraNewName)}
+                          data-field="sakuraNewName"
+                          placeholder="pizza-mc（仅英文/数字/-）"
+                          maxlength="24"
+                        />
+                      </div>
+                    </div>
+                    <input type="hidden" name="localPort" value={text(effectivePort)} />
+                    <p class="small muted sk-rule-note">
+                      仅限熟人联机；若对外公开招募玩家，请务必选择标注「公开多线」的节点以遵守樱花使用规则。
+                    </p>
+                    <p class="notice-error form-error" role="alert" hidden />
+                    <div class="row wrap">
+                      <button type="submit" class="secondary" disabled={ui.sakuraBusy || !creatableNodes.length}>
+                        {ui.sakuraBusy ? pixelLoader('创建中', true) : '创建 TCP 隧道'}
+                      </button>
+                    </div>
+                  </form>
+                ) : null}
+
+                {tcpTunnels.length ? (
+                  <div class="sk-tunnel-list" role="radiogroup" aria-label="SakuraFrp TCP 隧道">
+                    {tcpTunnels.map((t) => {
+                      const picked = selectedTunnel?.id === t.id
+                      return (
+                        <div class={'sk-tunnel-row' + (picked ? ' is-selected' : '')} key={t.id}>
+                          <button
+                            type="button"
+                            class="sk-tunnel-pick"
+                            data-action="sakura-pick-tunnel"
+                            data-id={String(t.id)}
+                            aria-pressed={picked}
+                          >
+                            <span class="sk-radio-dot" aria-hidden="true" />
+                            <span class="sk-tunnel-main">
+                              <span class="sk-tunnel-title">
+                                <strong>{text(t.name || `隧道 #${t.id}`)}</strong>
+                                <span class="sk-node-tag">{text(t.nodeName)}</span>
+                                {t.online ? <span class="sk-online-tag">在线</span> : null}
+                              </span>
+                              <span class="sk-tunnel-meta mono muted">
+                                {text(t.remoteAddress || `远程 ${t.remote}`)} · 本地 :{t.localPort}
+                              </span>
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            class="ghost danger sk-tunnel-del"
+                            data-action="sakura-delete-tunnel"
+                            data-id={String(t.id)}
+                            data-name={t.name}
+                            disabled={ui.sakuraBusy}
+                            title="删除隧道"
+                          >
+                            删除
+                          </button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : !ui.sakuraBusy ? (
+                  <p class="small muted">账号下还没有可用的 TCP 隧道，请在上方选择一个节点快速创建。</p>
+                ) : null}
+
+                {sk.error ? <p class="small notice-error" role="alert">{text(sk.error)}</p> : null}
+
+                {sk.logs.length && skState === 'error' ? (
+                  <div class="sk-logs-wrap">
+                    <button type="button" class="ghost sk-logs-toggle" data-action="sakura-toggle-logs">
+                      {ui.sakuraShowLogs ? '收起错误日志' : `查看 frpc 日志（${sk.logs.length} 条）`}
+                    </button>
+                    {ui.sakuraShowLogs ? <pre class="sk-logs mono">{text(sk.logs.join('\n'))}</pre> : null}
+                  </div>
+                ) : null}
+
                 <div class="mp-actions">
                   <button
                     type="button"
                     class="primary mp-cta-full"
-                    data-action="terracotta-host"
-                    disabled={ui.tcBusy || isDownloading || isGuestActive}
+                    data-action="sakura-start"
+                    data-id={String(selectedTunnel?.id || 0)}
+                    disabled={ui.sakuraBusy || isDownloading || !selectedTunnel}
                   >
                     {isDownloading
-                      ? pixelLoader(`下载核心中 ${tc?.downloadProgress ?? 0}%`, true)
-                      : ui.tcBusy
+                      ? pixelLoader(`下载 frpc 中 ${sk.downloadProgress ?? 0}%`, true)
+                      : ui.sakuraBusy
                         ? pixelLoader('启动中', true)
-                        : '创建跨网房间'}
+                        : '开启穿透房间'}
                   </button>
                 </div>
-                {isGuestActive ? <p class="small muted">当前已连入好友房间，如需自己开房请先断开现有连接。</p> : null}
               </>
             )}
           </div>
         ) : activeTab === 'guest' ? (
           <div class="mp-tab-panel">
             <div class="mp-panel-head">
-              <h2>输入联机码加入好友</h2>
-              <p class="muted small">支持 PIZZA、HMCL、PCL2 社区版与 FCL 生成的陶瓦联机码，一键建立 P2P 隧道。</p>
+              <h2>输入地址加入好友房间</h2>
+              <p class="muted small">
+                好友开启樱花穿透后，你无需注册或下载任何客户端，直接粘贴对方分享的公网地址即可直连进服。
+              </p>
             </div>
 
-            {tcState === 'guest-ok' && tc?.guestUrl ? (
-              <>
-                <div class="mp-state-box is-live">
-                  <div class="mp-state-head">
-                    <span class="mp-state-label">
-                      <span class="mp-pulse-dot is-ok" aria-hidden="true" />
-                      已连通房主房间
-                    </span>
-                    {tc.difficulty ? <span class="mp-state-mono">{text(tc.difficulty)}</span> : <span class="mp-state-mono">P2P 隧道就绪</span>}
-                  </div>
-                  <div class="mp-code-row">
-                    <input class="grow mono mp-code-input" id="tc-guest-url" value={text(tc.guestUrl)} readonly />
-                    {btn('复制', 'copy', { 'data-text': tc.guestUrl }, 'secondary')}
-                  </div>
-                  {renderMembers('房间成员')}
-                  <p class="small muted mp-state-desc">可直接点击下方按钮启动并直连，或在游戏「多人游戏」列表双击刷出的房间进入。</p>
-                </div>
-                <div class="mp-actions">
-                  {btn(
-                    current?.running ? '游戏运行中' : '一键启动并进服',
-                    'terracotta-join-game',
-                    { 'data-address': tc.guestUrl, disabled: !current || current.running || state.launching },
-                    'primary',
-                  )}
-                  {btn('断开联机', 'terracotta-stop', { disabled: ui.tcBusy }, 'ghost danger')}
-                </div>
-              </>
-            ) : (
-              <form data-form="terracotta-guest" class="mp-guest-form">
-                <div class="mp-input-wrap">
-                  <input
-                    id="tc-room-code"
-                    name="code"
-                    class="mono mp-room-input"
-                    value={text(ui.tcRoomCode)}
-                    data-field="tcRoomCode"
-                    placeholder="U/XXXX-XXXX-XXXX-XXXX"
-                    disabled={isGuestActive}
-                    required
-                  />
-                  {!isGuestActive ? (
-                    <button type="button" class="mp-paste-btn" data-action="paste-tc-code">
-                      粘贴
-                    </button>
-                  ) : null}
-                </div>
+            <form data-form="join" class="mp-guest-form">
+              <div class="mp-input-wrap">
+                <input
+                  id="sakura-join-addr"
+                  name="address"
+                  class="mono mp-room-input"
+                  value={text(ui.joinAddress)}
+                  data-field="joinAddress"
+                  placeholder="例如 cn-hb-sy-1.natfrp.cloud:45678"
+                  required
+                />
+                <button type="button" class="mp-paste-btn" data-action="paste-join-address">
+                  粘贴
+                </button>
+              </div>
 
-                {current ? (
-                  <div class="mp-instance-bar">
-                    <span class="muted">将使用实例</span>
-                    <span class="mp-instance-picked">
-                      <strong>{text(current.name)}</strong>
-                      <span class="home-server-version">{text(current.version)}</span>
-                    </span>
-                  </div>
-                ) : (
-                  <div class="mp-instance-bar">
-                    <span class="muted">尚未选择游戏实例，请先前往首页或下载页安装实例</span>
-                  </div>
-                )}
-
-                {isGuestActive ? (
-                  <div class="mp-state-box is-accent">
-                    <div class="mp-state-head">
-                      <span class="mp-state-label">
-                        <span class="mp-pulse-dot is-accent" aria-hidden="true" />
-                        {tcState === 'guest-starting'
-                          ? `已找到房主，正在建立联机隧道${tc?.difficulty ? ' · ' + tc.difficulty : ''}…`
-                          : '正在通过 P2P 网络搜索并连接房主…'}
-                      </span>
-                    </div>
-                  </div>
-                ) : null}
-
-                {tc?.error && isGuestActive ? <p class="small notice-error" role="alert">{text(tc.error)}</p> : null}
-                <p class="notice-error form-error" role="alert" hidden />
-
-                <div class="mp-actions">
-                  {isGuestActive ? (
-                    btn('取消连接', 'terracotta-stop', { disabled: ui.tcBusy }, 'ghost danger')
-                  ) : (
-                    <button
-                      type="submit"
-                      class="primary mp-cta-full"
-                      disabled={ui.tcBusy || isDownloading || isHostActive}
-                    >
-                      {isDownloading
-                        ? pixelLoader(`下载核心中 ${tc?.downloadProgress ?? 0}%`, true)
-                        : ui.tcBusy
-                          ? pixelLoader('连接中', true)
-                          : '加入联机房间'}
-                    </button>
-                  )}
+              {current ? (
+                <div class="mp-instance-bar">
+                  <span class="muted">将使用实例</span>
+                  <span class="mp-instance-picked">
+                    <strong>{text(current.name)}</strong>
+                    <span class="home-server-version">{text(current.version)}</span>
+                  </span>
                 </div>
-                {isHostActive ? <p class="small muted">当前正在作为房主开房，如需加入他人房间请先关闭当前房间。</p> : null}
-              </form>
-            )}
+              ) : (
+                <div class="mp-instance-bar">
+                  <span class="muted">尚未选择游戏实例，请先前往首页或下载页安装实例</span>
+                </div>
+              )}
+
+              {ui.roomStatus ? (
+                <p class="small muted">
+                  {ui.roomStatus === '正在检测 TCP 连接…'
+                    ? pixelLoader('正在检测 TCP 连接', true)
+                    : text(ui.roomStatus)}
+                </p>
+              ) : null}
+              <p class="notice-error form-error" role="alert" hidden />
+
+              <div class="mp-actions">
+                <button
+                  type="submit"
+                  class="primary mp-cta-full"
+                  disabled={!current || current.running || state.launching}
+                >
+                  {current?.running ? '游戏运行中' : '一键启动并进服'}
+                </button>
+                {btn('检测连接', 'probe', { disabled: !ui.joinAddress.trim() }, 'secondary')}
+              </div>
+            </form>
           </div>
         ) : (
           <div class="mp-tab-panel">

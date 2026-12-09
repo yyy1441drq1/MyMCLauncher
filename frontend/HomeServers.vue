@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import type { Instance, SavedServer, ServerGroup, ServerStatus, TerracottaState } from './launcher-types'
+import type { Instance, SakuraState, SavedServer, ServerGroup, ServerStatus } from './launcher-types'
 import ServerOnlineStatus from './ServerOnlineStatus.vue'
 import PixelLoader from './PixelLoader.vue'
 import PxIcon from './PxIcon.vue'
@@ -26,22 +26,22 @@ const editingGroup = computed(() => groups.value.find(({ id }) => id === editing
 const choices = computed(() => groups.value.filter(({ locked, error }) => !locked && !error))
 const visibleGroups = computed(() => groups.value.filter(({ servers, error }) => servers.length || error))
 const homeTab = ref<'servers' | 'coop'>('servers')
-const tc = ref<TerracottaState | null>(null)
-const tcCode = ref('')
-const tcBusy = ref(false)
-const tcError = ref('')
+const sk = ref<SakuraState | null>(null)
+const joinAddr = ref('')
+const skBusy = ref(false)
+const skError = ref('')
 const selectedInstance = computed(() => props.instances.find((item) => item.id === props.selectedId) ?? null)
-const tcState = computed(() => tc.value?.state || 'idle')
-const isTcDownloading = computed(() => Boolean(tc.value?.downloading || tcState.value === 'downloading'))
-const isTcStarting = computed(() => tcState.value === 'starting')
-const isTcHostActive = computed(() => ['host-scanning', 'host-starting', 'host-ok'].includes(tcState.value))
-const isTcGuestActive = computed(() => ['guest-connecting', 'guest-starting', 'guest-ok'].includes(tcState.value))
-const isTcLive = computed(() => tcState.value === 'host-ok' || tcState.value === 'guest-ok')
-const hasCoopBanner = computed(() => isTcDownloading.value || isTcStarting.value || isTcHostActive.value || isTcGuestActive.value)
+const skState = computed(() => sk.value?.state || 'idle')
+const isSkDownloading = computed(() => Boolean(sk.value?.downloading || skState.value === 'downloading'))
+const isSkStarting = computed(() => skState.value === 'starting')
+const isSkRunning = computed(() => skState.value === 'running')
+const isSkActive = computed(() => isSkDownloading.value || isSkStarting.value || isSkRunning.value)
+const firstTcpTunnel = computed(() => (sk.value?.tunnels || []).find((t) => t.tunnelType === 'tcp') ?? null)
+const hasCoopBanner = computed(() => isSkActive.value)
 let listRequest = 0
 let statusRequest = 0
 let timer: ReturnType<typeof setInterval> | undefined
-let tcTimer: ReturnType<typeof setInterval> | undefined
+let skTimer: ReturnType<typeof setInterval> | undefined
 let active = true
 
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
@@ -192,88 +192,97 @@ async function save(action: 'add' | 'edit' | 'move' | 'remove', direction?: numb
   }
 }
 
-function syncTcPolling() {
-  const needPoll = Boolean(tc.value && (tc.value.running || tc.value.downloading))
-  if (needPoll && !tcTimer) {
-    tcTimer = setInterval(() => { void loadTerracotta() }, 1500)
-  } else if (!needPoll && tcTimer) {
-    clearInterval(tcTimer)
-    tcTimer = undefined
+function syncSkPolling() {
+  const needPoll = Boolean(sk.value && (sk.value.running || sk.value.downloading))
+  if (needPoll && !skTimer) {
+    skTimer = setInterval(() => { void loadSakura() }, 1500)
+  } else if (!needPoll && skTimer) {
+    clearInterval(skTimer)
+    skTimer = undefined
   }
 }
 
-async function loadTerracotta() {
+async function loadSakura(refreshAccount = false) {
   try {
-    const next = await api.call('terracottaState')
+    let next = await api.call('sakuraState')
     if (!active) return
-    tc.value = next
-    syncTcPolling()
+    sk.value = next
+    syncSkPolling()
+    if ((refreshAccount || (next.hasToken && !next.user)) && next.hasToken) {
+      next = await api.call('sakuraRefresh')
+      if (!active) return
+      sk.value = next
+      syncSkPolling()
+    }
   } catch {
     // Silent on transient poll errors
   }
 }
 
-async function startTcHost() {
-  if (tcBusy.value) return
-  tcBusy.value = true
-  tcError.value = ''
+async function quickStartSakura() {
+  if (skBusy.value || !firstTcpTunnel.value) return
+  skBusy.value = true
+  skError.value = ''
   try {
-    tc.value = await api.call('terracottaHost')
-    syncTcPolling()
+    sk.value = await api.call('sakuraStart', { tunnelId: firstTcpTunnel.value.id })
+    syncSkPolling()
   } catch (cause) {
-    tcError.value = message(cause)
+    skError.value = message(cause)
   } finally {
-    if (active) tcBusy.value = false
+    if (active) skBusy.value = false
   }
 }
 
-async function joinTcGuest() {
-  const code = tcCode.value.trim()
-  if (!code) {
-    tcError.value = '请输入好友分享的联机码'
+async function joinFriendAddress() {
+  const address = joinAddr.value.trim()
+  if (!address) {
+    skError.value = '请输入好友分享的联机地址'
     return
   }
-  if (tcBusy.value) return
-  tcBusy.value = true
-  tcError.value = ''
+  if (!selectedInstance.value) {
+    skError.value = '请先在左侧选择游戏实例'
+    return
+  }
+  if (skBusy.value || props.launching) return
+  skBusy.value = true
+  skError.value = ''
   try {
-    tc.value = await api.call('terracottaGuest', { code })
-    syncTcPolling()
+    await api.call('launch', { id: selectedInstance.value.id, address })
   } catch (cause) {
-    tcError.value = message(cause)
+    skError.value = message(cause)
   } finally {
-    if (active) tcBusy.value = false
+    if (active) skBusy.value = false
   }
 }
 
-async function stopTc() {
-  if (tcBusy.value) return
-  tcBusy.value = true
-  tcError.value = ''
+async function stopSakura() {
+  if (skBusy.value) return
+  skBusy.value = true
+  skError.value = ''
   try {
-    tc.value = await api.call('terracottaStop')
-    syncTcPolling()
+    sk.value = await api.call('sakuraStop')
+    syncSkPolling()
   } catch (cause) {
-    tcError.value = message(cause)
+    skError.value = message(cause)
   } finally {
-    if (active) tcBusy.value = false
+    if (active) skBusy.value = false
   }
 }
 
 function selectHomeTab(tab: 'servers' | 'coop') {
   homeTab.value = tab
-  if (tab === 'coop') void loadTerracotta()
+  if (tab === 'coop') void loadSakura()
 }
 
 watch(() => JSON.stringify(props.instances.map(({ id, directory, name, version, loader, running }) => [id, directory, name, version, loader, running])),
   () => { void loadServers() }, { immediate: true })
 onMounted(() => {
-  void loadTerracotta()
+  void loadSakura()
   timer = setInterval(() => {
     if (!loading.value && !saving.value && props.instances.some(({ running }) => running)) void loadServers({ quiet: true })
   }, 3000)
 })
-onBeforeUnmount(() => { active = false; clearInterval(timer); clearInterval(tcTimer); clearTimeout(probeTimer) })
+onBeforeUnmount(() => { active = false; clearInterval(timer); clearInterval(skTimer); clearTimeout(probeTimer) })
 </script>
 
 <template>
@@ -285,7 +294,7 @@ onBeforeUnmount(() => { active = false; clearInterval(timer); clearInterval(tcTi
           :aria-selected="homeTab === 'servers'" @click="selectHomeTab('servers')">服务器</button>
         <button type="button" role="tab" class="home-side-tab" :class="{ 'is-active': homeTab === 'coop' }"
           :aria-selected="homeTab === 'coop'" @click="selectHomeTab('coop')">
-          <span class="home-side-tab-dot" :class="{ 'is-live': isTcLive }" aria-hidden="true"></span>
+          <span class="home-side-tab-dot" :class="{ 'is-live': isSkRunning }" aria-hidden="true"></span>
           <span>好友联机</span>
         </button>
       </div>
@@ -295,7 +304,7 @@ onBeforeUnmount(() => { active = false; clearInterval(timer); clearInterval(tcTi
           <PxIcon name="refresh" />
         </button>
         <button v-else type="button" class="ghost home-server-icon-button" aria-label="刷新联机状态" title="刷新联机状态"
-          :disabled="tcBusy" @click="loadTerracotta()">
+          :disabled="skBusy" @click="loadSakura(true)">
           <PxIcon name="refresh" />
         </button>
         <button v-if="homeTab === 'servers'" type="button" class="ghost home-server-icon-button" aria-label="添加服务器" title="添加服务器"
@@ -305,32 +314,22 @@ onBeforeUnmount(() => { active = false; clearInterval(timer); clearInterval(tcTi
       </div>
     </header>
 
-    <div v-if="hasCoopBanner" class="home-coop-banner" :class="{ 'is-live': isTcLive }">
+    <div v-if="hasCoopBanner" class="home-coop-banner" :class="{ 'is-live': isSkRunning }">
       <div class="home-coop-banner-info">
         <div class="home-coop-banner-title">
-          <span class="home-coop-pulse" :class="{ 'is-live': isTcLive }" aria-hidden="true"></span>
-          <span v-if="isTcDownloading">下载联机核心 {{ tc?.downloadProgress ?? 0 }}%</span>
-          <span v-else-if="isTcStarting">正在启动陶瓦核心…</span>
-          <span v-else-if="tcState === 'host-ok'">房间已就绪</span>
-          <span v-else-if="tcState === 'host-starting'">正在建立 P2P 组网…</span>
-          <span v-else-if="tcState === 'host-scanning'">等待游戏开放局域网…</span>
-          <span v-else-if="tcState === 'guest-ok'">已连入好友房间</span>
-          <span v-else>正在连接好友房间…</span>
+          <span class="home-coop-pulse" :class="{ 'is-live': isSkRunning }" aria-hidden="true"></span>
+          <span v-if="isSkDownloading">下载樱花 frpc {{ sk?.downloadProgress ?? 0 }}%</span>
+          <span v-else-if="isSkStarting">正在连接樱花节点…</span>
+          <span v-else>樱花穿透已就绪</span>
         </div>
-        <div v-if="tcState === 'host-ok' && tc?.room" class="home-coop-banner-sub mono" :title="tc.room">{{ tc.room }}</div>
-        <div v-else-if="tcState === 'guest-ok' && tc?.guestUrl" class="home-coop-banner-sub mono" :title="tc.guestUrl">{{ tc.guestUrl }}</div>
-        <div v-else-if="tcState === 'host-scanning'" class="home-coop-banner-sub">进存档后点「对局域网开放」</div>
+        <div v-if="isSkRunning && sk?.publicAddress" class="home-coop-banner-sub mono" :title="sk.publicAddress">{{ sk.publicAddress }}</div>
+        <div v-else-if="sk?.activeTunnelName" class="home-coop-banner-sub">{{ sk.activeTunnelName }} · 127.0.0.1:{{ sk.localPort }}</div>
       </div>
       <div class="home-coop-banner-actions">
-        <button v-if="tcState === 'host-ok' && tc?.room" type="button" class="secondary home-coop-mini-btn"
-          data-action="copy" :data-text="tc.room">复制</button>
-        <button v-else-if="tcState === 'guest-ok' && tc?.guestUrl" type="button" class="primary home-coop-mini-btn"
-          data-action="terracotta-join-game" :data-address="tc.guestUrl"
-          :disabled="!selectedInstance || selectedInstance.running || launching">进服</button>
-        <button v-else-if="tcState === 'host-scanning' && selectedInstance && !selectedInstance.running" type="button"
-          class="secondary home-coop-mini-btn" data-action="launch" :disabled="launching">启动</button>
-        <button v-if="!isTcDownloading" type="button" class="ghost home-server-icon-button home-coop-stop-x"
-          aria-label="停止联机" title="停止联机" :disabled="tcBusy" @click="stopTc">
+        <button v-if="isSkRunning && sk?.publicAddress" type="button" class="secondary home-coop-mini-btn"
+          data-action="copy" :data-text="sk.publicAddress">复制</button>
+        <button v-if="!isSkDownloading" type="button" class="ghost home-server-icon-button home-coop-stop-x"
+          aria-label="停止穿透" title="停止穿透" :disabled="skBusy" @click="stopSakura">
           <PxIcon name="close" />
         </button>
       </div>
@@ -374,66 +373,46 @@ onBeforeUnmount(() => { active = false; clearInterval(timer); clearInterval(tcTi
     </template>
 
     <div v-else class="home-coop-panel">
-      <div v-if="!isTcHostActive && !isTcGuestActive" class="home-coop-box">
+      <div v-if="!isSkActive" class="home-coop-box">
         <div class="home-coop-box-head">
-          <strong>陶瓦跨网开房</strong>
-          <span class="home-coop-compat mono">HMCL · PCL2 互通</span>
+          <strong>樱花内网穿透</strong>
+          <span class="home-coop-compat mono">SakuraFrp</span>
         </div>
-        <button type="button" class="primary home-coop-full-btn" :disabled="tcBusy || isTcDownloading" @click="startTcHost">
-          <PixelLoader v-if="isTcDownloading" small :label="'下载核心 ' + (tc?.downloadProgress ?? 0) + '%'" />
-          <PixelLoader v-else-if="tcBusy" small label="启动中" />
-          <span v-else>一键创建联机房间</span>
+        <button v-if="sk?.hasToken && firstTcpTunnel" type="button" class="primary home-coop-full-btn" :disabled="skBusy" @click="quickStartSakura">
+          <PixelLoader v-if="skBusy" small label="启动中" />
+          <span v-else>启动「{{ firstTcpTunnel.name }}」</span>
+        </button>
+        <button v-else type="button" class="primary home-coop-full-btn" data-route="settings-multiplayer">
+          {{ sk?.hasToken ? '创建或选择 TCP 隧道' : '绑定樱花访问密钥' }}
         </button>
       </div>
 
-      <form v-if="!isTcHostActive && !isTcGuestActive" class="home-coop-box" @submit.prevent="joinTcGuest">
-        <strong class="home-coop-box-label">粘贴联机码加入</strong>
+      <form v-if="!isSkActive" class="home-coop-box" @submit.prevent="joinFriendAddress">
+        <strong class="home-coop-box-label">输入好友联机地址</strong>
         <div class="home-coop-guest-row">
-          <input v-model="tcCode" class="mono home-coop-input" placeholder="U/XXXX-XXXX-XXXX-XXXX"
-            :disabled="tcBusy || isTcDownloading" />
-          <button type="submit" class="secondary home-coop-join-btn" :disabled="tcBusy || isTcDownloading">加入</button>
+          <input v-model="joinAddr" class="mono home-coop-input" placeholder="frp-xxx.natfrp.cloud:12345"
+            :disabled="skBusy || launching" />
+          <button type="submit" class="secondary home-coop-join-btn" :disabled="skBusy || launching || !selectedInstance || selectedInstance.running">进服</button>
         </div>
       </form>
 
-      <div v-if="isTcHostActive" class="home-coop-box">
+      <div v-if="isSkActive" class="home-coop-box">
         <p class="small muted home-coop-hint">
-          {{ tcState === 'host-ok' ? '把上方联机码发给好友即可进服，不限对方启动器。' : '请在单人世界按 ESC → 点击「对局域网开放」，检测后自动生成联机码。' }}
+          {{ isSkRunning ? '把上方公网地址发给好友即可进服，好友无需安装樱花。' : '正在连接樱花穿透节点并启动隧道…' }}
         </p>
-        <div v-if="tc?.profiles?.length" class="home-coop-members">
-          <span v-for="p in tc.profiles" :key="p.name" class="tc-member-chip">{{ p.name }}</span>
-        </div>
         <div class="home-coop-row-actions">
           <button type="button" class="secondary home-coop-flex-btn" data-action="launch"
             :disabled="!selectedInstance || selectedInstance.running || launching">
             {{ selectedInstance?.running ? '游戏运行中' : '启动当前实例' }}
           </button>
-          <button type="button" class="ghost danger" :disabled="tcBusy" @click="stopTc">关闭房间</button>
+          <button type="button" class="ghost danger" :disabled="skBusy" @click="stopSakura">停止穿透</button>
         </div>
       </div>
 
-      <div v-if="isTcGuestActive" class="home-coop-box">
-        <p class="small muted home-coop-hint">
-          {{ tcState === 'guest-ok' ? 'P2P 隧道已就绪，可直接启动直连或在游戏多人列表加入。' : '正在通过 EasyTier P2P 寻找并连接房主…' }}
-        </p>
-        <div v-if="tc?.profiles?.length" class="home-coop-members">
-          <span v-for="p in tc.profiles" :key="p.name" class="tc-member-chip">{{ p.name }}</span>
-        </div>
-        <div class="home-coop-row-actions">
-          <button v-if="tcState === 'guest-ok' && tc?.guestUrl" type="button" class="primary home-coop-flex-btn"
-            data-action="terracotta-join-game" :data-address="tc.guestUrl"
-            :disabled="!selectedInstance || selectedInstance.running || launching">
-            {{ selectedInstance?.running ? '游戏运行中' : '一键启动并进服' }}
-          </button>
-          <button type="button" class="ghost danger" :disabled="tcBusy" @click="stopTc">
-            {{ tcState === 'guest-ok' ? '断开联机' : '取消连接' }}
-          </button>
-        </div>
-      </div>
-
-      <p v-if="tcError || tc?.error" class="small notice-error" role="alert">{{ tcError || tc?.error }}</p>
+      <p v-if="skError || sk?.error" class="small notice-error" role="alert">{{ skError || sk?.error }}</p>
 
       <button type="button" class="home-side-footer-link" data-route="settings-multiplayer">
-        <span>局域网直连与详细设置</span>
+        <span>樱花隧道管理与局域网直连</span>
         <PxIcon name="arrowRight" />
       </button>
     </div>

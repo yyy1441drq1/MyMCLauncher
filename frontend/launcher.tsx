@@ -19,6 +19,7 @@ import type {
   ResourceSite,
   ResourceType,
   ResourceVersion,
+  SakuraState,
   VersionFilter,
 } from './launcher-types'
 import type { Task } from './tasks'
@@ -1185,33 +1186,48 @@ async function getFiles() {
   render()
 }
 
-let tcPollTimer: ReturnType<typeof setInterval> | undefined
+let sakuraPollTimer: ReturnType<typeof setInterval> | undefined
 
-function syncTerracottaPolling() {
-  const active =
-    ui.route === 'settings-multiplayer' &&
-    Boolean(ui.terracotta && (ui.terracotta.running || ui.terracotta.downloading))
-  if (active && !tcPollTimer) {
-    tcPollTimer = setInterval(() => {
-      if (ui.route !== 'settings-multiplayer') {
-        clearInterval(tcPollTimer)
-        tcPollTimer = undefined
-        return
-      }
-      void refreshTerracotta()
-    }, 1200)
-  } else if (!active && tcPollTimer) {
-    clearInterval(tcPollTimer)
-    tcPollTimer = undefined
+function pickDefaultSakuraSelections(sk: SakuraState | null) {
+  if (!sk) return
+  const tcpTunnels = (sk.tunnels || []).filter((t) => t.tunnelType === 'tcp')
+  if (sk.activeTunnelId) {
+    ui.sakuraSelectedTunnel = sk.activeTunnelId
+  } else if (!tcpTunnels.some((t) => t.id === ui.sakuraSelectedTunnel)) {
+    ui.sakuraSelectedTunnel = tcpTunnels[0]?.id || 0
+  }
+  const creatable = (sk.nodes || []).filter((n) => n.allowCreate && !n.offline)
+  if (!creatable.some((n) => n.id === ui.sakuraNewNodeId)) {
+    ui.sakuraNewNodeId = creatable[0]?.id || sk.nodes?.[0]?.id || 0
   }
 }
 
-async function refreshTerracotta() {
+function syncSakuraPolling() {
+  const active =
+    ui.route === 'settings-multiplayer' &&
+    Boolean(ui.sakura && (ui.sakura.running || ui.sakura.downloading))
+  if (active && !sakuraPollTimer) {
+    sakuraPollTimer = setInterval(() => {
+      if (ui.route !== 'settings-multiplayer') {
+        clearInterval(sakuraPollTimer)
+        sakuraPollTimer = undefined
+        return
+      }
+      void refreshSakuraState()
+    }, 1200)
+  } else if (!active && sakuraPollTimer) {
+    clearInterval(sakuraPollTimer)
+    sakuraPollTimer = undefined
+  }
+}
+
+async function refreshSakuraState() {
   try {
-    const next = await apiCall('terracottaState')
-    const changed = JSON.stringify(next) !== JSON.stringify(ui.terracotta)
-    ui.terracotta = next
-    syncTerracottaPolling()
+    const next = await apiCall('sakuraState')
+    const changed = JSON.stringify(next) !== JSON.stringify(ui.sakura)
+    ui.sakura = next
+    pickDefaultSakuraSelections(next)
+    syncSakuraPolling()
     if (changed && ui.route === 'settings-multiplayer') render()
   } catch {
     // Keep last known snapshot on transient poll errors
@@ -1220,21 +1236,38 @@ async function refreshTerracotta() {
 
 async function refreshRoom() {
   try {
-    const [room, tc] = await Promise.all([
+    const [room, sk] = await Promise.all([
       apiCall('roomInfo'),
-      apiCall('terracottaState').catch(() => ui.terracotta),
+      apiCall('sakuraState').catch(() => ui.sakura),
     ])
     ui.room = room
-    if (tc) {
-      ui.terracotta = tc
-      if (tc.state === 'host-scanning' || tc.state === 'host-starting' || tc.state === 'host-ok') {
-        ui.mpTab = 'host'
-      } else if (tc.state === 'guest-connecting' || tc.state === 'guest-starting' || tc.state === 'guest-ok') {
-        ui.mpTab = 'guest'
+    const hosted = room.host.find((item) => item.instance === visibleSelectedId()) || room.host[0]
+    if (hosted && !ui.sakuraLocalPort) {
+      ui.sakuraLocalPort = String(hosted.port)
+    }
+    if (sk) {
+      ui.sakura = sk
+      pickDefaultSakuraSelections(sk)
+      if (sk.running) ui.mpTab = 'host'
+    }
+    syncSakuraPolling()
+    if (ui.route === 'settings-multiplayer') render()
+    // Auto-load SakuraFrp account info & tunnels when a saved token exists
+    if (sk && sk.hasToken && !sk.user && !ui.sakuraBusy) {
+      ui.sakuraBusy = true
+      if (ui.route === 'settings-multiplayer') render()
+      try {
+        const refreshed = await apiCall('sakuraRefresh')
+        ui.sakura = refreshed
+        pickDefaultSakuraSelections(refreshed)
+      } catch {
+        // Error is captured inside sakura snapshot
+      } finally {
+        ui.sakuraBusy = false
+        syncSakuraPolling()
+        if (ui.route === 'settings-multiplayer') render()
       }
     }
-    syncTerracottaPolling()
-    if (ui.route === 'settings-multiplayer') render()
   } catch (error) {
     fail(error)
   }
@@ -2774,43 +2807,126 @@ const actions: Record<string, Action> = {
       render()
     }
   },
-  'paste-tc-code': async () => {
+  'sakura-open-panel': () => apiCall('openLink', { target: 'sakura' }),
+  'paste-sakura-token': async () => {
     const raw = (await navigator.clipboard?.readText?.().catch(() => '')) || ''
     const trimmed = raw.trim()
     if (!trimmed) {
-      notify('剪贴板为空，请先复制好友分享的联机码')
+      notify('剪贴板为空，请先在樱花面板复制访问密钥')
       return
     }
-    ui.tcRoomCode = trimmed
+    ui.sakuraTokenDraft = trimmed
     render()
-    notify('已粘贴联机码')
+    notify('已粘贴访问密钥')
   },
-  'terracotta-host': async () => {
+  'paste-join-address': async () => {
+    const raw = (await navigator.clipboard?.readText?.().catch(() => '')) || ''
+    const trimmed = raw.trim()
+    if (!trimmed) {
+      notify('剪贴板为空，请先复制好友分享的联机地址')
+      return
+    }
+    ui.joinAddress = trimmed
+    render()
+    notify('已粘贴联机地址')
+  },
+  'sakura-use-lan-port': ({ port }) => {
+    const p = String(port || '').trim()
+    if (p) {
+      ui.sakuraLocalPort = p
+      render()
+      notify(`已填入局域网端口 ${p}`)
+    }
+  },
+  'sakura-pick-tunnel': ({ id }) => {
+    const tid = Number(id) || 0
+    if (tid > 0) {
+      ui.sakuraSelectedTunnel = tid
+      const found = ui.sakura?.tunnels.find((t) => t.id === tid)
+      if (found && !ui.sakuraLocalPort) {
+        ui.sakuraLocalPort = String(found.localPort || 25565)
+      }
+      render()
+    }
+  },
+  'sakura-toggle-create': () => {
+    ui.sakuraCreating = !ui.sakuraCreating
+    pickDefaultSakuraSelections(ui.sakura)
+    render()
+  },
+  'sakura-toggle-logs': () => {
+    ui.sakuraShowLogs = !ui.sakuraShowLogs
+    render()
+  },
+  'sakura-refresh': async () => {
+    ui.sakuraBusy = true
+    render()
+    try {
+      const next = await apiCall('sakuraRefresh')
+      ui.sakura = next
+      pickDefaultSakuraSelections(next)
+      notify('已刷新樱花账号与隧道列表')
+    } finally {
+      ui.sakuraBusy = false
+      syncSakuraPolling()
+      if (ui.route === 'settings-multiplayer') render()
+    }
+  },
+  'sakura-logout': () =>
+    confirm('解绑樱花账号', '将清除本地加密保存的 SakuraFrp 访问密钥并停止当前穿透。', '解绑', async () => {
+      ui.sakura = await apiCall('sakuraLogout')
+      ui.sakuraTokenDraft = ''
+      ui.sakuraSelectedTunnel = 0
+      ui.sakuraCreating = false
+      syncSakuraPolling()
+      notify('已解绑樱花账号')
+      if (ui.route === 'settings-multiplayer') render()
+    }),
+  'sakura-start': async ({ id }) => {
+    const tunnelId = Number(id) || ui.sakuraSelectedTunnel
+    if (!tunnelId) throw Error('请先选择或创建一条 TCP 隧道')
+    const parsedPort = Number(ui.sakuraLocalPort)
+    const localPort = Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : undefined
     ui.mpTab = 'host'
-    ui.tcBusy = true
+    ui.sakuraBusy = true
     render()
     try {
-      ui.terracotta = await apiCall('terracottaHost')
-      syncTerracottaPolling()
-      notify('陶瓦联机房主模式已开启，请在游戏内点「对局域网开放」')
+      const next = await apiCall('sakuraStart', { tunnelId, localPort })
+      ui.sakura = next
+      pickDefaultSakuraSelections(next)
+      syncSakuraPolling()
+      notify('樱花穿透已启动，正在连接节点…')
     } finally {
-      ui.tcBusy = false
+      ui.sakuraBusy = false
       if (ui.route === 'settings-multiplayer') render()
     }
   },
-  'terracotta-stop': async () => {
-    ui.tcBusy = true
+  'sakura-stop': async () => {
+    ui.sakuraBusy = true
     render()
     try {
-      ui.terracotta = await apiCall('terracottaStop')
-      syncTerracottaPolling()
-      notify('已关闭陶瓦联机')
+      ui.sakura = await apiCall('sakuraStop')
+      syncSakuraPolling()
+      notify('已停止樱花穿透')
     } finally {
-      ui.tcBusy = false
+      ui.sakuraBusy = false
       if (ui.route === 'settings-multiplayer') render()
     }
   },
-  'terracotta-join-game': ({ address }) => launchSelected(selectedId(), address),
+  'sakura-delete-tunnel': ({ id, name }) =>
+    confirm('删除隧道', `确定要从 SakuraFrp 删除隧道「${name || '#' + id}」吗？此操作不可撤销。`, '删除', async () => {
+      ui.sakuraBusy = true
+      render()
+      try {
+        const next = await apiCall('sakuraDeleteTunnel', { tunnelId: Number(id) })
+        ui.sakura = next
+        pickDefaultSakuraSelections(next)
+        notify('已删除隧道')
+      } finally {
+        ui.sakuraBusy = false
+        if (ui.route === 'settings-multiplayer') render()
+      }
+    }),
   probe: async () => {
     ui.roomStatus = '正在检测 TCP 连接…'
     render()
@@ -3264,7 +3380,9 @@ document.addEventListener('input', (event) => {
       fieldName === 'fileQuery' ||
       fieldName === 'installName' ||
       fieldName === 'joinAddress' ||
-      fieldName === 'tcRoomCode'
+      fieldName === 'sakuraTokenDraft' ||
+      fieldName === 'sakuraLocalPort' ||
+      fieldName === 'sakuraNewName'
     )
       ui[fieldName] = el.value
     if (
@@ -3319,6 +3437,8 @@ document.addEventListener('change', (event) => {
         rememberResourceInstance(nextId)
         await loadCatalogueDrawer(tab.entry, ui.route.slice(9) as ResourceType)
       }
+    } else if (field === 'sakuraNewNodeId') {
+      ui.sakuraNewNodeId = Number(value) || 0
     } else if (field === 'drawerWorld') {
       const tab = catalogueTabs.get(ui.route)
       if (tab?.entry.drawer) {
@@ -3387,40 +3507,53 @@ const forms: Record<string, (data: FormValues) => unknown> = {
       ...(category !== undefined ? { category } : {}),
       ...(sort !== undefined ? { sort: sort as CatalogueSort } : {}),
     }),
-  'terracotta-guest': async ({ code }) => {
-    const trimmed = (code || ui.tcRoomCode || '').trim()
-    if (!trimmed) throw Error('请输入好友分享的联机码')
-    ui.mpTab = 'guest'
-    ui.tcRoomCode = trimmed
-    ui.tcBusy = true
+  'sakura-login': async ({ token }) => {
+    const trimmed = (token || ui.sakuraTokenDraft || '').trim()
+    if (!trimmed) throw Error('请输入 SakuraFrp 访问密钥')
+    ui.sakuraBusy = true
     render()
     try {
-      ui.terracotta = await apiCall('terracottaGuest', { code: trimmed })
-      syncTerracottaPolling()
-      notify('正在加入陶瓦联机房间')
+      const next = await apiCall('sakuraLogin', { token: trimmed })
+      ui.sakura = next
+      ui.sakuraTokenDraft = ''
+      pickDefaultSakuraSelections(next)
+      syncSakuraPolling()
+      notify(`已绑定樱花账号：${next.user?.name || '成功'}`)
     } finally {
-      ui.tcBusy = false
+      ui.sakuraBusy = false
+      if (ui.route === 'settings-multiplayer') render()
+    }
+  },
+  'sakura-create-tunnel': async ({ nodeId, name, localPort }) => {
+    const nid = Number(nodeId) || ui.sakuraNewNodeId
+    if (!nid) throw Error('请选择一个可用的穿透节点')
+    const port = Number(localPort || ui.sakuraLocalPort) || 25565
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw Error('本地端口须在 1 ~ 65535 之间')
+    }
+    ui.sakuraBusy = true
+    render()
+    try {
+      const next = await apiCall('sakuraCreateTunnel', {
+        nodeId: nid,
+        name: (name || ui.sakuraNewName || 'pizza-mc').trim(),
+        localPort: port,
+      })
+      ui.sakura = next
+      ui.sakuraCreating = false
+      ui.sakuraNewName = ''
+      ui.sakuraLocalPort = String(port)
+      pickDefaultSakuraSelections(next)
+      notify('已创建 TCP 隧道')
+    } finally {
+      ui.sakuraBusy = false
       if (ui.route === 'settings-multiplayer') render()
     }
   },
   join: async ({ address }) => {
-    const trimmed = (address || '').trim()
-    // If user accidentally pastes a Terracotta room code into LAN join, route cleanly to Terracotta
-    if (/^[UC]\/[A-Z0-9-]{8,}$/i.test(trimmed) || /^[A-Z0-9]{4}(-[A-Z0-9]{4}){3,}$/i.test(trimmed)) {
-      ui.mpTab = 'guest'
-      ui.tcRoomCode = trimmed
-      ui.tcBusy = true
-      render()
-      try {
-        ui.terracotta = await apiCall('terracottaGuest', { code: trimmed })
-        syncTerracottaPolling()
-        notify('识别为陶瓦联机码，已自动切换为跨网加入')
-      } finally {
-        ui.tcBusy = false
-        if (ui.route === 'settings-multiplayer') render()
-      }
-      return
-    }
+    const trimmed = (address || ui.joinAddress || '').trim()
+    if (!trimmed) throw Error('请输入联机服务器地址')
+    ui.joinAddress = trimmed
     await apiCall('launch', { id: selectedId(), address: trimmed })
   },
 }

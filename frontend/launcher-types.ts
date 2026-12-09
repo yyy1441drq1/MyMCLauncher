@@ -331,22 +331,63 @@ export interface RoomInfo {
   host: { instance: string; port: number }[]
   local: string[]
 }
-export interface TerracottaProfile {
+export interface SakuraUser {
+  id: number
   name: string
-  kind: string
-  vendor: string
+  groupName: string
+  speed: string
+  tunnelsLimit: number
+  realname: number
+  trafficUsed: number
+  trafficRemain: number
+  banned?: string | null
 }
-export interface TerracottaState {
+export interface SakuraNode {
+  id: number
+  name: string
+  host: string
+  description: string
+  vip: number
+  flag: number
+  allowCreate: boolean
+  allowGame: boolean
+  mainland: boolean
+  offline: boolean
+  load: number
+}
+export interface SakuraTunnel {
+  id: number
+  name: string
+  tunnelType: string
+  nodeId: number
+  nodeName: string
+  nodeHost: string
+  localIp: string
+  localPort: number
+  remote: string
+  remoteAddress: string
+  online: boolean
+  status: number
+  statusReason: string
+  note: string
+}
+export interface SakuraState {
   installed: boolean
-  version: string
-  running: boolean
+  frpcVersion: string
+  hasToken: boolean
   downloading: boolean
   downloadProgress?: number | null
   state: string
-  room?: string | null
-  guestUrl?: string | null
-  difficulty?: string | null
-  profiles: TerracottaProfile[]
+  running: boolean
+  activeTunnelId?: number | null
+  activeTunnelName?: string | null
+  activeNodeName?: string | null
+  localPort?: number | null
+  publicAddress?: string | null
+  user?: SakuraUser | null
+  tunnels: SakuraTunnel[]
+  nodes: SakuraNode[]
+  logs: string[]
   error?: string | null
 }
 export interface SavedServer {
@@ -401,10 +442,14 @@ interface LauncherResults {
   modMetadata: Pick<InstalledFile, 'name' | 'mtimeMs' | 'size' | 'mods'>[]
   instanceWorlds: { id: string; name: string }[]
   roomInfo: RoomInfo
-  terracottaState: TerracottaState
-  terracottaHost: TerracottaState
-  terracottaGuest: TerracottaState
-  terracottaStop: TerracottaState
+  sakuraState: SakuraState
+  sakuraLogin: SakuraState
+  sakuraLogout: SakuraState
+  sakuraRefresh: SakuraState
+  sakuraCreateTunnel: SakuraState
+  sakuraDeleteTunnel: SakuraState
+  sakuraStart: SakuraState
+  sakuraStop: SakuraState
   recentPlay: RecentPlay | null
   searchPublicServers: { results: PublicServer[]; next: number | null }
   publicServerDetails: PublicServerDetails

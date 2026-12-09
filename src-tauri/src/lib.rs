@@ -10,9 +10,9 @@ mod manifest;
 mod nbt;
 mod news;
 mod pack_update;
+mod sakura;
 mod servers;
 mod skins;
-mod terracotta;
 mod toolbox;
 mod updater;
 
@@ -2085,6 +2085,7 @@ async fn launcher_call(
                 "help" => "https://help.minecraft.net/hc/zh-cn",
                 "optifine" => "https://optifine.net/downloads",
                 "microsoft" => "https://www.microsoft.com/link",
+                "sakura" => "https://www.natfrp.com/user/",
                 _ => return Err("未知的外部链接".into()),
             };
             open::that(url).map_err(|e| e.to_string())?;
@@ -4517,68 +4518,99 @@ async fn launcher_call(
             Ok(Value::Bool(true))
         }
         "roomInfo" => Ok(toolbox::room_info(running.lan_hosts())),
-        "terracottaState" => {
-            let tc = app
-                .try_state::<terracotta::TerracottaManager>()
-                .ok_or("联机模块未初始化")?
+        "sakuraState" => {
+            let sk = app
+                .try_state::<sakura::SakuraManager>()
+                .ok_or("樱花联机模块未初始化")?
                 .inner()
                 .clone();
-            let snap = tc.poll_state().await?;
+            let snap = sk.snapshot();
             Ok(serde_json::to_value(snap).unwrap_or(Value::Null))
         }
-        "terracottaHost" => {
-            let tc = app
-                .try_state::<terracotta::TerracottaManager>()
-                .ok_or("联机模块未初始化")?
-                .inner()
-                .clone();
-            let (player, prefer_mirror) = {
-                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
-                let pname = g
-                    .stored
-                    .account
-                    .as_deref()
-                    .and_then(|aid| g.stored.accounts.iter().find(|a| a.id == aid))
-                    .map(|a| a.name.clone())
-                    .unwrap_or_else(|| "Player".into());
-                (pname, g.stored.settings.source == "mirror")
-            };
-            let snap = tc.start_host(&player, prefer_mirror).await?;
-            Ok(serde_json::to_value(snap).unwrap_or(Value::Null))
-        }
-        "terracottaGuest" => {
-            let room_code = data
-                .get("code")
+        "sakuraLogin" => {
+            let token = data
+                .get("token")
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .trim()
                 .to_string();
-            let tc = app
-                .try_state::<terracotta::TerracottaManager>()
-                .ok_or("联机模块未初始化")?
+            let sk = app
+                .try_state::<sakura::SakuraManager>()
+                .ok_or("樱花联机模块未初始化")?
                 .inner()
                 .clone();
-            let (player, prefer_mirror) = {
-                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
-                let pname = g
-                    .stored
-                    .account
-                    .as_deref()
-                    .and_then(|aid| g.stored.accounts.iter().find(|a| a.id == aid))
-                    .map(|a| a.name.clone())
-                    .unwrap_or_else(|| "Player".into());
-                (pname, g.stored.settings.source == "mirror")
-            };
-            let snap = tc.start_guest(&room_code, &player, prefer_mirror).await?;
+            let snap = sk.login(&token).await?;
             Ok(serde_json::to_value(snap).unwrap_or(Value::Null))
         }
-        "terracottaStop" => {
-            let tc = app
-                .try_state::<terracotta::TerracottaManager>()
-                .ok_or("联机模块未初始化")?
+        "sakuraLogout" => {
+            let sk = app
+                .try_state::<sakura::SakuraManager>()
+                .ok_or("樱花联机模块未初始化")?
                 .inner()
                 .clone();
-            let snap = tc.stop().await?;
+            let snap = sk.logout();
+            Ok(serde_json::to_value(snap).unwrap_or(Value::Null))
+        }
+        "sakuraRefresh" => {
+            let sk = app
+                .try_state::<sakura::SakuraManager>()
+                .ok_or("樱花联机模块未初始化")?
+                .inner()
+                .clone();
+            let snap = sk.refresh_account().await?;
+            Ok(serde_json::to_value(snap).unwrap_or(Value::Null))
+        }
+        "sakuraCreateTunnel" => {
+            let node_id = data.get("nodeId").and_then(|v| v.as_i64()).unwrap_or(0);
+            let name = data
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("pizza-mc")
+                .to_string();
+            let local_port = data
+                .get("localPort")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(25565) as u16;
+            let sk = app
+                .try_state::<sakura::SakuraManager>()
+                .ok_or("樱花联机模块未初始化")?
+                .inner()
+                .clone();
+            let snap = sk.create_tunnel(node_id, &name, local_port).await?;
+            Ok(serde_json::to_value(snap).unwrap_or(Value::Null))
+        }
+        "sakuraDeleteTunnel" => {
+            let tunnel_id = data.get("tunnelId").and_then(|v| v.as_i64()).unwrap_or(0);
+            let sk = app
+                .try_state::<sakura::SakuraManager>()
+                .ok_or("樱花联机模块未初始化")?
+                .inner()
+                .clone();
+            let snap = sk.delete_tunnel(tunnel_id).await?;
+            Ok(serde_json::to_value(snap).unwrap_or(Value::Null))
+        }
+        "sakuraStart" => {
+            let tunnel_id = data.get("tunnelId").and_then(|v| v.as_i64()).unwrap_or(0);
+            let local_port = data
+                .get("localPort")
+                .and_then(|v| v.as_u64())
+                .and_then(|p| if p > 0 && p <= 65535 { Some(p as u16) } else { None });
+            let sk = app
+                .try_state::<sakura::SakuraManager>()
+                .ok_or("樱花联机模块未初始化")?
+                .inner()
+                .clone();
+            let snap = sk.start_tunnel(tunnel_id, local_port).await?;
+            Ok(serde_json::to_value(snap).unwrap_or(Value::Null))
+        }
+        "sakuraStop" => {
+            let sk = app
+                .try_state::<sakura::SakuraManager>()
+                .ok_or("樱花联机模块未初始化")?
+                .inner()
+                .clone();
+            sk.stop_sync();
+            let snap = sk.snapshot();
             Ok(serde_json::to_value(snap).unwrap_or(Value::Null))
         }
         "feedback" => {
@@ -4678,17 +4710,17 @@ pub fn run() {
     let state_setup = Arc::clone(&app_state);
     let run_setup = Arc::clone(&running);
 
-    let tc_data_root = app_state
+    let sakura_data_root = app_state
         .lock()
         .map(|g| g.data_root.clone())
         .unwrap_or_else(|_| resolve_data_root());
-    let tc_mgr = terracotta::TerracottaManager::new(tc_data_root);
+    let sakura_mgr = sakura::SakuraManager::new(sakura_data_root);
 
     tauri::Builder::default()
         .manage(Arc::clone(&app_state))
         .manage(Arc::clone(&running))
         .manage(pack_update::PackReviewBroker::default())
-        .manage(tc_mgr)
+        .manage(sakura_mgr)
         .setup(move |app| {
             let app_change = app.handle().clone();
             let st_change = Arc::clone(&state_setup);
@@ -4861,8 +4893,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![launcher_call])
         .on_window_event(|window, event| {
             if let WindowEvent::Destroyed = event {
-                if let Some(tc) = window.app_handle().try_state::<terracotta::TerracottaManager>() {
-                    tc.kill_sync();
+                if let Some(sk) = window.app_handle().try_state::<sakura::SakuraManager>() {
+                    sk.stop_sync();
                 }
             } else if let WindowEvent::Resized(_) = event {
                 let app = window.app_handle();
