@@ -3810,22 +3810,22 @@ button.mp-reset-btn:enabled:active {
 .catalogue-item {
   position: relative;
   border-radius: var(--radius-sub);
-  border: 0;
+  border: 1px solid transparent;
   background: transparent;
-  transition: background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
 }
 .catalogue-item:not(.is-expanded):hover {
   background: var(--hover);
-  border: 0;
+  border-color: transparent;
   box-shadow: none;
   z-index: 2;
 }
 .catalogue-item.is-expanded,
 .catalogue-item.is-expanded:hover {
   background: var(--card);
-  border: 0;
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
   border-radius: var(--radius-card);
-  box-shadow: var(--card-specular), var(--shadow);
+  box-shadow: 0 6px 20px -6px color-mix(in srgb, var(--accent) 20%, rgba(15, 23, 42, 0.1));
   z-index: 2;
 }
 .download-list .catalogue-item > button.download-row {
@@ -8234,8 +8234,8 @@ pre {
 }
 :root:not([data-theme="dark"]) .catalogue-item.is-expanded:hover {
   background: var(--card);
-  border: 0;
-  box-shadow: var(--card-specular), var(--shadow);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  box-shadow: 0 6px 20px -6px color-mix(in srgb, var(--accent) 20%, rgba(15, 23, 42, 0.1));
 }
 :root:not([data-theme="dark"]) :is(
   .home-server-row,
