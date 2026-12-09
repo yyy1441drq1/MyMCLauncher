@@ -190,10 +190,14 @@ input[type="checkbox"] { accent-color: var(--accent); }
   margin: 0;
   padding-inline-end: 42px;
 }
-:is(.search-box, .skin-online-toolbar .skin-source-form) input:enabled:not(:focus) {
-  --select-hover-strength: var(--select-hover-outline, 0%);
-  border-color: color-mix(in srgb, var(--neutral-focus) calc(var(--select-hover-strength) * .14), var(--line));
-  box-shadow: 0 1px 6px color-mix(in srgb, var(--neutral-focus) calc(var(--select-hover-strength) * .16), transparent);
+.search-box > input[type="search"]::-webkit-search-cancel-button {
+  cursor: pointer;
+  margin-inline-end: 2px;
+  filter: grayscale(1) opacity(0.5);
+  transition: filter var(--dur-fast) var(--ease-out);
+}
+.search-box > input[type="search"]::-webkit-search-cancel-button:hover {
+  filter: grayscale(1) opacity(0.85);
 }
 .search-box button.search-box-btn {
   position: absolute;
@@ -206,9 +210,10 @@ input[type="checkbox"] { accent-color: var(--accent); }
   block-size: 30px;
   min-height: 0;
   padding: 0;
+  border: 0;
   border-radius: var(--radius-sm);
   box-shadow: none;
-  transition: transform 120ms var(--ease-out), background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: transform 120ms var(--ease-out), background-color 120ms ease, color 120ms ease;
 }
 .search-box button.search-box-btn svg {
   inline-size: 16px;
@@ -3737,7 +3742,15 @@ button.mp-platform-btn[aria-pressed="true"]:hover {
   height: 36px;
   margin: 0;
   padding-inline-end: 38px;
-  background: var(--surface);
+}
+.mp-filter-footer.download-filters .search-box > input[type="search"]:not(:focus) {
+  background-color: var(--surface);
+}
+.mp-filter-footer.download-filters .search-box > input[type="search"]:hover:not(:focus) {
+  background-color: var(--selection);
+}
+.mp-filter-footer.download-filters .search-box > input[type="search"]:focus {
+  background-color: var(--input-focus-bg);
 }
 .mp-filter-footer.download-filters .search-box button.search-box-btn {
   inline-size: 28px;
@@ -3759,13 +3772,13 @@ button.mp-reset-btn {
   flex: none;
   background: var(--sel-bg);
   color: var(--sel-ink);
-  border: 1px solid var(--sel-border);
+  border: 0;
   box-shadow: none;
 }
 button.mp-reset-btn:enabled:hover {
   background: var(--sel-bg);
   color: var(--sel-ink);
-  border-color: var(--sel-border);
+  border: 0;
   filter: brightness(1.07);
   transform: none;
   box-shadow: none;
@@ -3773,7 +3786,7 @@ button.mp-reset-btn:enabled:hover {
 button.mp-reset-btn:enabled:active {
   background: var(--sel-bg);
   color: var(--sel-ink);
-  border-color: var(--sel-border);
+  border: 0;
   filter: brightness(0.95);
   transform: none;
   box-shadow: none;
@@ -3797,20 +3810,23 @@ button.mp-reset-btn:enabled:active {
 .catalogue-item {
   position: relative;
   border-radius: var(--radius-sub);
-  border: 1px solid transparent;
+  border: 0;
   background: transparent;
-  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 180ms ease;
+  transition: background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
 }
-.catalogue-item:hover {
-  background: color-mix(in srgb, var(--accent) 2%, var(--control));
-  border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
-  box-shadow: 0 4px 14px -4px color-mix(in srgb, var(--accent) 18%, rgba(15, 23, 42, 0.08));
+.catalogue-item:not(.is-expanded):hover {
+  background: var(--hover);
+  border: 0;
+  box-shadow: none;
   z-index: 2;
 }
-.catalogue-item.is-expanded {
+.catalogue-item.is-expanded,
+.catalogue-item.is-expanded:hover {
   background: var(--card);
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
-  box-shadow: 0 6px 20px -6px color-mix(in srgb, var(--accent) 20%, rgba(15, 23, 42, 0.1));
+  border: 0;
+  border-radius: var(--radius-card);
+  box-shadow: var(--card-specular), var(--shadow);
+  z-index: 2;
 }
 .download-list .catalogue-item > button.download-row {
   --button-hover-fill: transparent;
@@ -3911,6 +3927,12 @@ button.mp-reset-btn:enabled:active {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.cd-select-wrap select:enabled:not(:open) {
+  background-color: var(--card);
+}
+.cd-select-wrap select:enabled:not(:open):hover {
+  background-color: var(--selection);
+}
 .cd-instance-select > button {
   all: unset;
   display: flex;
@@ -4007,13 +4029,19 @@ button.cd-mini-btn {
   min-height: 30px;
   height: 30px;
   padding: 0 10px;
+  border: 0;
   border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--ink);
   font-size: 12px;
   font-weight: 650;
   white-space: nowrap;
 }
+button.cd-link-btn:enabled:hover,
+button.cd-mini-btn:enabled:hover {
+  background: var(--selection);
+}
 button.cd-link-btn.is-wiki {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
   color: var(--accent-text);
 }
 .cd-body {
@@ -4232,18 +4260,24 @@ button.cd-install-loader-btn.primary:enabled:active {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
+  padding: 9px 11px;
   border-radius: var(--radius-md);
-  border: 1px solid transparent;
-  background: var(--control);
-  box-shadow: var(--control-shadow);
+  border: 0;
+  background: var(--card);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   min-width: 0;
-  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 160ms ease;
+  transition: background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+:root[data-theme="dark"] .cd-dep-card {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.34);
 }
 .cd-dep-card:hover {
-  border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
-  background: color-mix(in srgb, var(--accent) 2%, var(--control));
-  box-shadow: 0 4px 14px -4px color-mix(in srgb, var(--accent) 18%, rgba(15, 23, 42, 0.08));
+  background: var(--input-focus-bg);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.07);
+}
+:root[data-theme="dark"] .cd-dep-card:hover {
+  background: var(--control);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.42);
 }
 .catalogue-thumb.cd-dep-thumb {
   width: 48px;
@@ -4289,7 +4323,7 @@ button.cd-install-loader-btn.primary:enabled:active {
 }
 .cd-versions {
   display: grid;
-  gap: 4px;
+  gap: 6px;
   align-content: start;
 }
 .cd-version-row {
@@ -4297,18 +4331,24 @@ button.cd-install-loader-btn.primary:enabled:active {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 11px;
+  padding: 9px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid transparent;
-  background: var(--control);
-  box-shadow: var(--control-shadow);
+  border: 0;
+  background: var(--card);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   min-width: 0;
-  transition: border-color 140ms ease, background-color 140ms ease;
+  transition: background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+:root[data-theme="dark"] .cd-version-row {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.34);
 }
 .cd-version-row:hover {
-  border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
-  background: color-mix(in srgb, var(--accent) 2%, var(--control));
-  box-shadow: 0 4px 14px -4px color-mix(in srgb, var(--accent) 18%, rgba(15, 23, 42, 0.08));
+  background: var(--input-focus-bg);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.07);
+}
+:root[data-theme="dark"] .cd-version-row:hover {
+  background: var(--control);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.42);
 }
 .cd-version-main {
   display: flex;
@@ -4393,33 +4433,41 @@ button.cd-install-loader-btn.primary:enabled:active {
 button.cd-dl-btn {
   min-height: 30px;
   height: 30px;
-  padding: 0 12px;
+  padding: 0 13px;
+  border: 0;
   border-radius: var(--radius-sm);
   font-size: 12px;
-  font-weight: 750;
+  font-weight: 700;
   white-space: nowrap;
+  box-shadow: none;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 button.cd-dl-btn.primary {
-  background: var(--sel-bg);
-  color: var(--sel-ink);
-  border-color: var(--sel-border);
+  background: var(--control);
+  color: var(--ink);
+  border: 0;
   box-shadow: none;
 }
 button.cd-dl-btn.primary:enabled:hover {
-  background: var(--sel-bg);
-  color: var(--sel-ink);
-  border-color: var(--sel-border);
-  filter: brightness(1.07);
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  border: 0;
   transform: none;
   box-shadow: none;
 }
 button.cd-dl-btn.primary:enabled:active {
+  transform: scale(0.96);
+  box-shadow: none;
+}
+.cd-version-row:first-child button.cd-dl-btn.primary,
+.cd-version-row:has(.cd-type-badge.is-latest-release) button.cd-dl-btn.primary {
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+}
+.cd-version-row:first-child button.cd-dl-btn.primary:enabled:hover,
+.cd-version-row:has(.cd-type-badge.is-latest-release) button.cd-dl-btn.primary:enabled:hover {
   background: var(--sel-bg);
   color: var(--sel-ink);
-  border-color: var(--sel-border);
-  filter: brightness(0.95);
-  transform: none;
-  box-shadow: none;
 }
 .download-title-row {
   display: flex;
@@ -7955,11 +8003,15 @@ pre {
 .se-name-field input {
   min-height: 32px !important;
   height: 32px !important;
-  padding: 0 9px !important;
+  padding-block: 0 !important;
+  padding-inline-end: 9px !important;
   border-radius: var(--radius-md);
-  background: var(--surface);
-  border-color: var(--divider);
+  border: 0;
   font-size: 12.5px;
+}
+.se-name-field input:not(:focus) {
+  background-color: var(--surface);
+  padding-inline-start: 9px;
 }
 .se-apply-btn {
   width: 100%;
@@ -8171,8 +8223,6 @@ pre {
 :root:not([data-theme="dark"]) :is(
   .version-picker .download-row:not([aria-pressed="true"]),
   .catalogue-item:not(.is-expanded),
-  .cd-dep-card,
-  .cd-version-row,
   button.home-modpack,
   button.tile,
   .skin-grid .skin-tile:not(.is-chosen)
@@ -8184,8 +8234,8 @@ pre {
 }
 :root:not([data-theme="dark"]) .catalogue-item.is-expanded:hover {
   background: var(--card);
-  border-color: var(--line);
-  box-shadow: var(--shadow);
+  border: 0;
+  box-shadow: var(--card-specular), var(--shadow);
 }
 :root:not([data-theme="dark"]) :is(
   .home-server-row,
