@@ -25,6 +25,7 @@ import type { Task } from './tasks'
 
 import LauncherShell from './LauncherShell.vue'
 import Navigation from './Navigation.vue'
+import PxIcon from './PxIcon.vue'
 import DownloadTasks from './DownloadTasks.vue'
 import HeaderDownloads from './HeaderDownloads.vue'
 import HeaderUpdate from './HeaderUpdate.vue'
@@ -1375,8 +1376,8 @@ function openDialog(
     <>
       <div class="dialog-deck-bar">
         <span class="dialog-deck-tag">{options?.tag || 'PIZZA · DIALOG'}</span>
-        <button type="button" class="ghost dialog-deck-close" data-action="close-dialog" aria-label="关闭">
-          ×
+        <button type="button" class="ghost dialog-deck-close" data-action="close-dialog" aria-label="关闭" title="关闭">
+          <PxIcon name="close" />
         </button>
       </div>
       <div class="dialog-deck-body">
@@ -1431,7 +1432,7 @@ let installDirSelection = ''
 let installDirCardsRevision = 0
 
 function installDirChip(row: GameDir | null) {
-  if (!row) return null
+  if (!row) return <span class="idf-chip">默认托管</span>
   if (row.error) return <span class="idf-chip is-error">不可用</span>
   if (row.kind === 'empty') return <span class="idf-chip">空目录</span>
   if (row.shared === true) return <span class="idf-chip">共享文件</span>
@@ -1442,8 +1443,9 @@ function installDirChip(row: GameDir | null) {
 function installDirCard(row: GameDir | null) {
   const value = row ? row.id : ''
   const active = installDirSelection === value
+  const iconName = row ? (row.error ? 'warning' : 'folder') : 'brandCube'
   return (
-    <label class={'idf-card' + (active ? ' is-active' : '')}>
+    <label class={'idf-card' + (active ? ' is-active' : '') + (row?.error ? ' is-error' : '')}>
       <input
         class="idf-radio"
         type="radio"
@@ -1452,15 +1454,25 @@ function installDirCard(row: GameDir | null) {
         value={value}
         checked={active}
       />
-      <span class={'idf-dot ' + (row ? (row.error ? 'err' : 'ok') : 'neutral')} />
+      <span class="idf-icon" aria-hidden="true">
+        <PxIcon name={iconName} />
+      </span>
       <span class="idf-card-main">
-        <span class="idf-card-name">{row ? row.label : 'PIZZA 默认目录'}</span>
-        {row ? (
-          <span class="idf-card-sub">
-            <span class="idf-card-path">{row.path}</span>
-            {row.count ? <span class="idf-card-count">· {row.count} 个版本</span> : null}
-          </span>
-        ) : null}
+        <span class="idf-card-name" title={row ? row.label : 'PIZZA 默认目录'}>
+          {row ? row.label : 'PIZZA 默认目录'}
+        </span>
+        <span class="idf-card-sub">
+          {row ? (
+            <>
+              <span class="idf-card-path" title={row.path}>
+                {row.path}
+              </span>
+              {row.count ? <span class="idf-card-count">· {row.count} 个版本</span> : null}
+            </>
+          ) : (
+            <span class="idf-card-path">随启动器统一管理，自动隔离版本</span>
+          )}
+        </span>
       </span>
       <span class="idf-card-right">
         {installDirChip(row)}
@@ -1478,8 +1490,9 @@ function renderInstallDirCards() {
     <>
       {installDirCard(null)}
       {installDirRows.map((row) => installDirCard(row))}
-      <button type="button" class="idf-browse" data-action="browse-install-dir">
-        浏览其他文件夹…
+      <button type="button" class="secondary idf-browse" data-action="browse-install-dir">
+        <PxIcon name="folderPlus" />
+        <span>浏览其他文件夹…</span>
       </button>
     </>,
     ++installDirCardsRevision,

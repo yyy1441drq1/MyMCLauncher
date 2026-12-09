@@ -47,6 +47,8 @@ export const iconPaths = {
   resume: 'M7 5 L19 12 L7 19 Z',
   warning: 'M4 4 H20 V20 H4 Z M12 8 V13 M12 16.5 V17',
   trash: 'M4 6 H20 M9 6 V3 H15 V6 M6 6 V20 H18 V6 M10 10 V16 M14 10 V16',
+  folder: 'M3 6 H10 L12 8 H21 V19 H3 Z',
+  folderPlus: 'M3 6 H10 L12 8 H21 V19 H3 Z M12 11 V16 M9.5 13.5 H14.5',
   search: 'M4 4 H15 V15 H4 Z M15 15 L20 20',
   more: 'M5 11 H7 V13 H5 Z M11 11 H13 V13 H11 Z M17 11 H19 V13 H17 Z',
   skin: 'M7 4 H17 L20 8 L17 10 V20 H7 V10 L4 8 Z',
@@ -111,6 +113,8 @@ export const iconPack = {
   resume: { paths: [iconPaths.resume] },
   warning: { paths: [iconPaths.warning] },
   trash: { paths: [iconPaths.trash] },
+  folder: { paths: [iconPaths.folder] },
+  folderPlus: { paths: [iconPaths.folderPlus] },
   search: { paths: [iconPaths.search] },
   more: {
     fill: 'currentColor',
