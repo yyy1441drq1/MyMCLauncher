@@ -5402,8 +5402,8 @@ dialog.install-dir-dialog {
   transform: translateY(-50%) scaleY(1);
   opacity: 1;
 }
-.idf-card:focus-within {
-  outline: 2px solid var(--neutral-focus);
+.idf-card:has(> .idf-radio:focus-visible) {
+  outline: 2px solid color-mix(in srgb, var(--ink) 28%, transparent);
   outline-offset: 2px;
 }
 .idf-radio {
