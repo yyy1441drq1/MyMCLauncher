@@ -3289,7 +3289,7 @@ function viewSettingTools(page: string) {
           ''
         )}{' '}
         {row('项目主页', 'GitHub', btn('打开', 'external', { 'data-key': 'github' }))}{' '}
-        {row('第三方开源许可', 'Electron 与启动器依赖', btn('查看', 'licenses'))}{' '}
+        {row('第三方开源许可', 'Tauri、Vue 与启动器依赖', btn('查看', 'licenses'))}{' '}
         {row('帮助文档', 'Minecraft 帮助中心', btn('打开', 'external', { 'data-key': 'help' }))}{' '}
       </section>
     )

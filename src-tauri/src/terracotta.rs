@@ -511,8 +511,8 @@ async fn download_and_extract_terracotta(
 ) -> Result<PathBuf, String> {
     fs::create_dir_all(tool_dir).map_err(|e| format!("无法创建工具目录：{e}"))?;
     let mut urls = vec![
+        format!("https://gh-proxy.org/{TERRACOTTA_GITHUB_URL}"),
         format!("https://gh-proxy.com/{TERRACOTTA_GITHUB_URL}"),
-        format!("https://ghfast.top/{TERRACOTTA_GITHUB_URL}"),
         TERRACOTTA_GITHUB_URL.to_string(),
     ];
     if !prefer_mirror {
