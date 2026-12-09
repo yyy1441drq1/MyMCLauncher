@@ -5302,7 +5302,7 @@ dialog {
   background: var(--accent);
   flex: none;
 }
-.dialog-deck-close {
+button.dialog-deck-close {
   display: inline-grid;
   place-items: center;
   width: 28px;
@@ -5312,7 +5312,8 @@ dialog {
   padding: 0;
   border-radius: var(--radius-sm);
 }
-.dialog-deck-close svg {
+button.dialog-deck-close svg {
+  display: block;
   width: 14px;
   height: 14px;
 }
@@ -5367,7 +5368,7 @@ dialog.install-dir-dialog {
   align-items: center;
   gap: 11px;
   min-height: 56px;
-  padding: 10px 12px;
+  padding: 10px 12px 10px 14px;
   min-width: 0;
   cursor: pointer;
   border: 0;
@@ -5378,11 +5379,11 @@ dialog.install-dir-dialog {
 .idf-card::before {
   content: "";
   position: absolute;
-  left: 0;
+  left: 5px;
   top: 50%;
   width: 3px;
   height: 22px;
-  border-radius: 0 2px 2px 0;
+  border-radius: 1.5px;
   background: var(--accent);
   transform: translateY(-50%) scaleY(0);
   opacity: 0;
@@ -5420,7 +5421,7 @@ dialog.install-dir-dialog {
   display: inline-grid;
   place-items: center;
   flex: none;
-  background: var(--control);
+  background: var(--card);
   color: var(--muted);
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
@@ -5489,7 +5490,7 @@ dialog.install-dir-dialog {
   font-weight: 700;
   line-height: 1;
   white-space: nowrap;
-  background: var(--control);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
   border: 0;
   color: var(--muted);
 }

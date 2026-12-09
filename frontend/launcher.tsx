@@ -1367,7 +1367,7 @@ function openDialog(
   body: VNodeChild,
   submitLabel?: string | null,
   onSubmit: ((data: FormValues) => unknown) | null = null,
-  options?: { tag?: string; hideTitle?: boolean; className?: string },
+  options?: { tag?: string; hideTitle?: boolean; hideCancel?: boolean; className?: string },
 ) {
   if (modal.open) modal.close()
   modal.className = options?.className ?? ''
@@ -1390,7 +1390,7 @@ function openDialog(
           {body}
           <p class="dialog-error notice-error" role="alert" hidden />
           <div class="row dialog-actions">
-            {btn(submitLabel ? '取消' : '关闭', 'close-dialog')}
+            {options?.hideCancel ? null : btn(submitLabel ? '取消' : '关闭', 'close-dialog')}
             {submitLabel && (
               <button type="submit" class="primary">
                 {submitLabel}
@@ -1525,7 +1525,7 @@ function chooseInstallDir(submitLabel: string, onClose?: (() => void) | null) {
           settled = true
           resolve({ dirId })
         },
-        { tag: 'PIZZA · 安装', className: 'install-dir-dialog' },
+        { tag: 'PIZZA · 安装', className: 'install-dir-dialog', hideCancel: true },
       )
       modalClose = () => {
         onClose?.()
