@@ -528,10 +528,10 @@ impl AppUpdater {
 
         let current_exe =
             std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {e}"))?;
-        replace_executable_atomically(&current_exe, &staged, &expected_sha)?;
+        let final_exe = replace_executable_atomically(&current_exe, &staged, &expected_sha)?;
 
         let old_exe = old_backup_path(&current_exe);
-        Command::new(&current_exe)
+        Command::new(&final_exe)
             .arg("--cleanup-old-exe")
             .arg(&old_exe)
             .spawn()
@@ -559,11 +559,25 @@ fn old_backup_path(exe: &Path) -> PathBuf {
     PathBuf::from(format!("{}.old", exe.to_string_lossy()))
 }
 
+/// Auto-migrate the legacy v0.5.x default filename `PIZZA-Windows-x64.exe` to `Pizza.exe`
+/// during self-update, while leaving custom user-chosen filenames untouched.
+fn preferred_target_exe_path(current_exe: &Path) -> PathBuf {
+    if let Some(name) = current_exe.file_name().and_then(|n| n.to_str()) {
+        if name.eq_ignore_ascii_case("PIZZA-Windows-x64.exe") {
+            let desired = current_exe.with_file_name("Pizza.exe");
+            if !desired.exists() {
+                return desired;
+            }
+        }
+    }
+    current_exe.to_path_buf()
+}
+
 pub fn replace_executable_atomically(
-    target_exe: &Path,
+    current_exe: &Path,
     staged_new: &Path,
     expected_sha256: &str,
-) -> Result<(), String> {
+) -> Result<PathBuf, String> {
     if !staged_new.is_file() {
         return Err("待安装的更新文件已不存在".into());
     }
@@ -581,28 +595,29 @@ pub fn replace_executable_atomically(
         }
     }
 
-    let old_exe = old_backup_path(target_exe);
+    let final_exe = preferred_target_exe_path(current_exe);
+    let old_exe = old_backup_path(current_exe);
     if old_exe.exists() {
         let _ = fs::remove_file(&old_exe);
     }
 
     // NTFS allows renaming a running EXE in place!
-    fs::rename(target_exe, &old_exe)
+    fs::rename(current_exe, &old_exe)
         .map_err(|e| format!("无法暂存旧版程序（可能被安全软件拦截或无写权限）: {e}"))?;
 
-    let move_res = fs::rename(staged_new, target_exe).or_else(|_| {
-        fs::copy(staged_new, target_exe).and_then(|_| {
+    let move_res = fs::rename(staged_new, &final_exe).or_else(|_| {
+        fs::copy(staged_new, &final_exe).and_then(|_| {
             let _ = fs::remove_file(staged_new);
             Ok(())
         })
     });
 
     if let Err(e) = move_res {
-        // Immediate rollback so the user never loses PIZZA.exe!
-        let _ = fs::rename(&old_exe, target_exe);
+        // Immediate rollback so the user never loses their launcher EXE!
+        let _ = fs::rename(&old_exe, current_exe);
         return Err(format!("替换新版程序失败（已自动回滚）: {e}"));
     }
-    Ok(())
+    Ok(final_exe)
 }
 
 /// Clean up leftover `.old` executable after a self-update relaunch.
@@ -796,9 +811,34 @@ mod tests {
         .await
         .unwrap();
 
-        replace_executable_atomically(&target_exe, &staged, &sha).unwrap();
+        let final_exe = replace_executable_atomically(&target_exe, &staged, &sha).unwrap();
+        assert_eq!(final_exe, target_exe);
         assert_eq!(fs::read(&target_exe).unwrap(), fake_pe);
         assert!(old_backup_path(&target_exe).is_file());
         let _ = fs::remove_dir_all(tmp.parent().unwrap());
+    }
+
+    #[test]
+    fn renames_legacy_default_exe_name_to_pizza_exe_on_update() {
+        let tmp = std::env::temp_dir().join(format!("pizza-upd-rename-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let legacy_exe = tmp.join("PIZZA-Windows-x64.exe");
+        let staged = tmp.join("PIZZA-0.6.2.exe.new");
+        let new_bytes = b"MZ\x90\x00NEW-PIZZA-EXE";
+        let sha = hex::encode(Sha256::digest(new_bytes));
+        fs::write(&legacy_exe, b"MZ-OLD-LEGACY").unwrap();
+        fs::write(&staged, new_bytes).unwrap();
+
+        let final_exe = replace_executable_atomically(&legacy_exe, &staged, &sha).unwrap();
+        assert_eq!(final_exe, tmp.join("Pizza.exe"));
+        assert!(final_exe.is_file());
+        assert_eq!(fs::read(&final_exe).unwrap(), new_bytes);
+        assert!(!legacy_exe.exists());
+        assert!(old_backup_path(&legacy_exe).is_file());
+
+        // Custom filenames stay untouched
+        let custom = tmp.join("MyLauncher.exe");
+        assert_eq!(preferred_target_exe_path(&custom), custom);
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
