@@ -16,6 +16,7 @@ const SEG_SELECTOR = [
   '.mod-library-filters',
   '.skin-sort',
   '.news-mode-switch',
+  '.kb-filter-tabs',
 ].join(', ')
 
 const ACTIVE_BTN_SELECTOR =

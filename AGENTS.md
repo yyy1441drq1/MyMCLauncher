@@ -88,6 +88,9 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
    - 外槽：`background: var(--surface); border: 0; padding: 3px; border-radius: var(--radius-sub);`（`10px`）。
    - 滑动浮块（`::before`）：统一 `--seg-active` 实体浮块（浅色黑底白字 / 深色提亮曜石白字）+ `border-radius: var(--radius-md)`（`8px`）+ 细腻阴影 + `var(--dur-panel) var(--spring)` 弹簧滑动（自动测量激活项精确坐标与宽度，在 `prefers-reduced-motion: reduce` 下关闭过渡）。
    - 按钮项：`background: transparent; color: var(--muted); border-radius: var(--radius-md);`，**悬浮时仅文字平滑变为 `--ink`（无背景灰块或强调色块）**；激活态字重 `750`、`color: var(--seg-active-ink)`，严禁涂成大块高饱和 `--sel-bg`。
+6. **布尔开关 — 统一像素状态指示胶囊（方案 4 · 全站唯一真源，严禁另写独立开关样式）**
+   - 所有设置项、模组启用、键位策略开关必须统一使用原生 `<input type="checkbox" class="pizza-switch">`（以及已接入统一选择器的 `.form-row` / `.section > .row` / `.list-row` / `.mod-enable-switch`）。
+   - 统一样式：`46×24px` 零描边全圆角胶囊（`var(--radius-pill)`），关闭为柔和中性轨道 + 右侧 `6×6px` 空心像素方块 `□`；开启为 `--accent` 实心轨道（带柔和主题微光）+ 左侧 `2×10px` 竖条像素 `I`；内部 `18×18px` 纯白圆形滑块以 `--spring` 滑动并带按压 `scaleX(1.16)` 微拉伸反馈。
 
 ---
 

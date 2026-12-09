@@ -2,6 +2,7 @@ import { brandLogo, iconPack, type IconName, type IconSpec } from './icons'
 import { h } from 'vue'
 import type { VNodeChild } from 'vue'
 import HomeServers from './HomeServers.vue'
+import KeybindsView from './KeybindsView.vue'
 import NewsFeed from './NewsFeed.vue'
 import HomeModpacks from './HomeModpacks.vue'
 import InstalledMods from './InstalledMods.vue'
@@ -56,6 +57,7 @@ const instanceTabs = [
 const settingTabs = [
   ['launch', '启动'],
   ['dirs', '游戏目录'],
+  ['keys', '按键'],
   ['personal', '个性化'],
   ['multiplayer', '联机'],
   ['tools', '工具箱'],
@@ -2959,6 +2961,7 @@ function viewSettingsContent(page: string) {
   const s = state.settings
   if (page === 'launch') return viewLaunchSettings(s)
   if (page === 'dirs') return viewGameDirs()
+  if (page === 'keys') return <KeybindsView keybinds={state.keybinds} />
   if (page === 'multiplayer') return viewMultiplayer()
   if (page === 'tools' || page === 'about') return viewSettingTools(page)
   const choice = (key: keyof LaunchSettings, options: Options) =>

@@ -169,6 +169,53 @@ export type UpdateInfo = {
   error?: string
   changed?: boolean
 }
+export interface KeybindOverride {
+  value: string
+  label?: string
+  source?: string
+  aliases?: string[]
+  isMod?: boolean
+  clearedBy?: string | null
+}
+
+export interface KeybindIssue {
+  id: string
+  keyId: string
+  label: string
+  boundValue: string
+  instanceId: string
+  instanceName: string
+  candidateKey?: string | null
+  similarity?: number | null
+  candidateValue?: string | null
+}
+
+export interface KeybindSyncSummary {
+  syncedAt: string
+  instances: number
+  applied: number
+  unboundConflicts: number
+  issuesFound: number
+}
+
+export interface KeybindConfig {
+  enabled: boolean
+  autoUnbindConflicts: boolean
+  overrides: Record<string, KeybindOverride>
+  issues: KeybindIssue[]
+  ignoredPerInstance?: Record<string, string[]>
+  lastSync?: KeybindSyncSummary | null
+}
+
+export interface ScannedModKey {
+  keyId: string
+  label: string
+  source: string
+  value: string
+  instanceId: string
+  instanceName: string
+}
+
 export interface LauncherState {
   instances: Instance[]
   gameDirs?: GameDir[]
@@ -177,6 +224,7 @@ export interface LauncherState {
   accounts: Account[]
   account: string | null
   settings: LaunchSettings
+  keybinds?: KeybindConfig
   jobs: Task[]
   paused: boolean
   sequence: number
@@ -496,6 +544,14 @@ interface LauncherResults {
   update: UpdateInfo
   updateDownload: UpdateInfo
   updateInstall: { installing: boolean }
+  keybindsConfig: KeybindConfig
+  keybindsSet: { keybinds: KeybindConfig; cleared: string[] }
+  keybindsRestore: KeybindConfig
+  keybindsResetAll: KeybindConfig
+  keybindsSyncAll: { keybinds: KeybindConfig; summary: KeybindSyncSummary }
+  keybindsScanMods: ScannedModKey[]
+  keybindsImportMods: { keybinds: KeybindConfig; added: number; cleared: string[] }
+  keybindsResolveIssue: { keybinds: KeybindConfig; message: string }
 }
 
 export type LauncherCall = <K extends string>(
