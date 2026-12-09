@@ -2790,10 +2790,7 @@ button.home-server-join:enabled:active {
 .subpage-content .card > .list-row + .list-row {
   border-top: 0;
 }
-/* 外部游戏目录卡片：与上方磁贴保持同一 gutter，段落与行之间沿用 12px 节奏 */
-.subpage-content .game-dirs-card {
-  margin-block-start: 16px;
-}
+/* 外部游戏目录卡片：独立二级菜单页，段落与行之间沿用 12px 节奏 */
 .subpage-content .game-dirs-card > p {
   margin-block-end: 8px;
 }

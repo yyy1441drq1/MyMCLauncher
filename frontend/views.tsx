@@ -55,6 +55,7 @@ const instanceTabs = [
 ]
 const settingTabs = [
   ['launch', '启动'],
+  ['dirs', '游戏目录'],
   ['personal', '个性化'],
   ['multiplayer', '联机'],
   ['tools', '工具箱'],
@@ -2957,6 +2958,7 @@ function viewSettings(page: string) {
 function viewSettingsContent(page: string) {
   const s = state.settings
   if (page === 'launch') return viewLaunchSettings(s)
+  if (page === 'dirs') return viewGameDirs()
   if (page === 'multiplayer') return viewMultiplayer()
   if (page === 'tools' || page === 'about') return viewSettingTools(page)
   const choice = (key: keyof LaunchSettings, options: Options) =>
@@ -3134,93 +3136,112 @@ function tile(title: string, detail: string, icon: MetricIconName, action: strin
   )
 }
 
-function gameDirsCard() {
+function viewGameDirs() {
   const dirs = state.gameDirs || []
   const hints = state.gameDirHints || []
   const root = state.settings.installRoot || ''
   const rootLabel = dirs.find((dir) => dir.path === root)?.label
   return (
-    <section class="card narrow game-dirs-card">
-      <h2>游戏目录</h2>
-      <p class="summary muted small">
-        读取 PCL2、HMCL、Prism、Modrinth 等已有游戏目录，可直接在这里启动。启动器不会移动或删除这些目录里的文件。
-      </p>
-      {hints.length
-        ? <p class="summary muted small">
-            {text(`检测到其他启动器留下的 ${hints.length} 个目录，挂载后即可直接启动。`)}
+    <div class="stack">
+      <section class="card game-dirs-card">
+        <h2>默认安装目录</h2>
+        <p class="summary muted small">
+          设置后，下载新版本或整合包将默认安装到该目录；留空则在每次安装时手动选择。
+        </p>
+        {row(
+          '当前目录',
+          root ? (
+            <>
+              {text(rootLabel ? `${rootLabel} · ` : '')}
+              {text(root)}
+            </>
+          ) : (
+            '未设置 · 每次安装时选择'
+          ),
+          <>
+            {btn('更改', 'pick-install-root')}
+            {root ? btn('清除', 'clear-install-root', {}, 'ghost') : ''}
+          </>,
+        )}
+      </section>
+      <section class="card game-dirs-card">
+        <h2>游戏目录</h2>
+        <p class="summary muted small">
+          读取 PCL2、HMCL、Prism、Modrinth 等已有游戏目录，可直接在这里启动。启动器不会移动或删除这些目录里的文件。
+        </p>
+        {dirs.length ? '' : <p class="summary muted small">还没有添加外部游戏目录。</p>}
+        {dirs.map((dir) => (
+          <div class="list-row" key={dir.id}>
+            <div class="row grow">
+              <div class="grow">
+                <b class="summary">{text(dir.label)}</b>
+                <div class="summary muted small">{text(dir.path)}</div>
+                <div class={'summary small ' + (dir.error ? 'notice-error' : 'muted')}>
+                  {dir.error
+                    ? text(dir.error)
+                    : text(`${dir.count} 个版本` + (dir.roots > 1 ? ` · 含 ${dir.roots} 个子目录` : ''))}
+                </div>
+              </div>
+            </div>
+            <div class="row wrap">
+              {btn('打开目录', 'open-game-dir', { 'data-id': dir.id })}
+              {btn('重命名', 'rename-game-dir', { 'data-id': dir.id, 'data-label': dir.label })}
+              {btn('移除', 'remove-game-dir', { 'data-id': dir.id, 'data-label': dir.label }, 'ghost danger')}
+            </div>
+          </div>
+        ))}
+        <div class="row wrap">
+          {btn('添加游戏目录', 'add-game-dir', {}, 'primary')}
+          {btn('重新扫描', 'rescan-game-dirs')}
+          {btn('检测常见位置', 'detect-game-dirs')}
+        </div>
+      </section>
+      {hints.length ? (
+        <section class="card game-dirs-card">
+          <h2>检测到其他启动器目录</h2>
+          <p class="summary muted small">
+            {text(`发现 ${hints.length} 个可能的游戏目录，挂载后即可直接在 PIZZA 中启动。`)}
           </p>
-        : ''}
-      {dirs.length || hints.length
-        ? ''
-        : <p class="summary muted small">还没有添加游戏目录。</p>}
-      {dirs.map((dir) => (
-        <div class="list-row" key={dir.id}>
-          <div class="row grow">
-            <div class="grow">
-              <b class="summary">{text(dir.label)}</b>
-              <div class="summary muted small">{text(dir.path)}</div>
-              <div class={'summary small ' + (dir.error ? 'notice-error' : 'muted')}>
-                {dir.error
-                  ? text(dir.error)
-                  : text(`${dir.count} 个版本` + (dir.roots > 1 ? ` · 含 ${dir.roots} 个子目录` : ''))}
+          {hints.map((hint) => (
+            <div class="list-row" key={hint.path}>
+              <div class="row grow">
+                <div class="grow">
+                  <b class="summary">{text(hint.label)}</b>
+                  <div class="summary muted small">{text(hint.path)}</div>
+                  <div class="summary muted small">
+                    {text(
+                      `未挂载 · ${hint.count} 个版本` + (hint.roots > 1 ? ` · 含 ${hint.roots} 个子目录` : ''),
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div class="row wrap">
+                {btn('挂载', 'mount-game-dir', { 'data-dir': hint.path, 'data-label': hint.label })}
               </div>
             </div>
-          </div>
+          ))}
           <div class="row wrap">
-            {btn('打开目录', 'open-game-dir', { 'data-id': dir.id })}
-            {btn('重命名', 'rename-game-dir', { 'data-id': dir.id, 'data-label': dir.label })}
-            {btn('移除', 'remove-game-dir', { 'data-id': dir.id, 'data-label': dir.label }, 'ghost danger')}
+            {hints.length > 1 ? btn('全部挂载', 'mount-all-game-dirs') : ''}
+            {btn('不再提示', 'dismiss-game-dir-hints', {}, 'ghost')}
           </div>
-        </div>
-      ))}
-      {hints.map((hint) => (
-        <div class="list-row" key={hint.path}>
-          <div class="row grow">
-            <div class="grow">
-              <b class="summary">{text(hint.label)}</b>
-              <div class="summary muted small">{text(hint.path)}</div>
-              <div class="summary muted small">
-                {text(
-                  `未挂载 · ${hint.count} 个版本` + (hint.roots > 1 ? ` · 含 ${hint.roots} 个子目录` : ''),
-                )}
-              </div>
-            </div>
-          </div>
-          <div class="row wrap">{btn('挂载', 'mount-game-dir', { 'data-dir': hint.path, 'data-label': hint.label })}</div>
-        </div>
-      ))}
-      {row(
-        '默认安装目录',
-        root ? <>{text(rootLabel ? `${rootLabel} · ` : '')}{text(root)}</> : '未设置 · 每次安装时选择',
-        <>
-          {btn('更改', 'pick-install-root')}
-          {root ? btn('清除', 'clear-install-root', {}, 'ghost') : ''}
-        </>,
+        </section>
+      ) : (
+        ''
       )}
-      <div class="row wrap">
-        {btn('添加游戏目录', 'add-game-dir', {}, 'primary')}
-        {hints.length > 1 ? btn('全部挂载', 'mount-all-game-dirs', {}, 'primary') : ''}
-        {btn('重新扫描', 'rescan-game-dirs')}
-        {btn('检测常见位置', 'detect-game-dirs')}
-        {hints.length ? btn('不再提示', 'dismiss-game-dir-hints', {}, 'ghost') : ''}
-      </div>
-    </section>
+    </div>
   )
 }
 
 function viewSettingTools(page: string) {
   if (page === 'tools')
     return (
-      <>
-        <div class="tile-grid">
-          {' '}
-          {tile('崩溃分析', '检查选中实例的游戏日志', 'crash', 'crash')}{' '}
-          {tile('清理缓存', '清理下载清单和整合包缓存', 'clean', 'clear-cache')}{' '}
-          {tile('备份存档', '将选中实例的存档保存为 ZIP', 'backup', 'backup')}{' '}
-          {tile('日志', '查看启动器运行日志', 'log', 'log')}{' '}
-        </div>
-        {gameDirsCard()}
-      </>
+      <div class="tile-grid">
+        {' '}
+        {tile('崩溃分析', '检查选中实例的游戏日志', 'crash', 'crash')}{' '}
+        {tile('清理缓存', '清理下载清单和整合包缓存', 'clean', 'clear-cache')}{' '}
+        {tile('备份存档', '将选中实例的存档保存为 ZIP', 'backup', 'backup')}{' '}
+        {tile('日志', '查看启动器运行日志', 'log', 'log')}{' '}
+      </div>
     )
   if (page === 'about') {
     const update = state.updateInfo
