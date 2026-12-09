@@ -1,6 +1,6 @@
 use crate::download::{
     atomic_rename, download_batch, download_file, make_http_client, sha1_file, verify_artifact,
-    DownloadArtifact,
+    DownloadArtifact, TransferMeter,
 };
 use crate::java;
 use crate::jobs::JobHandle;
@@ -14,7 +14,6 @@ use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MIRROR_HOST: &str = "https://bmclapi2.bangbang93.com";
@@ -648,7 +647,7 @@ pub async fn resolve_or_download_java(
     let j = job.clone();
     let label = format!("安装 Java {major}");
     download_batch(client, file_artifacts, threads, job.token(), move |p| {
-        j.report_transfer(Some(&label), p.bytes, p.total, p.speed, Some(p.remaining));
+        j.report_transfer(Some(&label), p.bytes, p.total, p.speed, p.eta_secs);
     })
     .await?;
 
@@ -779,24 +778,15 @@ pub async fn install_game(
     {
         let j = job.clone();
         let label = format!("下载 Minecraft {version} 客户端");
-        let last_at = Arc::new(std::sync::Mutex::new(std::time::Instant::now()));
-        let last_b = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let mut meter = TransferMeter::new();
         download_file(&client, &client_art, &job.token(), move |cur, tot, _| {
             let pct = if tot > 0 {
                 5 + ((cur.saturating_mul(15) / tot) as u32).min(15)
             } else {
                 10
             };
-            let mut spd = 0u64;
-            if let Ok(mut t) = last_at.lock() {
-                let dt = t.elapsed().as_millis() as u64;
-                if dt >= 180 {
-                    let prev = last_b.swap(cur, std::sync::atomic::Ordering::Relaxed);
-                    spd = cur.saturating_sub(prev).saturating_mul(1000) / dt.max(1);
-                    *t = std::time::Instant::now();
-                }
-            }
-            j.report_percent(&label, pct, spd, None);
+            let (spd, eta) = meter.sample(cur, tot);
+            j.report_percent(&label, pct, spd, eta);
         })
         .await?;
     }
@@ -835,7 +825,7 @@ pub async fn install_game(
             } else {
                 0
             };
-            j.report_percent("下载 Minecraft 依赖库", 24 + sub, p.speed, Some(p.remaining));
+            j.report_percent("下载 Minecraft 依赖库", 24 + sub, p.speed, p.eta_secs);
         })
         .await?;
     }
@@ -882,7 +872,7 @@ pub async fn install_game(
                 } else {
                     0
                 };
-                j.report_percent("下载游戏资源", 46 + sub, p.speed, Some(p.remaining));
+                j.report_percent("下载游戏资源", 46 + sub, p.speed, p.eta_secs);
             })
             .await?;
         }
@@ -928,7 +918,7 @@ pub async fn install_game(
                 } else {
                     0
                 };
-                j.report_percent("下载 Fabric 依赖", 82 + sub, p.speed, Some(p.remaining));
+                j.report_percent("下载 Fabric 依赖", 82 + sub, p.speed, p.eta_secs);
             })
             .await?;
             id
@@ -959,7 +949,7 @@ pub async fn install_game(
                 } else {
                     0
                 };
-                j.report_percent("下载 Quilt 依赖", 82 + sub, p.speed, Some(p.remaining));
+                j.report_percent("下载 Quilt 依赖", 82 + sub, p.speed, p.eta_secs);
             })
             .await?;
             id
@@ -1116,9 +1106,16 @@ async fn install_forge_or_neoforge(
     let tmp_dir = mc_root
         .join("cache")
         .join(format!("forge-work-{}", uuid::Uuid::new_v4().simple()));
+    struct TempDirGuard(PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
     fs::create_dir_all(&tmp_dir).map_err(|e| format!("创建临时目录失败: {e}"))?;
+    let _tmp_guard = TempDirGuard(tmp_dir.clone());
 
-    let result = run_forge_installer_zip(
+    run_forge_installer_zip(
         client,
         &installer_path,
         mc_version,
@@ -1133,10 +1130,7 @@ async fn install_forge_or_neoforge(
         job,
         label_title,
     )
-    .await;
-
-    let _ = fs::remove_dir_all(&tmp_dir);
-    result
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1245,7 +1239,7 @@ async fn run_forge_installer_zip(
             } else {
                 0
             };
-            j.report_percent(&lbl, 83 + sub, p.speed, Some(p.remaining));
+            j.report_percent(&lbl, 83 + sub, p.speed, p.eta_secs);
         })
         .await?;
     }
@@ -1741,7 +1735,7 @@ pub async fn verify_instance(
     let repaired_files = missing.len();
     let j = job.clone();
     download_batch(&client, missing, threads, job.token(), move |p| {
-        j.report_transfer(Some("修复游戏文件"), p.bytes, p.total, p.speed, Some(p.remaining));
+        j.report_transfer(Some("修复游戏文件"), p.bytes, p.total, p.speed, p.eta_secs);
     })
     .await?;
 
@@ -1788,7 +1782,7 @@ pub async fn verify_instance(
                             p.bytes,
                             p.total,
                             p.speed,
-                            Some(p.remaining),
+                            p.eta_secs,
                         );
                     })
                     .await?;

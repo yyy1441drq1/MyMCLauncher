@@ -71,6 +71,7 @@ const ordered = computed(() => {
 const activeList = computed(() => ordered.value.filter((item) => taskActive(item) && !isAttention(item)))
 const attentionList = computed(() => ordered.value.filter(isAttention))
 const doneList = computed(() => ordered.value.filter(isFinished))
+const doneOnlyCount = computed(() => props.jobs.filter((item) => item.status === 'done').length)
 const clearableCount = computed(() =>
   props.jobs.filter((item) => !taskActive(item) && !(item.status === 'failed' && !item.dismissed)).length,
 )
@@ -86,7 +87,7 @@ const navItems = computed<{ id: FilterId; label: string; count: number; warn?: b
   { id: 'all', label: '全部任务', count: ordered.value.length },
   { id: 'active', label: '进行中', count: activeList.value.length },
   { id: 'attention', label: '需处理', count: attentionList.value.length, warn: attentionList.value.length > 0 },
-  { id: 'done', label: '已完成', count: doneList.value.length },
+  { id: 'done', label: '已结束', count: doneList.value.length },
 ])
 
 const meterBytes = (n: number) => (n < 1024 ? n + ' B' : bytes(n))
@@ -112,7 +113,7 @@ const telemetrySub = computed(() => {
   if (props.paused && activeList.value.length) return '已全局暂停'
   if (activeList.value.length) return `${activeList.value.length} 项任务下载中`
   if (attentionList.value.length) return `${attentionList.value.length} 项等待处理`
-  return doneList.value.length ? `累计完成 ${doneList.value.length} 项` : '队列空闲'
+  return doneOnlyCount.value ? `累计完成 ${doneOnlyCount.value} 项` : '队列空闲'
 })
 
 const sparkPaths = computed(() => {
@@ -274,8 +275,8 @@ const subtitle = (item: Task) => {
                 :aria-label="action.label + ' ' + title(item)" :title="action.label">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="glyphs[action.name]" /></svg>
               </button>
-              <button v-if="item.status === 'failed' && !item.missingFiles?.length" type="button" class="dt-icon-btn"
-                data-action="retry" :data-id="item.id" :aria-label="'重试 ' + title(item)" title="重试">
+              <button v-if="(item.status === 'failed' || item.status === 'cancelled') && !item.missingFiles?.length" type="button" class="dt-icon-btn"
+                data-action="retry" :data-id="item.id" :aria-label="'重试 ' + title(item)" title="重新下载">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="glyphs.retry" /></svg>
               </button>
               <button v-if="!taskActive(item)" type="button" class="dt-icon-btn is-danger"

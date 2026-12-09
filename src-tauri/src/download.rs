@@ -4,7 +4,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, Semaphore};
 
@@ -34,12 +34,25 @@ impl DownloadArtifact {
     }
 }
 
+/// Remove a tracked list of partial `.part` files from disk safely.
+pub fn cleanup_part_paths(paths: &Arc<Mutex<Vec<PathBuf>>>) {
+    let items: Vec<PathBuf> = match paths.lock() {
+        Ok(mut g) => std::mem::take(&mut *g),
+        Err(_) => return,
+    };
+    for p in items {
+        let _ = fs::remove_file(&p);
+    }
+}
+
 /// Shared cancellation & pause token passed into download/install jobs.
 #[derive(Debug)]
 pub struct JobToken {
     cancelled: AtomicBool,
+    keep_partial: AtomicBool,
     paused: AtomicBool,
     notify: Notify,
+    tracked_parts: Arc<Mutex<Vec<PathBuf>>>,
 }
 
 impl Default for JobToken {
@@ -50,14 +63,29 @@ impl Default for JobToken {
 
 impl JobToken {
     pub fn new() -> Self {
+        Self::with_tracked_parts(Arc::new(Mutex::new(Vec::new())))
+    }
+
+    pub fn with_tracked_parts(tracked_parts: Arc<Mutex<Vec<PathBuf>>>) -> Self {
         Self {
             cancelled: AtomicBool::new(false),
+            keep_partial: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             notify: Notify::new(),
+            tracked_parts,
         }
     }
 
+    /// True cancellation: stop active transfers immediately and delete `.part` files.
     pub fn cancel(&self) {
+        self.keep_partial.store(false, Ordering::SeqCst);
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+
+    /// Single-task pause: stop active transfers immediately while keeping `.part` files for Range resume.
+    pub fn cancel_for_pause(&self) {
+        self.keep_partial.store(true, Ordering::SeqCst);
         self.cancelled.store(true, Ordering::SeqCst);
         self.notify.notify_waiters();
     }
@@ -73,20 +101,104 @@ impl JobToken {
         self.cancelled.load(Ordering::SeqCst)
     }
 
+    pub fn should_keep_partial(&self) -> bool {
+        self.keep_partial.load(Ordering::SeqCst)
+    }
+
     pub fn is_paused(&self) -> bool {
         self.paused.load(Ordering::SeqCst)
     }
 
+    pub fn track_part(&self, path: &Path) {
+        if let Ok(mut g) = self.tracked_parts.lock() {
+            if !g.iter().any(|p| p == path) {
+                g.push(path.to_path_buf());
+            }
+        }
+    }
+
+    pub fn untrack_part(&self, path: &Path) {
+        if let Ok(mut g) = self.tracked_parts.lock() {
+            g.retain(|p| p != path);
+        }
+    }
+
+    pub fn cleanup_tracked_parts(&self) {
+        cleanup_part_paths(&self.tracked_parts);
+    }
+
+    /// Race-free future that resolves as soon as this token is cancelled.
+    pub async fn wait_cancelled(&self) {
+        loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.is_cancelled() {
+                return;
+            }
+            notified.await;
+        }
+    }
+
     pub async fn checkpoint(&self) -> Result<(), String> {
         loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if self.is_cancelled() {
                 return Err("__CANCELLED__".into());
             }
             if !self.is_paused() {
                 return Ok(());
             }
-            self.notify.notified().await;
+            notified.await;
         }
+    }
+}
+
+/// Smoothed single-transfer speed & ETA calculator (EMA) so UI speed & remaining seconds stay steady.
+pub struct TransferMeter {
+    last_at: Instant,
+    last_bytes: u64,
+    ema_speed: f64,
+}
+
+impl Default for TransferMeter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TransferMeter {
+    pub fn new() -> Self {
+        Self {
+            last_at: Instant::now(),
+            last_bytes: 0,
+            ema_speed: 0.0,
+        }
+    }
+
+    /// Update meter with cumulative downloaded bytes and total bytes; returns `(speed_bps, eta_secs)`.
+    pub fn sample(&mut self, cur: u64, total: u64) -> (u64, Option<usize>) {
+        let dt_ms = self.last_at.elapsed().as_millis() as u64;
+        if dt_ms >= 150 {
+            let delta = cur.saturating_sub(self.last_bytes);
+            let inst = (delta as f64) * 1000.0 / (dt_ms as f64);
+            self.ema_speed = if self.ema_speed <= 0.0 {
+                inst
+            } else {
+                self.ema_speed * 0.65 + inst * 0.35
+            };
+            self.last_bytes = cur;
+            self.last_at = Instant::now();
+        }
+        let speed = self.ema_speed.round().max(0.0) as u64;
+        let eta = if speed > 0 && total > cur {
+            Some((((total - cur) as f64 / speed as f64).ceil().max(1.0)) as usize)
+        } else {
+            None
+        };
+        (speed, eta)
     }
 }
 
@@ -171,7 +283,12 @@ fn try_reuse_local(artifact: &DownloadArtifact) -> bool {
                 return true;
             }
         } else if !artifact.verify_zip || verify_zip_file(&artifact.target).is_ok() {
-            if artifact.size.map(|s| s == 0 || fs::metadata(&artifact.target).map(|m| m.len() == s).unwrap_or(false)).unwrap_or(true) {
+            let actual_len = fs::metadata(&artifact.target).map(|m| m.len()).unwrap_or(0);
+            let size_ok = match artifact.size {
+                Some(s) if s > 0 => actual_len == s,
+                _ => actual_len > 0,
+            };
+            if size_ok {
                 return true;
             }
         }
@@ -244,8 +361,9 @@ pub fn make_http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .user_agent(format!("PIZZA-Launcher/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(12))
-        .timeout(Duration::from_secs(180))
-        .pool_max_idle_per_host(16)
+        .read_timeout(Duration::from_secs(30))
+        .tcp_keepalive(Duration::from_secs(30))
+        .pool_max_idle_per_host(32)
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())
 }
@@ -318,11 +436,25 @@ where
     }
 
     let part_path = PathBuf::from(format!("{}.part", artifact.target.to_string_lossy()));
+    let cleanup_if_cancelled = |file_opt: &mut Option<File>| {
+        // Close open handle FIRST (required on Windows before unlink)
+        if let Some(mut f) = file_opt.take() {
+            let _ = f.flush();
+        }
+        if !token.should_keep_partial() {
+            let _ = fs::remove_file(&part_path);
+            token.untrack_part(&part_path);
+        }
+    };
     let mut last_err = String::from("下载失败");
 
     for round in 0..2u32 {
         for url in &artifact.urls {
-            token.checkpoint().await?;
+            if let Err(e) = token.checkpoint().await {
+                let mut none_file = None;
+                cleanup_if_cancelled(&mut none_file);
+                return Err(e);
+            }
 
             // Attempt resume if a partial file exists and is smaller than expected size
             let mut existing_len = fs::metadata(&part_path)
@@ -333,9 +465,11 @@ where
             if expected_size > 0 && existing_len >= expected_size {
                 if verify_artifact(&part_path, artifact).is_ok() {
                     atomic_rename(&part_path, &artifact.target)?;
+                    token.untrack_part(&part_path);
                     return Ok(());
                 }
                 let _ = fs::remove_file(&part_path);
+                token.untrack_part(&part_path);
                 existing_len = 0;
             }
 
@@ -345,17 +479,26 @@ where
                 req = req.header(reqwest::header::RANGE, format!("bytes={existing_len}-"));
             }
 
-            let resp = match req.send().await {
-                Ok(r) => r,
-                Err(e) => {
-                    last_err = format!("{url}: {e}");
-                    continue;
+            let resp = tokio::select! {
+                biased;
+                _ = token.wait_cancelled() => {
+                    let mut none_file = None;
+                    cleanup_if_cancelled(&mut none_file);
+                    return Err("__CANCELLED__".into());
+                }
+                res = req.send() => match res {
+                    Ok(r) => r,
+                    Err(e) => {
+                        last_err = format!("{url}: {}", format_reqwest_error(&e));
+                        continue;
+                    }
                 }
             };
 
             let status = resp.status();
             if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && using_range {
                 let _ = fs::remove_file(&part_path);
+                token.untrack_part(&part_path);
                 last_err = "分片续传范围无效，重试完整下载".into();
                 continue;
             }
@@ -374,6 +517,7 @@ where
                 content_len
             };
 
+            token.track_part(&part_path);
             let mut file = Some(if resumed {
                 match OpenOptions::new().append(true).open(&part_path) {
                     Ok(f) => f,
@@ -398,19 +542,31 @@ where
             let mut stream_ok = true;
             loop {
                 if token.is_cancelled() {
+                    cleanup_if_cancelled(&mut file);
                     return Err("__CANCELLED__".into());
                 }
                 if token.is_paused() {
                     if let Some(mut f) = file.take() {
                         let _ = f.flush();
                     }
-                    token.checkpoint().await?;
+                    if let Err(e) = token.checkpoint().await {
+                        cleanup_if_cancelled(&mut file);
+                        return Err(e);
+                    }
                     // After resuming from pause, restart this URL loop with Range resume!
                     stream_ok = false;
                     last_err = "已恢复下载".into();
                     break;
                 }
-                match tokio::time::timeout(Duration::from_secs(30), resp.chunk()).await {
+                let next_chunk = tokio::select! {
+                    biased;
+                    _ = token.wait_cancelled() => {
+                        cleanup_if_cancelled(&mut file);
+                        return Err("__CANCELLED__".into());
+                    }
+                    chunk = tokio::time::timeout(Duration::from_secs(30), resp.chunk()) => chunk
+                };
+                match next_chunk {
                     Ok(Ok(Some(chunk))) => {
                         if let Some(f) = file.as_mut() {
                             if let Err(e) = f.write_all(&chunk) {
@@ -423,9 +579,16 @@ where
                         current += n;
                         on_chunk(current, total_bytes, n);
                     }
-                    Ok(Ok(None)) => break,
+                    Ok(Ok(None)) => {
+                        // Detect premature EOF when server advertised Content-Length or expected size
+                        if total_bytes > 0 && current < total_bytes {
+                            last_err = format!("传输提前中断（{current}/{total_bytes} 字节）");
+                            stream_ok = false;
+                        }
+                        break;
+                    }
                     Ok(Err(e)) => {
-                        last_err = format!("读取响应流失败: {e}");
+                        last_err = format!("读取响应流失败: {}", format_reqwest_error(&e));
                         stream_ok = false;
                         break;
                     }
@@ -438,6 +601,9 @@ where
             }
 
             if !stream_ok {
+                if let Some(mut f) = file.take() {
+                    let _ = f.flush();
+                }
                 continue;
             }
             if let Some(mut f) = file.take() {
@@ -450,17 +616,33 @@ where
             match verify_artifact(&part_path, artifact) {
                 Ok(_) => {
                     atomic_rename(&part_path, &artifact.target)?;
+                    token.untrack_part(&part_path);
                     return Ok(());
                 }
                 Err(e) => {
                     let _ = fs::remove_file(&part_path);
+                    token.untrack_part(&part_path);
                     last_err = e;
                 }
             }
         }
         if round == 0 {
-            tokio::time::sleep(Duration::from_millis(350)).await;
+            tokio::select! {
+                biased;
+                _ = token.wait_cancelled() => {
+                    let mut none_file = None;
+                    cleanup_if_cancelled(&mut none_file);
+                    return Err("__CANCELLED__".into());
+                }
+                _ = tokio::time::sleep(Duration::from_millis(350)) => {}
+            }
         }
+    }
+
+    if token.is_cancelled() {
+        let mut none_file = None;
+        cleanup_if_cancelled(&mut none_file);
+        return Err("__CANCELLED__".into());
     }
 
     let name = artifact
@@ -478,6 +660,7 @@ pub struct BatchProgress {
     pub total: u64,
     pub speed: u64,
     pub remaining: usize,
+    pub eta_secs: Option<usize>,
     pub done_items: usize,
     pub total_items: usize,
 }
@@ -519,7 +702,7 @@ where
     let net_received = Arc::new(AtomicU64::new(0));
     let on_progress = Arc::new(on_progress);
 
-    // Background ticker for smooth speed & progress reporting
+    // Background ticker for smooth speed, ETA & progress reporting
     let ticker_stop = Arc::new(AtomicBool::new(false));
     let ticker_handle = {
         let stop = Arc::clone(&ticker_stop);
@@ -531,6 +714,8 @@ where
         tokio::spawn(async move {
             let mut last_net = 0u64;
             let mut last_at = Instant::now();
+            let mut ema_speed = 0.0f64;
+            let batch_start = Instant::now();
             while !stop.load(Ordering::Relaxed) {
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 if stop.load(Ordering::Relaxed) || tok.is_cancelled() {
@@ -540,13 +725,21 @@ where
                 let dt_ms = now.duration_since(last_at).as_millis().max(1) as u64;
                 let cur_net = net_r.load(Ordering::Relaxed);
                 let speed = if tok.is_paused() {
+                    ema_speed = 0.0;
                     0
                 } else {
-                    cur_net.saturating_sub(last_net).saturating_mul(1000) / dt_ms
+                    let inst = (cur_net.saturating_sub(last_net) as f64) * 1000.0 / (dt_ms as f64);
+                    ema_speed = if ema_speed <= 0.0 {
+                        inst
+                    } else {
+                        ema_speed * 0.65 + inst * 0.35
+                    };
+                    ema_speed.round().max(0.0) as u64
                 };
                 last_net = cur_net;
                 last_at = now;
                 let done = done_c.load(Ordering::Relaxed);
+                let remaining_items = total_items.saturating_sub(done);
                 let bytes = if total_bytes > 0 {
                     done_b.load(Ordering::Relaxed).min(total_bytes)
                 } else {
@@ -557,11 +750,31 @@ where
                 } else {
                     total_items as u64
                 };
+                let eta_secs = if tok.is_paused() || remaining_items == 0 {
+                    None
+                } else if total_bytes > 0 && speed > 0 && total_bytes > bytes {
+                    Some((((total_bytes - bytes) as f64 / speed as f64).ceil().max(1.0)) as usize)
+                } else if done > 0 {
+                    let elapsed = batch_start.elapsed().as_secs_f64();
+                    if elapsed > 0.5 {
+                        let rate = (done as f64) / elapsed;
+                        if rate > 0.0 {
+                            Some(((remaining_items as f64 / rate).ceil().max(1.0)) as usize)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 cb(BatchProgress {
                     bytes,
                     total,
                     speed,
-                    remaining: total_items.saturating_sub(done),
+                    remaining: remaining_items,
+                    eta_secs,
                     done_items: done,
                     total_items,
                 });
@@ -578,6 +791,7 @@ where
         }
         token.checkpoint().await.map_err(|e| {
             ticker_stop.store(true, Ordering::Relaxed);
+            ticker_handle.abort();
             e
         })?;
 
@@ -585,7 +799,25 @@ where
         let failed = Arc::new(std::sync::Mutex::new(Vec::<(DownloadArtifact, String)>::new()));
 
         for artifact in pending {
-            let permit = sem.clone().acquire_owned().await.map_err(|_| "下载并发信号量异常".to_string())?;
+            if token.is_cancelled() {
+                break;
+            }
+            let permit = tokio::select! {
+                biased;
+                _ = token.wait_cancelled() => break,
+                res = sem.clone().acquire_owned() => match res {
+                    Ok(p) => p,
+                    Err(_) => {
+                        ticker_stop.store(true, Ordering::Relaxed);
+                        ticker_handle.abort();
+                        return Err("下载并发信号量异常".to_string());
+                    }
+                }
+            };
+            if token.is_cancelled() {
+                drop(permit);
+                break;
+            }
             let client = client.clone();
             let tok = Arc::clone(&token);
             let done_c = Arc::clone(&done_count);
@@ -637,6 +869,9 @@ where
         if token.is_cancelled() {
             ticker_stop.store(true, Ordering::Relaxed);
             ticker_handle.abort();
+            if !token.should_keep_partial() {
+                token.cleanup_tracked_parts();
+            }
             return Err("__CANCELLED__".into());
         }
 
@@ -655,7 +890,18 @@ where
             break;
         }
         pending = next_failed.into_iter().map(|(a, _)| a).collect();
-        tokio::time::sleep(Duration::from_millis(400 * (1u64 << round))).await;
+        tokio::select! {
+            biased;
+            _ = token.wait_cancelled() => {
+                ticker_stop.store(true, Ordering::Relaxed);
+                ticker_handle.abort();
+                if !token.should_keep_partial() {
+                    token.cleanup_tracked_parts();
+                }
+                return Err("__CANCELLED__".into());
+            }
+            _ = tokio::time::sleep(Duration::from_millis(400 * (1u64 << round))) => {}
+        }
     }
 
     ticker_stop.store(true, Ordering::Relaxed);
@@ -670,6 +916,7 @@ where
         total: if total_bytes > 0 { total_bytes } else { total_items as u64 },
         speed: 0,
         remaining: 0,
+        eta_secs: Some(0),
         done_items: total_items,
         total_items,
     });
@@ -804,6 +1051,122 @@ mod tests {
         for i in 0..6 {
             assert_eq!(fs::read(tmp.join(format!("f{i}.bin"))).unwrap().len(), 4096);
         }
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    async fn spawn_slow_stream_server(total_bytes: usize) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let _ = sock.read(&mut buf).await;
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {total_bytes}\r\nConnection: close\r\n\r\n"
+                    );
+                    if sock.write_all(hdr.as_bytes()).await.is_err() {
+                        return;
+                    }
+                    // Send one chunk immediately, then stall so cancellation races mid-stream
+                    let chunk = vec![0xABu8; 4096.min(total_bytes)];
+                    let _ = sock.write_all(&chunk).await;
+                    let _ = sock.flush().await;
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                });
+            }
+        });
+        format!("http://{}", addr)
+    }
+
+    #[tokio::test]
+    async fn cancel_removes_part_file_immediately_while_pause_keeps_it() {
+        let base = spawn_slow_stream_server(1024 * 1024).await;
+        let tmp = std::env::temp_dir().join(format!("pizza-cancel-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+
+        // Case 1: True cancel deletes .part promptly (< 1s)
+        let target_cancel = tmp.join("sodium.jar");
+        let part_cancel = PathBuf::from(format!("{}.part", target_cancel.to_string_lossy()));
+        let art_cancel = DownloadArtifact::simple(vec![format!("{base}/slow")], target_cancel.clone());
+        let client = make_http_client();
+        let tok_cancel = Arc::new(JobToken::new());
+        let tok_c = Arc::clone(&tok_cancel);
+        let started = Instant::now();
+        let res = download_file(&client, &art_cancel, &tok_cancel, move |cur, _, _| {
+            if cur > 0 {
+                tok_c.cancel();
+            }
+        })
+        .await;
+        assert_eq!(res.unwrap_err(), "__CANCELLED__");
+        assert!(started.elapsed() < Duration::from_secs(2), "cancel took too long");
+        assert!(!part_cancel.exists(), ".part file must be deleted on cancel");
+        assert!(!target_cancel.exists());
+
+        // Case 2: Pause keeps .part for resume, and later cleanup_tracked_parts deletes it
+        let target_pause = tmp.join("iris.jar");
+        let part_pause = PathBuf::from(format!("{}.part", target_pause.to_string_lossy()));
+        let art_pause = DownloadArtifact::simple(vec![format!("{base}/slow")], target_pause.clone());
+        let tok_pause = Arc::new(JobToken::new());
+        let tok_p = Arc::clone(&tok_pause);
+        let res2 = download_file(&client, &art_pause, &tok_pause, move |cur, _, _| {
+            if cur > 0 {
+                tok_p.cancel_for_pause();
+            }
+        })
+        .await;
+        assert_eq!(res2.unwrap_err(), "__CANCELLED__");
+        assert!(part_pause.is_file(), ".part file should be preserved on pause");
+        tok_pause.cleanup_tracked_parts();
+        assert!(!part_pause.exists(), "cleanup_tracked_parts must remove paused .part");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn rejects_truncated_http_response_and_zero_byte_reuse() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let _ = sock.read(&mut buf).await;
+                    // Advertise 1000 bytes, send only 100 and close!
+                    let _ = sock
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n")
+                        .await;
+                    let _ = sock.write_all(&[1u8; 100]).await;
+                });
+            }
+        });
+        let base = format!("http://{}", addr);
+        let tmp = std::env::temp_dir().join(format!("pizza-trunc-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+
+        let target = tmp.join("trunc.bin");
+        // Seed a 0-byte file to verify try_reuse_local rejects empty files
+        fs::write(&target, b"").unwrap();
+        let art = DownloadArtifact::simple(vec![format!("{base}/trunc")], target.clone());
+        let client = make_http_client();
+        let token = JobToken::new();
+        let err = download_file(&client, &art, &token, |_, _, _| {})
+            .await
+            .unwrap_err();
+        assert!(
+            err.contains("传输提前中断") || err.contains("读取响应流失败"),
+            "unexpected error: {err}"
+        );
+        // Truncated bytes must never replace target
+        assert_eq!(fs::metadata(&target).unwrap().len(), 0);
+
         let _ = fs::remove_dir_all(&tmp);
     }
 }

@@ -1,5 +1,5 @@
 use crate::download::{
-    atomic_rename, download_batch, download_file, make_http_client, DownloadArtifact,
+    atomic_rename, download_batch, download_file, make_http_client, DownloadArtifact, TransferMeter,
 };
 use crate::installer::{self, InstallSpec};
 use crate::jobs::JobHandle;
@@ -1125,6 +1125,34 @@ pub async fn project_dependencies(params: &Value, prefer_mirror: bool) -> Result
     Ok(Value::Array(out))
 }
 
+fn expand_curseforge_download_urls(raw_url: &str, prefer_mirror: bool) -> Vec<String> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let mut urls = vec![trimmed.to_string()];
+    let mirror = if let Some(rest) = trimmed.strip_prefix("https://edge.forgecdn.net") {
+        urls.push(format!("https://mediafilez.forgecdn.net{rest}"));
+        Some(format!("{MCIM_MIRROR}{rest}"))
+    } else if let Some(rest) = trimmed.strip_prefix("https://mediafilez.forgecdn.net") {
+        urls.push(format!("https://edge.forgecdn.net{rest}"));
+        Some(format!("{MCIM_MIRROR}{rest}"))
+    } else if let Some(rest) = trimmed.strip_prefix("https://media.forgecdn.net") {
+        urls.push(format!("https://edge.forgecdn.net{rest}"));
+        Some(format!("{MCIM_MIRROR}{rest}"))
+    } else {
+        None
+    };
+    if let Some(m) = mirror {
+        if prefer_mirror {
+            urls.insert(0, m);
+        } else {
+            urls.push(m);
+        }
+    }
+    urls
+}
+
 fn expand_icon_candidates(url: &str) -> Vec<String> {
     let mut out = Vec::new();
     let trimmed = url.trim();
@@ -1302,7 +1330,12 @@ pub async fn install_resource(
             })
             .map(String::from);
         let size = file_obj.get("fileLength").and_then(|v| v.as_u64());
-        (fname, vec![dl_url], sha1, size)
+        (
+            fname,
+            expand_curseforge_download_urls(&dl_url, prefer_mirror),
+            sha1,
+            size,
+        )
     } else {
         let ver = modrinth_json(&client, &format!("/version/{version_id}"), prefer_mirror).await?;
         let files = ver
@@ -1357,8 +1390,10 @@ pub async fn install_resource(
     };
 
     let j = job.clone();
+    let mut meter = TransferMeter::new();
     download_file(&client, &art, &job.token(), move |cur, tot, _| {
-        j.report_transfer(Some("正在下载资源"), cur, tot, 0, None);
+        let (speed, eta) = meter.sample(cur, tot);
+        j.report_transfer(Some("正在下载资源"), cur, tot, speed, eta);
     })
     .await?;
 
@@ -1443,7 +1478,7 @@ pub async fn download_online_pack_archive(
         let size = file_obj.get("fileLength").and_then(|v| v.as_u64());
         (
             cache_dir.join(format!("cf-{version_id}-{fname}")),
-            vec![dl_url],
+            expand_curseforge_download_urls(&dl_url, prefer_mirror),
             sha1,
             size,
             display,
@@ -1506,7 +1541,13 @@ pub async fn download_online_pack_archive(
         verify_zip: true,
         candidates: vec![],
     };
-    download_file(&client, &art, &job.token(), |_, _, _| {}).await?;
+    let j = job.clone();
+    let mut meter = TransferMeter::new();
+    download_file(&client, &art, &job.token(), move |cur, tot, _| {
+        let (speed, eta) = meter.sample(cur, tot);
+        j.report_transfer(Some("下载整合包文件"), cur, tot, speed, eta);
+    })
+    .await?;
     Ok((pack_file, release_num))
 }
 
@@ -1749,7 +1790,14 @@ pub async fn install_pack_archive(
     } else {
         data_root.join("instances").join(instance_id)
     };
+    let created_game_dir = !game_dir.exists();
     fs::create_dir_all(&game_dir).map_err(|e| e.to_string())?;
+    let cleanup_new_dir_on_cancel = |err: String| -> String {
+        if err == "__CANCELLED__" && created_game_dir && !job.token().should_keep_partial() {
+            let _ = fs::remove_dir_all(&game_dir);
+        }
+        err
+    };
 
     // Step 2: Download modpack files
     let client = make_http_client();
@@ -1886,7 +1934,7 @@ pub async fn install_pack_archive(
                             })
                             .map(String::from);
                         downloads.push(DownloadArtifact {
-                            urls: vec![url],
+                            urls: expand_curseforge_download_urls(&url, prefer_mirror),
                             target: game_dir.join(folder).join(fname),
                             sha1,
                             sha256: None,
@@ -1913,13 +1961,17 @@ pub async fn install_pack_archive(
                 p.bytes,
                 p.total,
                 p.speed,
-                Some(p.remaining),
+                p.eta_secs,
             );
         })
-        .await?;
+        .await
+        .map_err(&cleanup_new_dir_on_cancel)?;
     }
 
     // Step 3: Extract overrides/ and client-overrides/ & record managed manifest
+    job.checkpoint()
+        .await
+        .map_err(&cleanup_new_dir_on_cancel)?;
     job.report_percent("解压整合包覆盖文件", 96, 0, None);
     let mut managed_entries: Vec<crate::pack_update::ManagedFileEntry> = Vec::new();
     for (target, known_sha1, known_size) in &download_records {
@@ -1947,6 +1999,9 @@ pub async fn install_pack_archive(
         let f = File::open(archive_path).map_err(|e| e.to_string())?;
         let mut archive = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
         for i in 0..archive.len() {
+            if job.token().is_cancelled() {
+                return Err(cleanup_new_dir_on_cancel("__CANCELLED__".into()));
+            }
             let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
             if entry.is_dir() {
                 continue;

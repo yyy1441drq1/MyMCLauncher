@@ -1,7 +1,8 @@
-use crate::download::JobToken;
+use crate::download::{cleanup_part_paths, JobToken};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -98,6 +99,7 @@ struct JobEntry {
     key: Option<String>,
     runner: JobRunnerFn,
     token: Option<Arc<JobToken>>,
+    tracked_parts: Arc<Mutex<Vec<PathBuf>>>,
     user_stopped: Option<&'static str>, // "paused" | "cancelled"
 }
 
@@ -376,6 +378,7 @@ impl JobManager {
                     key,
                     runner,
                     token: None,
+                    tracked_parts: Arc::new(Mutex::new(Vec::new())),
                     user_stopped: None,
                 },
             );
@@ -402,8 +405,9 @@ impl JobManager {
             let Some(i) = idx else {
                 return;
             };
-            let token = Arc::new(JobToken::new());
             let entry = &mut g.items[i];
+            let token = Arc::new(JobToken::with_tracked_parts(Arc::clone(&entry.tracked_parts)));
+            let tracked_parts = Arc::clone(&entry.tracked_parts);
             entry.view.status = "running".into();
             entry.view.priority = false;
             entry.user_stopped = None;
@@ -411,10 +415,10 @@ impl JobManager {
             let id = entry.view.id.clone();
             let runner = Arc::clone(&entry.runner);
             g.current_id = Some(id.clone());
-            (id, token, runner, Arc::clone(&g.on_change))
+            (id, token, tracked_parts, runner, Arc::clone(&g.on_change))
         };
 
-        let (id, token, runner, cb) = next;
+        let (id, token, tracked_parts, runner, cb) = next;
         cb();
 
         let mgr = self.clone();
@@ -427,8 +431,9 @@ impl JobManager {
 
         tokio::spawn(async move {
             let result = runner(handle).await;
-            let on_change = {
+            let (should_cleanup_parts, on_change) = {
                 let mut g = mgr.inner.lock().unwrap();
+                let mut cancelled_final = false;
                 if let Some(entry) = g.items.iter_mut().find(|it| it.view.id == id) {
                     entry.token = None;
                     entry.view.speed = 0;
@@ -438,6 +443,7 @@ impl JobManager {
                             if entry.user_stopped == Some("cancelled") {
                                 entry.view.status = "cancelled".into();
                                 entry.view.detail = "已取消".into();
+                                cancelled_final = true;
                             } else if entry.user_stopped == Some("paused") {
                                 entry.view.status = "paused".into();
                                 entry.view.user_paused = true;
@@ -460,6 +466,7 @@ impl JobManager {
                                 } else {
                                     entry.view.status = "cancelled".into();
                                     entry.view.detail = "已取消".into();
+                                    cancelled_final = true;
                                 }
                             } else {
                                 entry.view.status = "failed".into();
@@ -473,8 +480,11 @@ impl JobManager {
                     g.current_id = None;
                 }
                 trim_items(&mut g.items);
-                Arc::clone(&g.on_change)
+                (cancelled_final, Arc::clone(&g.on_change))
             };
+            if should_cleanup_parts {
+                cleanup_part_paths(&tracked_parts);
+            }
             on_change();
             mgr.pump();
         });
@@ -519,7 +529,7 @@ impl JobManager {
                     entry.view.speed = 0;
                     entry.view.priority = false;
                     if let Some(tok) = &entry.token {
-                        tok.cancel();
+                        tok.cancel_for_pause();
                     }
                 } else if entry.view.status == "queued" {
                     entry.view.status = "paused".into();
@@ -560,9 +570,10 @@ impl JobManager {
     }
 
     pub fn cancel_task(&self, id: &str) {
-        let cb = {
+        let (cleanup_now, cb) = {
             let mut g = self.inner.lock().unwrap();
             let is_current = g.current_id.as_deref() == Some(id);
+            let mut to_clean: Option<Arc<Mutex<Vec<PathBuf>>>> = None;
             if let Some(entry) = g.items.iter_mut().find(|it| {
                 it.view.id == id && matches!(it.view.status.as_str(), "queued" | "running" | "paused")
             }) {
@@ -579,12 +590,16 @@ impl JobManager {
                     entry.view.user_paused = false;
                     entry.view.priority = false;
                     entry.view.detail = "已取消".into();
+                    to_clean = Some(Arc::clone(&entry.tracked_parts));
                 }
             } else {
                 return;
             }
-            Arc::clone(&g.on_change)
+            (to_clean, Arc::clone(&g.on_change))
         };
+        if let Some(parts) = cleanup_now {
+            cleanup_part_paths(&parts);
+        }
         cb();
     }
 
@@ -751,5 +766,56 @@ mod tests {
             }
         }
         panic!("resumed job did not complete");
+    }
+
+    #[tokio::test]
+    async fn cancelling_paused_job_cleans_up_tracked_part_files() {
+        let tmp = std::env::temp_dir().join(format!("pizza-job-cancel-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let part_file = tmp.join("mod.jar.part");
+
+        let mgr = JobManager::new(Arc::new(|| {}), Arc::new(|_| {}));
+        let part_clone = part_file.clone();
+        let id = mgr.add(
+            "下载测试模组".into(),
+            None,
+            None,
+            Arc::new(move |h| {
+                let p = part_clone.clone();
+                Box::pin(async move {
+                    let tok = h.token();
+                    tok.track_part(&p);
+                    std::fs::write(&p, b"partial-bytes").unwrap();
+                    tok.wait_cancelled().await;
+                    Err("__CANCELLED__".into())
+                })
+            }),
+        );
+
+        // Wait for job to start and create the .part file
+        for _ in 0..40 {
+            if part_file.is_file() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        assert!(part_file.is_file());
+
+        // Pause keeps the .part file
+        mgr.pause_task(&id);
+        for _ in 0..40 {
+            let (views, _) = mgr.snapshot();
+            if views[0].status == "paused" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        assert!(part_file.is_file(), "pausing should preserve .part file");
+
+        // Now cancel the paused job — must delete .part immediately
+        mgr.cancel_task(&id);
+        assert!(!part_file.exists(), "cancelling paused job must clean up .part file");
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

@@ -1124,7 +1124,7 @@ pub async fn run_in_place_pack_upgrade(
                     p.bytes,
                     p.total,
                     p.speed,
-                    Some(p.remaining),
+                    p.eta_secs,
                 );
             })
             .await?;
