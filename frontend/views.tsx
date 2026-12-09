@@ -3339,7 +3339,11 @@ function viewMultiplayer() {
   const activeTab = ui.mpTab
 
   const tcpTunnels = (sk?.tunnels || []).filter((t) => t.tunnelType === 'tcp')
-  const creatableNodes = (sk?.nodes || []).filter((n) => n.allowCreate && !n.offline)
+  const userLevel = sk?.user?.groupLevel ?? 0
+  const unverified = Boolean(sk?.user && sk.user.realname === 0)
+  const rawCreatable = (sk?.nodes || []).filter((n) => n.allowCreate && !n.offline)
+  const usableNodes = rawCreatable.filter((n) => n.vip <= userLevel && (!unverified || !n.mainland))
+  const creatableNodes = usableNodes.length ? usableNodes : rawCreatable
   const selectedTunnel = tcpTunnels.find((t) => t.id === ui.sakuraSelectedTunnel) || tcpTunnels[0]
   const effectivePort = ui.sakuraLocalPort || (hosted ? String(hosted.port) : String(selectedTunnel?.localPort || 25565))
   const showCreateBox = ui.sakuraCreating || (Boolean(sk?.hasToken && sk?.user) && tcpTunnels.length === 0)
@@ -3528,6 +3532,11 @@ function viewMultiplayer() {
                 {sk.user?.banned ? (
                   <p class="small notice-error" role="alert">{text(sk.user.banned)}</p>
                 ) : null}
+                {unverified ? (
+                  <p class="small muted">
+                    当前樱花账号尚未完成实名认证，暂无法使用中国内地节点；可先选海外节点，或前往樱花面板完成实名认证。
+                  </p>
+                ) : null}
 
                 <div class="sk-port-bar">
                   <div class="sk-port-left">
@@ -3578,7 +3587,7 @@ function viewMultiplayer() {
                           creatableNodes.length
                             ? creatableNodes.map((n) => [
                                 String(n.id),
-                                `${n.name}${n.allowGame ? ' [公开多线]' : n.mainland ? ' [内地]' : ''}${n.load > 0 ? ` · 负载 ${Math.round(n.load)}%` : ''}`,
+                                `${n.name}${n.vip > userLevel ? ` [需VIP${n.vip}]` : ''}${n.allowGame ? ' [公开多线]' : n.mainland ? ' [内地]' : ' [海外]'}${n.load > 0 ? ` · 负载 ${Math.round(n.load)}%` : ''}`,
                               ])
                             : [['0', '暂无可创建节点（请刷新或前往官网）']],
                           String(ui.sakuraNewNodeId || creatableNodes[0]?.id || 0),
@@ -3628,6 +3637,7 @@ function viewMultiplayer() {
                               <span class="sk-tunnel-title">
                                 <strong>{text(t.name || `隧道 #${t.id}`)}</strong>
                                 <span class="sk-node-tag">{text(t.nodeName)}</span>
+                                {t.mcAutoDetect ? <span class="sk-node-tag">自动侦测 MC</span> : null}
                                 {t.online ? <span class="sk-online-tag">在线</span> : null}
                               </span>
                               <span class="sk-tunnel-meta mono muted">
@@ -3641,8 +3651,8 @@ function viewMultiplayer() {
                             data-action="sakura-delete-tunnel"
                             data-id={String(t.id)}
                             data-name={t.name}
-                            disabled={ui.sakuraBusy}
-                            title="删除隧道"
+                            disabled={ui.sakuraBusy || t.lockDelete}
+                            title={t.lockDelete ? '该隧道已锁定删除' : '删除隧道'}
                           >
                             删除
                           </button>

@@ -21,6 +21,7 @@ pub struct SakuraUser {
     pub id: i64,
     pub name: String,
     pub group_name: String,
+    pub group_level: i64,
     pub speed: String,
     pub tunnels_limit: i64,
     pub realname: i64,
@@ -63,6 +64,10 @@ pub struct SakuraTunnel {
     pub status: i64,
     pub status_reason: String,
     pub note: String,
+    pub extra: String,
+    pub mc_auto_detect: bool,
+    pub lock_edit: bool,
+    pub lock_delete: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -288,6 +293,7 @@ impl SakuraManager {
                 "node": node_id,
                 "local_ip": "127.0.0.1",
                 "local_port": local_port,
+                "extra": "minecraft_detect = enabled",
                 "note": "PIZZA Launcher MC 联机"
             }))
             .send()
@@ -335,14 +341,20 @@ impl SakuraManager {
         self.refresh_account().await
     }
 
-    /// Ensure official SakuraFrp Windows amd64 `frpc.exe` exists locally (with MD5 check).
+    /// Ensure official SakuraFrp Windows amd64 `frpc.exe` exists locally (with size & MD5 check).
     pub async fn ensure_frpc_installed(&self) -> Result<PathBuf, String> {
         let exe = binary_path(&self.data_root);
-        if exe.is_file() {
+        let valid_binary = fs::metadata(&exe)
+            .map(|m| m.is_file() && m.len() > 1_000_000)
+            .unwrap_or(false);
+        if valid_binary {
             if let Ok(mut g) = self.inner.lock() {
                 g.snapshot.installed = true;
             }
             return Ok(exe);
+        }
+        if exe.exists() {
+            let _ = fs::remove_file(&exe);
         }
 
         {
@@ -516,18 +528,25 @@ impl SakuraManager {
             });
         }
 
-        // If a target local port is provided and differs from the tunnel's configured port, sync via /v4/tunnel/edit
+        // If a target local port is explicitly provided and differs from the tunnel's configured port,
+        // sync via /v4/tunnel/edit (unless the tunnel is locked for editing), preserving existing note/extra.
         let effective_port = local_port.filter(|&p| p > 0).unwrap_or(tunnel.local_port);
-        if effective_port > 0 && effective_port != tunnel.local_port {
+        if effective_port > 0 && effective_port != tunnel.local_port && !tunnel.lock_edit {
             let client = make_http_client();
+            let mut payload = serde_json::Map::new();
+            payload.insert("id".into(), json!(tunnel.id));
+            payload.insert("local_ip".into(), json!("127.0.0.1"));
+            payload.insert("local_port".into(), json!(effective_port));
+            if !tunnel.note.is_empty() {
+                payload.insert("note".into(), json!(tunnel.note));
+            }
+            if !tunnel.extra.is_empty() {
+                payload.insert("extra".into(), json!(tunnel.extra));
+            }
             let resp = client
                 .post(format!("{API_BASE}/tunnel/edit"))
                 .bearer_auth(&token)
-                .json(&json!({
-                    "id": tunnel.id,
-                    "local_ip": "127.0.0.1",
-                    "local_port": effective_port
-                }))
+                .json(&Value::Object(payload))
                 .send()
                 .await
                 .map_err(|e| format!("更新隧道本地端口失败: {e}"))?;
@@ -568,15 +587,17 @@ impl SakuraManager {
             g.snapshot.public_address = None;
             g.snapshot.error = None;
             g.snapshot.logs.clear();
-            g.snapshot.logs.push(format!(
-                "正在启动隧道 #{} {}（本地 127.0.0.1:{}）…",
-                tunnel.id, tunnel.name, tunnel.local_port
-            ));
         }
 
+        // Pass credentials via NATFRP_TOKEN / NATFRP_TARGET env vars (never exposed in cmdline!),
+        // disable ANSI color & startup update check, and bind lifetime to launcher PID via --watch.
         let mut cmd = Command::new(&exe);
-        cmd.arg("-f")
-            .arg(format!("{token}:{}", tunnel.id))
+        cmd.arg("-n")
+            .arg("--disable_log_color")
+            .arg("--watch")
+            .arg(std::process::id().to_string())
+            .env("NATFRP_TOKEN", &token)
+            .env("NATFRP_TARGET", tunnel.id.to_string())
             .current_dir(tool_dir(&self.data_root))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -606,6 +627,8 @@ impl SakuraManager {
             spawn_log_reader(Arc::clone(&self.inner), err, fallback_addr, tunnel.id);
         }
 
+        // Brief settle wait so immediate startup failures (invalid token / bad config) surface right away
+        tokio::time::sleep(std::time::Duration::from_millis(180)).await;
         Ok(self.snapshot())
     }
 }
@@ -649,6 +672,15 @@ fn spawn_log_reader<R: Read + Send + 'static>(
                             g.snapshot.error = None;
                         } else if let Some(err_msg) = parse_frpc_error(&clean) {
                             g.snapshot.error = Some(err_msg);
+                        } else if g.snapshot.state == "error"
+                            && g.snapshot
+                                .error
+                                .as_deref()
+                                .map(|e| e.contains("意外退出"))
+                                .unwrap_or(true)
+                        {
+                            // Replace generic exit-code error with frpc's actual stdout message
+                            g.snapshot.error = Some(clean);
                         }
                     }
                 }
@@ -773,21 +805,37 @@ async fn fetch_account_bundle(
         }
     }
 
-    // 4. Tunnels list
-    let mut tunnels: Vec<SakuraTunnel> = Vec::new();
-    if let Ok(tr) = tunnels_res {
-        if tr.status().is_success() {
-            if let Ok(tv) = tr.json::<Value>().await {
-                tunnels = parse_tunnels(&tv, &node_lookup);
-            }
-        }
+    // 4. Tunnels list (propagate explicit API errors instead of silently showing empty list)
+    let tunnels_resp = tunnels_res.map_err(|e| format!("获取隧道列表失败: {e}"))?;
+    let tunnels_status = tunnels_resp.status();
+    let tunnels_json: Value = tunnels_resp
+        .json()
+        .await
+        .map_err(|e| format!("解析隧道列表失败: {e}"))?;
+    if !tunnels_status.is_success() {
+        return Err(extract_api_error(&tunnels_json, tunnels_status.as_u16()));
     }
+    let tunnels = parse_tunnels(&tunnels_json, &node_lookup);
 
     Ok((user, nodes, tunnels))
 }
 
+fn json_i64(v: Option<&Value>) -> Option<i64> {
+    let v = v?;
+    v.as_i64()
+        .or_else(|| v.as_u64().and_then(|u| i64::try_from(u).ok()))
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+}
+
+fn json_u64(v: Option<&Value>) -> Option<u64> {
+    let v = v?;
+    v.as_u64()
+        .or_else(|| v.as_i64().and_then(|i| u64::try_from(i).ok()))
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+}
+
 fn parse_user_info(v: &Value) -> Result<SakuraUser, String> {
-    let id = v.get("id").and_then(|x| x.as_i64()).ok_or("用户信息格式无效")?;
+    let id = json_i64(v.get("id")).ok_or("用户信息格式无效")?;
     let name = v
         .get("name")
         .and_then(|x| x.as_str())
@@ -803,6 +851,7 @@ fn parse_user_info(v: &Value) -> Result<SakuraUser, String> {
             id,
             name,
             group_name: "已冻结".into(),
+            group_level: 0,
             speed: String::new(),
             tunnels_limit: 0,
             realname: 0,
@@ -821,27 +870,23 @@ fn parse_user_info(v: &Value) -> Result<SakuraUser, String> {
         .and_then(|x| x.as_str())
         .unwrap_or("普通用户")
         .to_string();
+    let group_level = json_i64(v.get("group").and_then(|g| g.get("level"))).unwrap_or(0);
     let speed = v
         .get("speed")
         .and_then(|x| x.as_str())
         .unwrap_or("")
         .to_string();
-    let tunnels_limit = v.get("tunnels").and_then(|x| x.as_i64()).unwrap_or(0);
-    let realname = v.get("realname").and_then(|x| x.as_i64()).unwrap_or(0);
+    let tunnels_limit = json_i64(v.get("tunnels")).unwrap_or(0);
+    let realname = json_i64(v.get("realname")).unwrap_or(0);
     let traffic_arr = v.get("traffic").and_then(|x| x.as_array());
-    let traffic_used = traffic_arr
-        .and_then(|a| a.first())
-        .and_then(|x| x.as_u64())
-        .unwrap_or(0);
-    let traffic_remain = traffic_arr
-        .and_then(|a| a.get(1))
-        .and_then(|x| x.as_u64())
-        .unwrap_or(0);
+    let traffic_used = json_u64(traffic_arr.and_then(|a| a.first())).unwrap_or(0);
+    let traffic_remain = json_u64(traffic_arr.and_then(|a| a.get(1))).unwrap_or(0);
 
     Ok(SakuraUser {
         id,
         name,
         group_name,
+        group_level,
         speed,
         tunnels_limit,
         realname,
@@ -875,8 +920,8 @@ fn parse_nodes(v: &Value, load_map: &HashMap<i64, (bool, f64)>) -> Vec<SakuraNod
             .and_then(|x| x.as_str())
             .unwrap_or("")
             .to_string();
-        let vip = row.get("vip").and_then(|x| x.as_i64()).unwrap_or(0);
-        let flag = row.get("flag").and_then(|x| x.as_i64()).unwrap_or(0);
+        let vip = json_i64(row.get("vip")).unwrap_or(0);
+        let flag = json_i64(row.get("flag")).unwrap_or(0);
         let flag_offline = (flag & (1 << 9)) != 0;
         let (stats_online, load) = load_map.get(&id).copied().unwrap_or((!flag_offline, 0.0));
         let offline = flag_offline || !stats_online;
@@ -917,7 +962,7 @@ fn parse_tunnels(v: &Value, node_lookup: &HashMap<i64, (String, String)>) -> Vec
     };
     let mut list = Vec::with_capacity(arr.len());
     for row in arr {
-        let Some(id) = row.get("id").and_then(|x| x.as_i64()) else {
+        let Some(id) = json_i64(row.get("id")) else {
             continue;
         };
         let tunnel_type = row
@@ -925,7 +970,7 @@ fn parse_tunnels(v: &Value, node_lookup: &HashMap<i64, (String, String)>) -> Vec
             .and_then(|x| x.as_str())
             .unwrap_or("")
             .to_lowercase();
-        let node_id = row.get("node").and_then(|x| x.as_i64()).unwrap_or(0);
+        let node_id = json_i64(row.get("node")).unwrap_or(0);
         let (node_name, node_host) = node_lookup
             .get(&node_id)
             .cloned()
@@ -944,6 +989,26 @@ fn parse_tunnels(v: &Value, node_lookup: &HashMap<i64, (String, String)>) -> Vec
         } else {
             remote.clone()
         };
+        let local_port = json_u64(row.get("local_port")).unwrap_or(25565) as u16;
+        let extra = row
+            .get("extra")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        let extra_lower = extra.to_lowercase();
+        let mc_disabled = extra_lower.contains("minecraft_detect") && extra_lower.contains("disabled");
+        let mc_explicit = extra_lower.contains("minecraft_detect") && extra_lower.contains("enabled");
+        let mc_auto_detect = tunnel_type == "tcp" && !mc_disabled && (mc_explicit || local_port == 25565);
+        let locks = row.get("locks");
+        let lock_edit = locks
+            .and_then(|l| l.get("edit"))
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false);
+        let lock_delete = locks
+            .and_then(|l| l.get("delete"))
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false);
+
         list.push(SakuraTunnel {
             id,
             name: row
@@ -960,14 +1025,11 @@ fn parse_tunnels(v: &Value, node_lookup: &HashMap<i64, (String, String)>) -> Vec
                 .and_then(|x| x.as_str())
                 .unwrap_or("127.0.0.1")
                 .to_string(),
-            local_port: row
-                .get("local_port")
-                .and_then(|x| x.as_u64())
-                .unwrap_or(25565) as u16,
+            local_port,
             remote,
             remote_address,
             online: row.get("online").and_then(|x| x.as_bool()).unwrap_or(false),
-            status: row.get("status").and_then(|x| x.as_i64()).unwrap_or(0),
+            status: json_i64(row.get("status")).unwrap_or(0),
             status_reason: row
                 .get("status_reason")
                 .and_then(|x| x.as_str())
@@ -978,6 +1040,10 @@ fn parse_tunnels(v: &Value, node_lookup: &HashMap<i64, (String, String)>) -> Vec
                 .and_then(|x| x.as_str())
                 .unwrap_or("")
                 .to_string(),
+            extra,
+            mc_auto_detect,
+            lock_edit,
+            lock_delete,
         });
     }
     // Put TCP tunnels first (usable for Minecraft Java Edition), then newest ID first
@@ -1043,10 +1109,19 @@ pub fn parse_frpc_error(line: &str) -> Option<String> {
     {
         return Some("该隧道已在其他设备或进程中在线，请先关闭旧进程或换一条隧道".into());
     }
-    if lower.contains("invalid token") || line.contains("访问密钥") && line.contains("无效") {
+    if lower.contains("invalid token")
+        || line.contains("访问密钥输入有误")
+        || (line.contains("访问密钥") && line.contains("无效"))
+    {
         return Some("SakuraFrp 访问密钥无效，请重新绑定".into());
     }
-    if line.contains("流量不足") || lower.contains("traffic") && lower.contains("limit") {
+    if line.contains("实名认证") || line.contains("未实名") {
+        return Some(format!("需要完成实名认证：{line}"));
+    }
+    if line.contains("隧道不存在") || line.contains("没有找到隧道") {
+        return Some("隧道不存在或已被删除，请刷新隧道列表".into());
+    }
+    if line.contains("流量不足") || (lower.contains("traffic") && lower.contains("limit")) {
         return Some("SakuraFrp 账户剩余流量不足，请前往面板签到或补充流量".into());
     }
     if lower.contains("login to server failed") || line.contains("登录服务器失败") {
@@ -1064,7 +1139,7 @@ fn last_error_from_logs(logs: &[String]) -> Option<String> {
             return Some(err);
         }
     }
-    logs.last().cloned()
+    logs.iter().rev().find(|l| !l.trim().is_empty()).cloned()
 }
 
 #[cfg(test)]
@@ -1168,6 +1243,49 @@ mod tests {
     fn detects_conflict_and_token_errors() {
         assert!(parse_frpc_error("[E] start error: proxy name [x] is already in use").is_some());
         assert!(parse_frpc_error("当前隧道已在线, 请勿重复开启").is_some());
+        assert!(parse_frpc_error("访问密钥输入有误, 请尝试直接复制").is_some());
         assert!(parse_frpc_error("[I] login to server success").is_none());
+    }
+
+    #[test]
+    fn parses_string_numbers_and_mc_auto_detect() {
+        let user_json = json!({
+            "id": "10",
+            "name": "DemoUser",
+            "speed": "10 Mbps",
+            "tunnels": "5",
+            "realname": "1",
+            "group": { "name": "普通用户", "level": "0", "expires": 0 },
+            "traffic": ["1024", "10737418240"]
+        });
+        let u = parse_user_info(&user_json).unwrap();
+        assert_eq!(u.id, 10);
+        assert_eq!(u.tunnels_limit, 5);
+        assert_eq!(u.realname, 1);
+        assert_eq!(u.group_level, 0);
+        assert_eq!(u.traffic_remain, 10737418240);
+
+        let tunnels_json = json!([
+            {
+                "id": "2001",
+                "name": "auto-mc",
+                "type": "tcp",
+                "node": "10",
+                "online": false,
+                "status": "0",
+                "status_reason": "",
+                "note": "",
+                "extra": "minecraft_detect = enabled",
+                "remote": "40001",
+                "local_ip": "127.0.0.1",
+                "local_port": "51234",
+                "locks": { "edit": true, "delete": true, "migrate": false }
+            }
+        ]);
+        let list = parse_tunnels(&tunnels_json, &HashMap::new());
+        assert_eq!(list.len(), 1);
+        assert!(list[0].mc_auto_detect);
+        assert!(list[0].lock_edit);
+        assert!(list[0].lock_delete);
     }
 }

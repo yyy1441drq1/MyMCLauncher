@@ -335,6 +335,7 @@ export interface SakuraUser {
   id: number
   name: string
   groupName: string
+  groupLevel: number
   speed: string
   tunnelsLimit: number
   realname: number
@@ -370,6 +371,10 @@ export interface SakuraTunnel {
   status: number
   statusReason: string
   note: string
+  extra: string
+  mcAutoDetect: boolean
+  lockEdit: boolean
+  lockDelete: boolean
 }
 export interface SakuraState {
   installed: boolean

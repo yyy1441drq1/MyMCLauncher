@@ -1196,9 +1196,15 @@ function pickDefaultSakuraSelections(sk: SakuraState | null) {
   } else if (!tcpTunnels.some((t) => t.id === ui.sakuraSelectedTunnel)) {
     ui.sakuraSelectedTunnel = tcpTunnels[0]?.id || 0
   }
-  const creatable = (sk.nodes || []).filter((n) => n.allowCreate && !n.offline)
-  if (!creatable.some((n) => n.id === ui.sakuraNewNodeId)) {
-    ui.sakuraNewNodeId = creatable[0]?.id || sk.nodes?.[0]?.id || 0
+  const userLevel = sk.user?.groupLevel ?? 0
+  const unverified = sk.user ? sk.user.realname === 0 : false
+  const eligible = (sk.nodes || []).filter(
+    (n) => n.allowCreate && !n.offline && n.vip <= userLevel && (!unverified || !n.mainland),
+  )
+  const fallback = (sk.nodes || []).filter((n) => n.allowCreate && !n.offline && n.vip <= userLevel)
+  const pool = eligible.length ? eligible : fallback.length ? fallback : sk.nodes || []
+  if (!pool.some((n) => n.id === ui.sakuraNewNodeId)) {
+    ui.sakuraNewNodeId = pool[0]?.id || 0
   }
 }
 
@@ -2885,8 +2891,13 @@ const actions: Record<string, Action> = {
   'sakura-start': async ({ id }) => {
     const tunnelId = Number(id) || ui.sakuraSelectedTunnel
     if (!tunnelId) throw Error('请先选择或创建一条 TCP 隧道')
-    const parsedPort = Number(ui.sakuraLocalPort)
-    const localPort = Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : undefined
+    const pickedTunnel = ui.sakura?.tunnels.find((t) => t.id === tunnelId)
+    const rawPort = ui.sakuraLocalPort.trim()
+    const parsedPort = Number(rawPort)
+    const localPort =
+      rawPort && Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 && !pickedTunnel?.lockEdit
+        ? parsedPort
+        : undefined
     ui.mpTab = 'host'
     ui.sakuraBusy = true
     render()
@@ -2895,7 +2906,11 @@ const actions: Record<string, Action> = {
       ui.sakura = next
       pickDefaultSakuraSelections(next)
       syncSakuraPolling()
-      notify('樱花穿透已启动，正在连接节点…')
+      if (next.state === 'error' && next.error) {
+        notify(next.error)
+      } else {
+        notify(next.state === 'running' ? '樱花穿透已就绪，可复制地址给好友' : '樱花穿透已启动，正在连接节点…')
+      }
     } finally {
       ui.sakuraBusy = false
       if (ui.route === 'settings-multiplayer') render()
