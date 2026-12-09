@@ -193,6 +193,7 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
   4. 新增动效是否只用 `--ease-out` / `--spring`、只动画合成属性，且在 `prefers-reduced-motion: reduce` 下正确降级？
   5. 动态数字是否启用 `tabular-nums`，长文本是否做了省略号截断？
   6. 是否已运行 `npm run build:ui`（`vue-tsc --noEmit && vite build`）且零报错？
+  7. **实机视觉复检（强制）**：每次 UI 改动后，必须亲自查看实际渲染效果（默认态、悬停态、点击选中态、浅深色切换），核对无意外描边/焦点黑框/错位后再交付，严禁只凭脑补写完直接交差。
 - **构建与预览**：
   - Rust 修改后运行 `cargo test --lib` 并预编译调试版（若用户开着 `Pizza.exe` 占用文件，**绝不强杀用户窗口**，提示用户关闭后双击桌面 `PIZZA-预览版` 即可）。
 - **数据目录与产物**：

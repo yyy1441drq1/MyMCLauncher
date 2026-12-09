@@ -7745,12 +7745,13 @@ pre {
   gap: 8px;
   padding: 4px;
   border-radius: var(--radius-sub);
-  border: 1px solid var(--divider);
+  border: 0;
   background: var(--surface);
-  transition: border-color 140ms ease;
+  transition: background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
 }
 .se-color-bar:focus-within {
-  border-color: var(--neutral-focus);
+  background: var(--input-focus-bg);
+  box-shadow: var(--focus-lift);
 }
 .se-color-chip {
   position: relative;
