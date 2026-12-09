@@ -337,10 +337,12 @@ button.back-button {
 }
 .header-download-pill button { border-radius: var(--radius-pill); border: 0; }
 .header-task-count {
-  border-radius: var(--radius-tag);
+  border-radius: var(--radius-badge);
+  border: 0;
   background: var(--accent-wash);
   color: var(--accent-text);
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .account-button {
   border: 1px solid var(--line);
@@ -748,14 +750,17 @@ button.back-button {
 .pz-tag {
   display: inline-flex;
   align-items: center;
-  padding: 2px 7px;
+  height: 20px;
+  padding: 0 7px;
   border-radius: var(--radius-tag);
-  border: 1px solid var(--line);
+  border: 0;
   background: var(--surface);
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   white-space: nowrap;
   max-width: 100%;
   overflow: hidden;
@@ -764,7 +769,7 @@ button.back-button {
 .pz-hero-tags .pz-tag:first-child {
   background: var(--sel-bg);
   color: var(--sel-ink);
-  border-color: var(--sel-border);
+  border: 0;
   font-weight: 800;
 }
 .pz-hero-card .hero-actions {
@@ -1002,11 +1007,18 @@ button.home-modpack:hover {
   filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.35));
 }
 .home-modpack-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
   border-radius: var(--radius-tag);
   font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   background: var(--sel-bg);
   color: var(--sel-ink);
-  border: 1px solid var(--sel-border);
+  border: 0;
   font-weight: 800;
 }
 
@@ -1196,20 +1208,21 @@ button.account-bar-plus:hover {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 7px;
-  border-radius: var(--radius-xs);
+  height: 21px;
+  padding: 0 7px;
+  border-radius: var(--radius-badge);
   background: var(--sel-bg);
   color: var(--sel-ink);
-  border: 1px solid var(--sel-border);
+  border: 0;
   font-size: 11px;
-  font-weight: 800;
-  line-height: 1.35;
+  font-weight: 700;
+  line-height: 1;
   flex: none;
 }
 .account-type-pill.is-offline {
   background: var(--surface);
   color: var(--ink);
-  border-color: transparent;
+  border: 0;
 }
 .account-type-pill::before {
   content: "";
@@ -1357,14 +1370,15 @@ button.account-dock-add:hover {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 7px;
-  border-radius: var(--radius-tag);
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-badge);
   background: var(--sel-bg);
   color: var(--sel-ink);
-  border: 1px solid var(--sel-border);
+  border: 0;
   font-size: 10.5px;
-  font-weight: 800;
-  line-height: 1.4;
+  font-weight: 700;
+  line-height: 1;
   letter-spacing: 0.02em;
   flex: none;
 }
@@ -1736,11 +1750,13 @@ button.home-side-footer-link:enabled:hover svg {
   padding: 0 7px;
   border-radius: var(--radius-tag);
   background: var(--surface);
-  border: 1px solid var(--divider);
+  border: 0;
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 .mp-status-right strong {
   color: var(--ink);
@@ -1894,14 +1910,17 @@ button.mp-seg-tab::after { display: none; }
   line-height: 1.5;
 }
 .mp-kbd {
-  display: inline-block;
-  padding: 1px 6px;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
   border-radius: var(--radius-badge);
   background: var(--card);
-  border: 1px solid var(--line);
+  border: 0;
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 700;
+  line-height: 1;
   color: var(--ink);
 }
 .mp-code-row {
@@ -1924,12 +1943,13 @@ button.mp-seg-tab::after { display: none; }
   display: inline-flex;
   align-items: center;
   height: 22px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: var(--radius-badge);
   background: var(--card);
-  border: 1px solid var(--divider);
-  font-size: 12px;
-  font-weight: 650;
+  border: 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1;
   color: var(--ink);
 }
 
@@ -2118,15 +2138,17 @@ button.mp-paste-btn:enabled:hover {
   flex: none;
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px;
+  height: 20px;
+  padding: 0 6px;
   border-radius: var(--radius-tag);
-  border: 1px solid var(--sel-border);
+  border: 0;
   background: var(--sel-bg);
   color: var(--sel-ink);
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 800;
-  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   letter-spacing: 0.01em;
 }
 .home-server-row {
@@ -3429,18 +3451,20 @@ progress.task-meter::-webkit-progress-value,
   flex: none;
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px;
-  border-radius: var(--radius-tag);
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--radius-badge);
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 700;
-  line-height: 1.4;
+  line-height: 1;
   letter-spacing: 0.01em;
 }
 .version-badge.is-latest {
   background: var(--sel-bg);
   color: var(--sel-ink);
-  border: 1px solid var(--sel-border);
+  border: 0;
 }
 .version-badge.is-preview {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
@@ -3448,14 +3472,14 @@ progress.task-meter::-webkit-progress-value,
   border: 0;
 }
 .version-badge.is-release {
-  background: var(--control);
+  background: var(--surface);
   color: var(--muted);
   border: 0;
 }
 .version-badge.is-snapshot {
   background: color-mix(in srgb, #f59e0b 14%, transparent);
   color: #d97706;
-  border: 1px solid color-mix(in srgb, #f59e0b 38%, transparent);
+  border: 0;
 }
 :root[data-theme="dark"] .version-badge.is-snapshot {
   color: #fbbf24;
@@ -3463,7 +3487,7 @@ progress.task-meter::-webkit-progress-value,
 .version-badge.is-old {
   background: color-mix(in srgb, var(--dim) 14%, transparent);
   color: var(--muted);
-  border: 1px solid var(--divider);
+  border: 0;
 }
 .retro-block-svg {
   width: 100%;
@@ -3521,7 +3545,7 @@ progress.task-meter::-webkit-progress-value,
 .version-picker .download-row[aria-pressed="true"] .version-badge.is-latest {
   background: var(--sel-badge-bg);
   color: var(--sel-badge-ink);
-  border: 1px solid var(--sel-badge-border);
+  border: 0;
 }
 .version-picker .download-row[aria-pressed="true"] .version-badge.is-preview,
 .version-picker .download-row[aria-pressed="true"] .version-badge.is-release,
@@ -3529,7 +3553,7 @@ progress.task-meter::-webkit-progress-value,
 .version-picker .download-row[aria-pressed="true"] .version-badge.is-old {
   background: var(--sel-chip-bg);
   color: var(--sel-ink);
-  border-color: var(--sel-chip-border);
+  border: 0;
 }
 .version-picker .download-title,
 .game-meta {
@@ -3615,33 +3639,30 @@ button.mp-chip {
   height: 30px;
   padding: 0 11px;
   border-radius: var(--radius-sm);
-  border: 1px solid transparent;
+  border: 0;
   background: var(--surface);
   color: var(--muted);
   font-size: 12.5px;
   font-weight: 650;
   line-height: 1;
   white-space: nowrap;
-  transition: color 130ms ease, border-color 130ms ease, background-color 130ms ease, box-shadow 150ms ease;
+  transition: color 130ms ease, background-color 130ms ease, box-shadow 150ms ease;
 }
 button.mp-chip::after {
   display: none;
 }
 button.mp-chip:hover {
   color: var(--ink);
-  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
-  background: color-mix(in srgb, var(--accent) 2.5%, var(--control));
+  background: var(--hover);
 }
 :root:not([data-theme="dark"]) button.mp-chip:not([aria-pressed="true"]):hover {
   color: var(--ink);
   background: color-mix(in srgb, var(--ink) 7%, var(--surface));
-  border-color: transparent;
 }
 button.mp-chip[aria-pressed="true"] {
   background: var(--sel-bg);
-  border-color: var(--sel-border);
   color: var(--sel-ink);
-  font-weight: 650;
+  font-weight: 700;
   box-shadow: var(--sel-glow);
 }
 button.mp-chip[aria-pressed="true"]:hover {
@@ -4085,7 +4106,7 @@ button.cd-install-loader-btn.primary:enabled:active {
   display: inline-flex;
   align-items: center;
   height: 19px;
-  padding: 0 6px;
+  padding: 0 7px;
   border-radius: var(--radius-badge);
   border: 0;
   font-size: 10.5px;
@@ -4099,9 +4120,9 @@ button.cd-install-loader-btn.primary:enabled:active {
   align-items: center;
   gap: 4px;
   height: 19px;
-  padding: 0 6px;
+  padding: 0 7px;
   border-radius: var(--radius-badge);
-  border: 1px solid var(--divider);
+  border: 0;
   font-size: 10.5px;
   font-weight: 700;
   line-height: 1;
@@ -4130,7 +4151,7 @@ button.cd-install-loader-btn.primary:enabled:active {
 }
 .cd-dep-status.is-missing {
   background: var(--surface);
-  border-color: var(--divider);
+  border: 0;
   color: var(--muted);
 }
 .cd-dep-status-ver {
@@ -4302,13 +4323,13 @@ button.cd-install-loader-btn.primary:enabled:active {
   display: inline-flex;
   align-items: center;
   height: 19px;
-  padding: 0 6px;
+  padding: 0 7px;
   border-radius: var(--radius-badge);
   font-size: 10.5px;
   font-weight: 700;
   line-height: 1;
   background: var(--surface);
-  border: 1px solid var(--divider);
+  border: 0;
   color: var(--muted);
 }
 .cd-type-badge.is-release {
@@ -4441,10 +4462,11 @@ button.cd-dl-btn.primary:enabled:active {
   height: 19px;
   max-width: none;
   padding: 0 6px;
-  border-radius: var(--radius-badge);
-  border: 1px solid var(--divider);
-  background: var(--control);
-  color: var(--ink-soft, var(--ink));
+  border-radius: var(--radius-tag);
+  border: 0;
+  background: var(--surface);
+  color: var(--muted);
+  font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
@@ -4522,7 +4544,7 @@ button.cd-dl-btn.primary:enabled:active {
 .instance-row:has(> .instance-select[aria-pressed="true"]) .pill.active.instance-current {
   background: var(--sel-badge-bg);
   color: var(--sel-badge-ink);
-  border: 1px solid var(--sel-badge-border);
+  border: 0;
 }
 .instance-row:has(> .instance-select[aria-pressed="true"]) .instance-row-actions button {
   background: var(--sel-chip-bg);
@@ -4776,28 +4798,39 @@ button.cd-dl-btn.primary:enabled:active {
 
 /* Settings Toolbox Tiles & Pills */
 .pill {
+  height: 20px;
+  min-height: 20px;
+  padding: 0 7px;
+  border: 0;
   border-radius: var(--radius-tag);
+  background: var(--surface);
+  color: var(--muted);
   font-family: var(--font-mono);
-  font-weight: 700;
+  font-weight: 600;
   font-size: 11px;
+  line-height: 1;
 }
 .pill.active {
   background: var(--accent-wash);
   color: var(--accent-text);
   border: 0;
+  border-radius: var(--radius-badge);
+  font-weight: 700;
 }
 .pill.active.instance-current {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   background: var(--cta-bg);
   color: var(--cta-ink);
   border: 0;
-  border-radius: var(--radius-xs);
-  min-height: 28px;
-  padding: 0 10px;
-  font-size: 12px;
+  border-radius: var(--radius-badge);
+  height: 22px;
+  min-height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
   font-weight: 700;
+  line-height: 1;
 }
 .pill.active.instance-current::before {
   content: "";
@@ -5407,24 +5440,26 @@ dialog.install-dir-dialog {
 .idf-chip {
   display: inline-flex;
   align-items: center;
-  min-height: 22px;
-  padding: 1px 9px;
-  border-radius: var(--radius-pill);
-  font-size: 11.5px;
-  font-weight: 650;
+  height: 21px;
+  min-height: 21px;
+  padding: 0 7px;
+  border-radius: var(--radius-badge);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
   white-space: nowrap;
   background: var(--surface);
-  border: 1px solid var(--divider);
+  border: 0;
   color: var(--muted);
 }
 .idf-card.is-active .idf-chip {
   background: var(--accent-wash);
-  border-color: transparent;
+  border: 0;
   color: var(--accent-text);
 }
 .idf-chip.is-error {
   background: color-mix(in srgb, var(--error) 10%, transparent);
-  border-color: transparent;
+  border: 0;
   color: var(--error);
 }
 .idf-check {
@@ -5583,14 +5618,18 @@ dialog.project-dialog form.stack {
 }
 .pd-source-tag {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-tag);
+  background: var(--surface);
+  border: 0;
+  color: var(--muted);
   font-family: var(--font-mono);
   font-size: 10.5px;
-  font-weight: 700;
-  padding: 2px 7px;
-  border-radius: var(--radius-badge);
-  background: var(--control);
-  border: 1px solid var(--divider);
-  color: var(--muted);
+  font-weight: 600;
+  line-height: 1;
 }
 .pd-desc {
   margin: 0;
@@ -5629,19 +5668,25 @@ dialog.project-dialog form.stack {
   flex: none;
 }
 .pd-env-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-tag);
+  background: var(--surface);
+  border: 0;
+  color: var(--muted);
   font-family: var(--font-mono);
   font-size: 10.5px;
-  font-weight: 700;
-  padding: 1px 6px;
-  border-radius: var(--radius-tag);
-  background: var(--control);
-  border: 1px solid var(--divider);
-  color: var(--muted);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 .pd-env-chip.is-version {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 44%, transparent);
-  color: var(--accent-text);
+  background: var(--sel-bg);
+  border: 0;
+  color: var(--sel-ink);
+  font-weight: 800;
 }
 .pd-count-chip {
   font-family: var(--font-mono);
@@ -6862,13 +6907,19 @@ button.header-update-pill[data-state="downloaded"] .header-upd-ver {
   color: var(--dim);
 }
 .header-upd-pop-badge {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 750;
-  padding: 2px 7px;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
   border-radius: var(--radius-badge);
   background: var(--accent-wash);
   color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   flex: none;
 }
 .header-upd-pop-badge.is-ready {
@@ -7457,10 +7508,14 @@ pre {
   pointer-events: none;
 }
 .se-badge {
-  padding: 4px 9px;
-  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-badge);
   font-size: 11px;
   font-weight: 700;
+  line-height: 1;
   background: rgba(255, 255, 255, 0.82);
   color: var(--ink);
   border: 0;
@@ -7474,7 +7529,7 @@ pre {
 .se-badge.is-accent {
   background: var(--cta-bg);
   color: var(--cta-ink);
-  border-color: var(--cta-bg);
+  border: 0;
   box-shadow: none;
 }
 .se-hud-bottom {
@@ -7482,8 +7537,8 @@ pre {
   left: 10px;
   bottom: 10px;
   z-index: 2;
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
+  padding: 4px 9px;
+  border-radius: var(--radius-badge);
   font-size: 11px;
   font-family: var(--font-mono);
   font-weight: 500;
@@ -8482,13 +8537,13 @@ pre {
   min-height: 0;
   padding: 6px 12px 6px 8px;
   border-radius: var(--radius-pill);
-  border: 1.5px solid var(--line);
+  border: 0;
   background: var(--surface);
   color: var(--ink);
   font-size: 12px;
   font-weight: 650;
   cursor: pointer;
-  transition: border-color 150ms ease, transform 150ms ease, background-color 150ms ease;
+  transition: transform 150ms ease, background-color 150ms ease;
 }
 .ob-accent-pill:hover {
   transform: translateY(-1px);
