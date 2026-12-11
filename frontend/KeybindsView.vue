@@ -622,35 +622,42 @@ onBeforeUnmount(() => {
   <div class="stack kb-page">
     <!-- Top Policy Card -->
     <section class="card kb-policy-card">
-      <div class="kb-head-row">
-        <div class="kb-head-copy">
-          <div class="kb-title-line">
-            <h2>全局统一键位</h2>
-            <span class="kb-badge is-accent">已改 {{ modifiedCount }} 项</span>
-            <span v-if="clearedCount" class="kb-badge is-warn">冲突已解绑 {{ clearedCount }} 项</span>
-            <span class="kb-badge">兼容 1.12.2 ~ 26.1+</span>
-          </div>
-          <p class="summary muted small">
-            增量覆盖：仅把你改过的键位同步到各实例的 <span class="mono">options.txt</span>，未改动项保持各实例原样。
-          </p>
+      <div class="kb-head-top">
+        <div class="kb-title-line">
+          <h2>全局统一键位</h2>
+          <span class="kb-badge is-accent">已改 {{ modifiedCount }} 项</span>
+          <span v-if="clearedCount" class="kb-badge is-warn">冲突已解绑 {{ clearedCount }} 项</span>
+          <span class="kb-badge">1.12.2 ~ 26.1+</span>
         </div>
         <div class="kb-head-actions">
-          <button type="button" class="secondary" @click="openImportDialog">
-            <PxIcon name="download" class="kb-btn-icon" />
-            <span>从实例导入 Mod 键位</span>
+          <button
+            type="button"
+            class="ghost kb-sm-btn"
+            :disabled="modifiedCount === 0 && clearedCount === 0"
+            @click="resetAll"
+          >
+            还原默认
           </button>
-          <button type="button" class="primary" :disabled="syncing" @click="syncAllNow">
+          <button type="button" class="secondary kb-act-btn" @click="openImportDialog">
+            <PxIcon name="download" class="kb-btn-icon" />
+            <span>导入 Mod 键位</span>
+          </button>
+          <button type="button" class="primary kb-act-btn" :disabled="syncing" @click="syncAllNow">
             <PxIcon name="refresh" class="kb-btn-icon" />
-            <span>{{ syncing ? '同步中...' : '立即同步到全部实例' }}</span>
+            <span>{{ syncing ? '同步中...' : '立即同步' }}</span>
           </button>
         </div>
       </div>
 
+      <p class="summary muted small kb-head-sub">
+        仅将修改过的键位增量写入各实例 <span class="mono">options.txt</span>，未改动项保持各实例原样。
+      </p>
+
       <div class="kb-policy-grid">
         <label class="kb-policy-cell">
           <div class="kb-policy-text">
-            <b>启动前自动同步键位</b>
-            <span class="muted small">启动前自动写入并清理冲突，游戏退出后自动复扫</span>
+            <b>启动前自动同步</b>
+            <span class="muted small">启动前写入并清理冲突，退出后自动复扫</span>
           </div>
           <input
             type="checkbox"
@@ -661,8 +668,8 @@ onBeforeUnmount(() => {
         </label>
         <label class="kb-policy-cell">
           <div class="kb-policy-text">
-            <b>自动解绑所有冲突按键</b>
-            <span class="muted small">保留全局设定，解绑同键同修饰符的原版及 Mod 键</span>
+            <b>自动解绑冲突按键</b>
+            <span class="muted small">保留全局设定，解绑同键冲突的原版及 Mod 键</span>
           </div>
           <input
             type="checkbox"
@@ -671,14 +678,6 @@ onBeforeUnmount(() => {
             @change="toggleSetting('autoUnbindConflicts', ($event.target as HTMLInputElement).checked)"
           />
         </label>
-        <button
-          type="button"
-          class="ghost kb-reset-all"
-          :disabled="modifiedCount === 0 && clearedCount === 0"
-          @click="resetAll"
-        >
-          还原全部默认
-        </button>
       </div>
     </section>
 
@@ -837,22 +836,20 @@ onBeforeUnmount(() => {
             {{ tab.label }}
           </button>
         </div>
-        <div class="kb-search-wrap">
-          <PxIcon name="search" class="kb-search-icon" />
+        <div class="search-box grow kb-search-box">
           <input
             v-model="search"
             type="search"
-            class="kb-search-input"
             placeholder="搜索功能名、键位 ID、Mod 或按键..."
+            aria-label="搜索键位"
           />
           <button
-            v-if="search"
             type="button"
-            class="kb-search-clear"
-            aria-label="清空搜索"
-            @click="search = ''"
+            class="search-box-btn ghost"
+            aria-label="搜索键位"
+            tabindex="-1"
           >
-            <PxIcon name="close" class="kb-mini-icon" />
+            <PxIcon name="search" />
           </button>
         </div>
       </div>

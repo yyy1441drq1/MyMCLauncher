@@ -143,8 +143,13 @@ select:enabled:not(:open):hover {
   box-shadow: none;
 }
 :is(input:not([type="checkbox"], [type="range"], [type="color"]), textarea):focus,
-select:open,
 select:focus-visible {
+  background-color: var(--input-focus-bg);
+  background-size: 3px 16px;
+  padding-inline-start: 16px;
+  box-shadow: var(--focus-lift);
+}
+select:open {
   background-color: var(--input-focus-bg);
   background-size: 3px 16px;
   padding-inline-start: 16px;
@@ -9463,10 +9468,6 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   height: 15px;
   flex: none;
 }
-.kb-page .kb-search-icon {
-  width: 14px;
-  height: 14px;
-}
 .kb-policy-card,
 .kb-map-card,
 .kb-list-card {
@@ -9474,35 +9475,40 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   flex-direction: column;
   gap: 12px;
 }
-.kb-head-row {
+.kb-head-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
 }
-.kb-head-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.kb-head-copy h2,
+.kb-head-top h2,
 .kb-map-head h2 {
   margin: 0;
   font-size: 15px;
   font-weight: 800;
 }
+.kb-head-sub {
+  margin: -4px 0 0;
+}
 .kb-head-actions {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex: none;
 }
 .kb-head-actions > button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
+}
+.kb-act-btn {
+  min-height: 34px;
+  height: 34px;
+  padding: 0 13px;
+  font-size: 12.5px;
 }
 .kb-title-line {
   display: flex;
@@ -9546,16 +9552,16 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
 
 .kb-policy-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
-  align-items: center;
+  align-items: stretch;
 }
 .kb-policy-cell {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 14px;
+  padding: 11px 14px;
   border-radius: var(--radius-sub);
   background: var(--surface);
   cursor: pointer;
@@ -9570,10 +9576,10 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   font-size: 13px;
   font-weight: 750;
 }
-.kb-reset-all {
-  min-height: 34px;
-  padding: 0 12px;
-  font-size: 12.5px;
+.kb-policy-text > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Inline undoable feedback bar */
@@ -9876,7 +9882,7 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   color: var(--sel-ink);
 }
 
-/* Filter Toolbar + Scheme C Search */
+/* Filter Toolbar + Canonical Unified Search Box */
 .kb-toolbar {
   display: flex;
   align-items: center;
@@ -9889,49 +9895,24 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   scrollbar-width: none;
   max-width: 100%;
 }
-.kb-search-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
+.kb-search-box {
   flex: 1 1 220px;
-  min-width: 180px;
+  min-width: 190px;
 }
-.kb-search-icon {
-  position: absolute;
-  left: 11px;
-  color: var(--dim);
-  pointer-events: none;
-  z-index: 1;
-}
-input.kb-search-input {
-  width: 100%;
+.kb-search-box > input[type="search"] {
   min-height: 34px;
   height: 34px;
-  padding: 0 32px 0 32px;
+  padding-inline-end: 36px;
   font-size: 13px;
 }
-input.kb-search-input:focus {
-  padding-left: 34px;
+.kb-search-box button.search-box-btn {
+  inline-size: 26px;
+  block-size: 26px;
+  inset-inline-end: 4px;
 }
-.kb-search-clear {
-  position: absolute;
-  right: 6px;
-  width: 22px;
-  height: 22px;
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-.kb-search-clear:hover {
-  background: var(--hover);
-  color: var(--ink);
+.kb-search-box button.search-box-btn .px-icon {
+  width: 15px;
+  height: 15px;
 }
 
 /* Keybind Rows */
