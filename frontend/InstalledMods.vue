@@ -65,8 +65,13 @@ const counts = computed(() => {
   const enabled = matched.value.filter((file) => file.enabled).length
   return { all: matched.value.length, enabled, disabled: matched.value.length - enabled }
 })
-const shown = computed(() => matched.value.filter((file) => filter.value === 'all' ||
-  file.enabled === (filter.value === 'enabled')).toSorted((left, right) => collator.compare(label(left), label(right))))
+const sortKey = (file: InstalledFile) =>
+  stripMcFormat(fileName(file).replace(/\.(?:jar|zip)$/i, '')) || fileName(file)
+const shown = computed(() =>
+  matched.value
+    .filter((file) => filter.value === 'all' || file.enabled === (filter.value === 'enabled'))
+    .toSorted((left, right) => collator.compare(sortKey(left), sortKey(right))),
+)
 const picked = computed(() => shown.value.filter((file) => checked.value.has(file.name)))
 const allPicked = computed(() => shown.value.length > 0 && picked.value.length === shown.value.length)
 

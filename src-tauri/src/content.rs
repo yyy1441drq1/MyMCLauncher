@@ -2311,6 +2311,73 @@ pub fn list_instance_files(game_dir: &Path, kind: &str) -> Result<Vec<InstanceFi
     Ok(out)
 }
 
+pub fn read_mod_jar_metadata_cached(
+    mods_dir: &Path,
+    files: &[InstanceFileItem],
+    data_root: &Path,
+) -> Vec<Value> {
+    let cache_dir = data_root.join("cache");
+    let _ = fs::create_dir_all(&cache_dir);
+    let cache_path = cache_dir.join("mod-meta-v1.json");
+    let mut cache: HashMap<String, Vec<Value>> = fs::read_to_string(&cache_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+
+    let dir_prefix = mods_dir
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    let mut dirty = false;
+    let mut out = Vec::with_capacity(files.len());
+
+    for f in files {
+        let base_name = f
+            .name
+            .strip_suffix(".disabled")
+            .or_else(|| f.name.strip_suffix(".DISABLED"))
+            .unwrap_or(&f.name);
+        let key = format!("{dir_prefix}|{base_name}|{}|{}", f.size, f.mtime_ms);
+        let mods = if let Some(hit) = cache.get(&key) {
+            hit.clone()
+        } else {
+            let parsed = read_mod_jar_metadata(&mods_dir.join(&f.name));
+            cache.insert(key, parsed.clone());
+            dirty = true;
+            parsed
+        };
+        out.push(json!({
+            "name": f.name,
+            "size": f.size,
+            "mtimeMs": f.mtime_ms,
+            "enabled": f.enabled,
+            "mods": mods,
+        }));
+    }
+
+    if dirty {
+        if cache.len() > 2500 {
+            // Keep cache bounded without losing current instance entries
+            let keep: std::collections::HashSet<String> = files
+                .iter()
+                .map(|f| {
+                    let base = f.name.strip_suffix(".disabled").unwrap_or(&f.name);
+                    format!("{dir_prefix}|{base}|{}|{}", f.size, f.mtime_ms)
+                })
+                .collect();
+            cache.retain(|k, _| keep.contains(k));
+        }
+        if let Ok(text) = serde_json::to_string(&cache) {
+            let tmp = cache_dir.join("mod-meta-v1.json.tmp");
+            if fs::write(&tmp, text).is_ok() {
+                let _ = fs::rename(&tmp, &cache_path);
+            }
+        }
+    }
+
+    out
+}
+
 pub fn read_mod_jar_metadata(jar_path: &Path) -> Vec<Value> {
     let Ok(file) = File::open(jar_path) else {
         return Vec::new();
@@ -2650,13 +2717,18 @@ pub fn read_archive_artwork(path: &Path, kind: &str) -> String {
         icon_candidates.push("pack.png".into());
         icon_candidates.push("icon.png".into());
         icon_candidates.push("logo.png".into());
-        // Depth-1 wrapped folder pack.png (e.g. "MyPack/pack.png")
+        // Depth-1 or Depth-2 wrapped folder pack.png (e.g. "MyPack/pack.png" or "other versions/Clean/pack.png")
+        let mut nested_packs: Vec<(usize, String)> = Vec::new();
         for exact in &all_names {
             let norm = normalize_zip_rel_path(exact).to_ascii_lowercase();
-            if norm.ends_with("/pack.png") && norm.matches('/').count() == 1 {
-                icon_candidates.push(exact.clone());
-                break;
+            let depth = norm.matches('/').count();
+            if norm.ends_with("/pack.png") && (depth == 1 || depth == 2) {
+                nested_packs.push((depth, exact.clone()));
             }
+        }
+        nested_packs.sort_by_key(|(d, _)| *d);
+        for (_, exact) in nested_packs {
+            icon_candidates.push(exact);
         }
         // Any small root-level image as last resort
         for exact in &all_names {
@@ -2703,10 +2775,16 @@ pub fn read_archive_artwork(path: &Path, kind: &str) -> String {
         icon_candidates.push("icon.png".into());
         icon_candidates.push("mod_logo.png".into());
         icon_candidates.push("pack.png".into());
-        // Root-level *_logo.png / *_icon.png (e.g. biomesoplenty_logo.png)
+        // Root-level *_logo.png / *_icon.png first, then any root-level image (e.g. waystones.png, imblocker.png)
         for exact in &all_names {
             let norm = normalize_zip_rel_path(exact).to_ascii_lowercase();
             if !norm.contains('/') && is_image_ext(&norm) && (norm.contains("logo") || norm.contains("icon")) {
+                icon_candidates.push(exact.clone());
+            }
+        }
+        for exact in &all_names {
+            let norm = normalize_zip_rel_path(exact).to_ascii_lowercase();
+            if !norm.contains('/') && is_image_ext(&norm) {
                 icon_candidates.push(exact.clone());
             }
         }
@@ -2751,11 +2829,97 @@ pub fn read_archive_artwork(path: &Path, kind: &str) -> String {
     String::new()
 }
 
-/// Optional online Modrinth SHA-1 fallback for Mods, Resource Packs & Shaders that ship no
-/// embedded icon inside their archive (e.g. BSL / Complementary shaders, StorageDrawers, etc.).
-/// Caches resolved data URLs (and negative misses) under `data_root/cache/file-icons/` by SHA-1.
+/// Exact CurseForge Murmur2 file fingerprint (seed 1, strips ASCII whitespace 9/10/13/32).
+pub fn curseforge_murmur2(data: &[u8]) -> u32 {
+    const M: u32 = 0x5bd1_e995;
+    const R: u32 = 24;
+    let norm_len = data
+        .iter()
+        .filter(|&&b| !matches!(b, 9 | 10 | 13 | 32))
+        .count() as u32;
+    let mut h: u32 = 1 ^ norm_len;
+    let mut cur: u32 = 0;
+    let mut shift: u32 = 0;
+    for &b in data {
+        if matches!(b, 9 | 10 | 13 | 32) {
+            continue;
+        }
+        cur |= (b as u32) << shift;
+        shift += 8;
+        if shift == 32 {
+            let mut k = cur.wrapping_mul(M);
+            k ^= k >> R;
+            k = k.wrapping_mul(M);
+            h = h.wrapping_mul(M);
+            h ^= k;
+            cur = 0;
+            shift = 0;
+        }
+    }
+    if shift > 0 {
+        h ^= cur;
+        h = h.wrapping_mul(M);
+    }
+    h ^= h >> 13;
+    h = h.wrapping_mul(M);
+    h ^= h >> 15;
+    h
+}
+
+fn remote_artwork_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent("PIZZA-Launcher/0.6 (+https://github.com/yyy1441drq1/MyMCLauncher)")
+            .connect_timeout(Duration::from_secs(4))
+            .timeout(Duration::from_secs(6))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
+
+fn remote_artwork_semaphore() -> &'static tokio::sync::Semaphore {
+    static SEM: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    SEM.get_or_init(|| tokio::sync::Semaphore::new(6))
+}
+
+fn extract_shader_search_query(filename: &str) -> Option<String> {
+    let lower = filename.to_ascii_lowercase();
+    let known: &[(&str, &str)] = &[
+        ("complementaryreimagined", "Complementary Shaders - Reimagined"),
+        ("complementaryunbound", "Complementary Shaders - Unbound"),
+        ("photon", "Photon Shader"),
+        ("bliss", "Bliss Shaders"),
+        ("bsl", "BSL Shaders"),
+        ("solas", "Solas Shader"),
+        ("makeup", "MakeUp - Ultra Fast"),
+        ("sildur", "Sildur's Vibrant Shaders"),
+        ("rethinking", "Rethinking Voxels"),
+        ("miniature", "Miniature Shader"),
+        ("kappa", "Kappa Shader"),
+        ("nostalgia", "Nostalgia Shader"),
+        ("insanity", "Insanity Shader"),
+        ("astralex", "AstraLex"),
+        ("chocapic", "Chocapic13"),
+        ("seus", "SEUS"),
+    ];
+    for (needle, query) in known {
+        if lower.contains(needle) {
+            return Some((*query).to_string());
+        }
+    }
+    None
+}
+
+/// Optional online icon fallback for Mods, Resource Packs & Shaders that ship no
+/// embedded icon inside their archive:
+///   1. Modrinth exact SHA-1 file hash lookup
+///   2. CurseForge exact Murmur2 file fingerprint lookup (via MCIM mirror)
+///   3. Known shaderpack title lookup on Modrinth (for repacked/modified shader ZIPs)
+/// Caches resolved image bytes (and negative misses) under `data_root/cache/file-icons/` by SHA-1.
 pub async fn resolve_remote_file_artwork(
     path: &Path,
+    kind: &str,
     data_root: &Path,
     prefer_mirror: bool,
 ) -> String {
@@ -2765,18 +2929,13 @@ pub async fn resolve_remote_file_artwork(
         return String::new();
     }
     let path_owned = path.to_path_buf();
-    let Ok(Ok(sha1_hex)) = tokio::task::spawn_blocking(move || -> Result<String, String> {
-        let mut f = File::open(&path_owned).map_err(|e| e.to_string())?;
+    let Ok(Ok((sha1_hex, cf_fp))) = tokio::task::spawn_blocking(move || -> Result<(String, u32), String> {
+        let bytes = fs::read(&path_owned).map_err(|e| e.to_string())?;
         let mut hasher = Sha1::new();
-        let mut buf = [0u8; 64 * 1024];
-        loop {
-            let n = f.read(&mut buf).map_err(|e| e.to_string())?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-        }
-        Ok(hex::encode(hasher.finalize()))
+        hasher.update(&bytes);
+        let sha1 = hex::encode(hasher.finalize());
+        let fp = curseforge_murmur2(&bytes);
+        Ok((sha1, fp))
     })
     .await
     else {
@@ -2786,14 +2945,13 @@ pub async fn resolve_remote_file_artwork(
     let cache_dir = data_root.join("cache").join("file-icons");
     let _ = fs::create_dir_all(&cache_dir);
     let cache_file = cache_dir.join(&sha1_hex);
-    let miss_file = cache_dir.join(format!("{sha1_hex}.miss"));
+    let miss_file = cache_dir.join(format!("{sha1_hex}.miss2"));
 
     if let Ok(bytes) = fs::read(&cache_file) {
         if let Some(url) = encode_image_bytes(&bytes) {
             return url;
         }
     }
-    // Honor negative cache for 24h so unknown local files never re-hit the network
     if let Ok(meta) = fs::metadata(&miss_file) {
         if let Ok(modified) = meta.modified() {
             if std::time::SystemTime::now()
@@ -2806,58 +2964,132 @@ pub async fn resolve_remote_file_artwork(
         }
     }
 
-    let Ok(client) = reqwest::Client::builder()
-        .user_agent("PIZZA-Launcher/0.6 (+https://github.com/yyy1441drq1/MyMCLauncher)")
-        .connect_timeout(Duration::from_secs(4))
-        .timeout(Duration::from_secs(6))
-        .build()
-    else {
+    let Ok(_permit) = remote_artwork_semaphore().acquire().await else {
         return String::new();
     };
+    let client = remote_artwork_client();
 
-    let bases: &[&str] = if prefer_mirror {
+    let mr_bases: &[&str] = if prefer_mirror {
         &["https://mod.mcimirror.top/modrinth/v2", "https://api.modrinth.com/v2"]
     } else {
         &["https://api.modrinth.com/v2", "https://mod.mcimirror.top/modrinth/v2"]
     };
 
-    let mut project_id = String::new();
-    let mut got_404 = false;
-    for base in bases {
+    let mut icon_url = String::new();
+    let mut definitive_miss = true;
+
+    // Tier 1: Modrinth exact SHA-1 lookup
+    let mut mr_project_id = String::new();
+    for base in mr_bases {
         let url = format!("{base}/version_file/{sha1_hex}?algorithm=sha1");
         match client.get(&url).send().await {
             Ok(resp) if resp.status().is_success() => {
                 if let Ok(v) = resp.json::<Value>().await {
                     if let Some(pid) = v.get("project_id").and_then(|x| x.as_str()) {
-                        project_id = pid.to_string();
+                        mr_project_id = pid.to_string();
                         break;
                     }
                 }
             }
             Ok(resp) if resp.status().as_u16() == 404 => {
-                got_404 = true;
                 break;
             }
-            _ => continue,
+            _ => {
+                definitive_miss = false;
+                continue;
+            }
+        }
+    }
+    if !mr_project_id.is_empty() {
+        for base in mr_bases {
+            let url = format!("{base}/project/{mr_project_id}");
+            if let Ok(resp) = client.get(&url).send().await {
+                if resp.status().is_success() {
+                    if let Ok(v) = resp.json::<Value>().await {
+                        if let Some(u) = v.get("icon_url").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                            icon_url = u.to_string();
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
 
-    if project_id.is_empty() {
-        if got_404 {
-            let _ = fs::write(&miss_file, b"");
-        }
-        return String::new();
-    }
-
-    let mut icon_url = String::new();
-    for base in bases {
-        let url = format!("{base}/project/{project_id}");
-        if let Ok(resp) = client.get(&url).send().await {
-            if resp.status().is_success() {
+    // Tier 2: CurseForge exact Murmur2 fingerprint lookup via MCIM mirror
+    if icon_url.is_empty() && cf_fp != 0 {
+        let fp_url = "https://mod.mcimirror.top/curseforge/v1/fingerprints";
+        match client
+            .post(fp_url)
+            .json(&json!({ "fingerprints": [cf_fp] }))
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => {
                 if let Ok(v) = resp.json::<Value>().await {
-                    if let Some(u) = v.get("icon_url").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
-                        icon_url = u.to_string();
-                        break;
+                    let mod_id = v
+                        .get("data")
+                        .and_then(|d| d.get("exactMatches"))
+                        .and_then(|arr| arr.as_array())
+                        .and_then(|a| a.first())
+                        .and_then(|m| m.get("id").and_then(|x| x.as_u64()));
+                    if let Some(mid) = mod_id {
+                        let mod_url = format!("https://mod.mcimirror.top/curseforge/v1/mods/{mid}");
+                        if let Ok(mresp) = client.get(&mod_url).send().await {
+                            if mresp.status().is_success() {
+                                if let Ok(mv) = mresp.json::<Value>().await {
+                                    let logo = mv
+                                        .get("data")
+                                        .and_then(|d| d.get("logo"))
+                                        .and_then(|l| l.get("thumbnailUrl").or_else(|| l.get("url")))
+                                        .and_then(|s| s.as_str())
+                                        .unwrap_or("");
+                                    if !logo.is_empty() {
+                                        icon_url = logo.to_string();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {
+                definitive_miss = false;
+            }
+        }
+    }
+
+    // Tier 3: Repacked/modified shaderpack name lookup on Modrinth
+    if icon_url.is_empty() && kind == "shader" {
+        if let Some(fname) = path.file_name().and_then(|n| n.to_str()) {
+            if let Some(query) = extract_shader_search_query(fname) {
+                for base in mr_bases {
+                    let url = format!("{base}/search");
+                    if let Ok(resp) = client
+                        .get(&url)
+                        .query(&[
+                            ("query", query.as_str()),
+                            ("facets", r#"[["project_type:shader"]]"#),
+                            ("limit", "1"),
+                        ])
+                        .send()
+                        .await
+                    {
+                        if resp.status().is_success() {
+                            if let Ok(v) = resp.json::<Value>().await {
+                                if let Some(u) = v
+                                    .get("hits")
+                                    .and_then(|h| h.as_array())
+                                    .and_then(|a| a.first())
+                                    .and_then(|hit| hit.get("icon_url"))
+                                    .and_then(|s| s.as_str())
+                                    .filter(|s| !s.is_empty())
+                                {
+                                    icon_url = u.to_string();
+                                    break;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2865,7 +3097,9 @@ pub async fn resolve_remote_file_artwork(
     }
 
     if icon_url.is_empty() {
-        let _ = fs::write(&miss_file, b"");
+        if definitive_miss {
+            let _ = fs::write(&miss_file, b"");
+        }
         return String::new();
     }
 
@@ -3477,6 +3711,33 @@ mod tests {
         fs::create_dir_all(&folder_rp).unwrap();
         fs::write(folder_rp.join("pack.png"), fake_png).unwrap();
         assert!(read_archive_artwork(&folder_rp, "resourcepack").starts_with("data:image/png;base64,"));
+
+        // 5. Root-level <modid>.png (e.g. waystones.png) and depth-2 resourcepack pack.png
+        let jar3 = tmp.join("waystones.jar");
+        {
+            let f = File::create(&jar3).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("waystones.png", opts).unwrap();
+            z.write_all(fake_png).unwrap();
+            z.finish().unwrap();
+        }
+        assert!(read_archive_artwork(&jar3, "mod").starts_with("data:image/png;base64,"));
+
+        let rp2 = tmp.join("hud.zip");
+        {
+            let f = File::create(&rp2).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("other versions/Clean version/pack.png", opts).unwrap();
+            z.write_all(fake_png).unwrap();
+            z.finish().unwrap();
+        }
+        assert!(read_archive_artwork(&rp2, "resourcepack").starts_with("data:image/png;base64,"));
+
+        // 6. CurseForge Murmur2 ignores ASCII whitespace bytes (9, 10, 13, 32)
+        assert_eq!(curseforge_murmur2(b"hello world"), curseforge_murmur2(b"he\tllo\r\nwo rld"));
+        assert_ne!(curseforge_murmur2(b"hello"), 0);
 
         let _ = fs::remove_dir_all(&tmp);
     }

@@ -241,7 +241,7 @@ function artworkKey(target: HTMLElement) {
 function rememberArtwork(key: string, entry: ArtworkEntry) {
   artworkCache.delete(key)
   artworkCache.set(key, entry)
-  if (artworkCache.size > 160) artworkCache.delete(artworkCache.keys().next().value!)
+  if (artworkCache.size > 800) artworkCache.delete(artworkCache.keys().next().value!)
 }
 
 function showArtwork(target: HTMLElement, image?: HTMLImageElement) {
@@ -281,12 +281,19 @@ async function loadArtwork(target: HTMLElement) {
       .catch(() => {})
       .finally(() => {
         loading.pending = null
-        if (!loading.image) loading.retryAt = Date.now() + 30000
+        if (!loading.image) loading.retryAt = Date.now() + 5000
       })
   }
   rememberArtwork(key, entry)
   if (entry.pending) await entry.pending
-  if (artworkKey(target) === key) showArtwork(target, entry.image)
+  if (!entry.image) return
+  if (target.isConnected && artworkKey(target) === key) {
+    showArtwork(target, entry.image)
+  } else {
+    for (const el of page.querySelectorAll<HTMLElement>(artworkTargets)) {
+      if (artworkKey(el) === key) showArtwork(el, entry.image)
+    }
+  }
 }
 
 function watchArtwork(scope: HTMLElement) {

@@ -2994,26 +2994,15 @@ async fn launcher_call(
         }
         "modMetadata" => {
             let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
-            let game_dir = {
+            let (game_dir, data_root) = {
                 let g = state_arc.lock().map_err(|_| "状态锁异常")?;
                 let inst = g.find_instance(id).ok_or("找不到指定实例")?;
-                PathBuf::from(inst.directory)
+                (PathBuf::from(inst.directory), g.data_root.clone())
             };
             let out = tokio::task::spawn_blocking(move || -> Result<Vec<Value>, String> {
                 let list = content::list_instance_files(&game_dir, "mod")?;
                 let mods_dir = game_dir.join("mods");
-                Ok(list
-                    .into_iter()
-                    .map(|f| {
-                        let mods = content::read_mod_jar_metadata(&mods_dir.join(&f.name));
-                        json!({
-                            "name": f.name,
-                            "size": f.size,
-                            "mtimeMs": f.mtime_ms,
-                            "mods": mods,
-                        })
-                    })
-                    .collect())
+                Ok(content::read_mod_jar_metadata_cached(&mods_dir, &list, &data_root))
             })
             .await
             .map_err(|e| format!("解析模组元数据异常：{e}"))??;
@@ -3050,7 +3039,7 @@ async fn launcher_call(
             .await
             .unwrap_or_default();
             if art.is_empty() && matches!(kind.as_str(), "mod" | "resourcepack" | "shader") {
-                art = content::resolve_remote_file_artwork(&target_path, &data_root, prefer_mirror).await;
+                art = content::resolve_remote_file_artwork(&target_path, &kind, &data_root, prefer_mirror).await;
             }
             Ok(Value::String(art))
         }
