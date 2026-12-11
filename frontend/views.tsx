@@ -92,7 +92,7 @@ const searchBox = (
     {input}
     <button
       type={submit ? 'submit' : 'button'}
-      class="primary search-box-btn"
+      class={submit ? 'primary search-box-btn' : 'ghost search-box-btn'}
       aria-label={label}
       title={label}
       tabindex={submit ? undefined : -1}
@@ -803,19 +803,21 @@ function viewInstanceContent(page: string, item: Instance) {
           </div>
         </div>
       ) : null}
-      <div class="row wrap" style="margin-bottom:12px">
+      <div class="instance-files-toolbar">
         {searchBox(
           <input
             type="search"
-            aria-label={'搜索已安装' + text(name)}
+            aria-label={'搜索已安装' + (type === 'mod' ? ' ' : '') + text(name)}
             data-field="fileQuery"
             value={text(ui.fileQuery)}
-            placeholder={'搜索已安装' + text(name)}
+            placeholder={'搜索已安装' + (type === 'mod' ? ' ' : '') + text(name)}
           />,
-          { grow: true, label: '搜索已安装' + text(name) },
+          { grow: true, label: '搜索已安装' + (type === 'mod' ? ' ' : '') + text(name) },
         )}
-        {folder('打开文件夹', type)}{' '}
-        {btn('添加' + name, 'add-files', { 'data-type': type, disabled: item.running }, 'primary')}
+        <div class="instance-files-actions">
+          {folder('打开文件夹', type)}
+          {btn('添加' + (type === 'mod' ? ' ' : '') + name, 'add-files', { 'data-type': type, disabled: item.running }, 'primary')}
+        </div>
       </div>
       <InstalledMods
         key={item.id + ':' + type}

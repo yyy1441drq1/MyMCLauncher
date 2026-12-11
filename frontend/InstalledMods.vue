@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { InstalledFile } from './launcher-types'
 import { bytes } from './tasks'
 import PixelLoader from './PixelLoader.vue'
@@ -28,12 +28,18 @@ type Filter = keyof typeof filters
 const filter = ref<Filter>('all')
 const checked = ref(new Set<string>())
 const root = ref<HTMLElement>()
+
+const stripMcFormat = (raw: string) => raw.replace(/§[0-9a-fk-or]/gi, '').replace(/\s{2,}/g, ' ').trim()
 const fileName = (file: InstalledFile) => file.name.replace(/\.disabled$/i, '')
 const label = (file: InstalledFile) => {
   if (resourceType.value === 'mod') {
-    return file.mods?.find((entry) => entry.title)?.title || file.name.replace(/\.jar(?:\.disabled)?$/i, '')
+    const metaTitle = file.mods?.find((entry) => entry.title || (entry as { name?: string }).name)
+    const raw = metaTitle?.title || (metaTitle as { name?: string } | undefined)?.name
+    if (raw && raw.trim()) return stripMcFormat(raw)
+    return stripMcFormat(file.name.replace(/\.jar(?:\.disabled)?$/i, ''))
   }
-  return file.name.replace(/\.(?:zip|jar)(?:\.disabled)?$/i, '').replace(/\.disabled$/i, '')
+  const stripped = stripMcFormat(file.name.replace(/\.(?:zip|jar)(?:\.disabled)?$/i, '').replace(/\.disabled$/i, ''))
+  return stripped || fileName(file)
 }
 const version = (file: InstalledFile) => (resourceType.value === 'mod' ? file.mods?.find((entry) => entry.version)?.version : undefined)
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
@@ -41,8 +47,17 @@ const matched = computed(() => {
   const words = props.query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   return props.files.filter((file) => {
     if (!words.length) return true
-    const haystack = [file.name, ...(file.mods || []).flatMap((mod) =>
-      [mod.title, mod.id, mod.version, mod.description])].join(' ').toLowerCase()
+    const haystack = [
+      file.name,
+      label(file),
+      ...(file.mods || []).flatMap((mod) => [
+        mod.title,
+        (mod as { name?: string }).name,
+        mod.id,
+        mod.version,
+        mod.description,
+      ]),
+    ].join(' ').toLowerCase()
     return words.every((word) => haystack.includes(word))
   })
 })
@@ -55,10 +70,16 @@ const shown = computed(() => matched.value.filter((file) => filter.value === 'al
 const picked = computed(() => shown.value.filter((file) => checked.value.has(file.name)))
 const allPicked = computed(() => shown.value.length > 0 && picked.value.length === shown.value.length)
 
-watch([() => props.query, filter, resourceType], () => { checked.value = new Set() })
-watch(shown, () => {
+function emitListChange() {
   root.value?.dispatchEvent(new Event('installed-mod-list-change', { bubbles: true }))
-}, { flush: 'post' })
+}
+
+onMounted(() => {
+  void nextTick(emitListChange)
+})
+watch([() => props.query, filter, resourceType], () => { checked.value = new Set() })
+watch(shown, emitListChange, { flush: 'post' })
+
 function toggleSelected(file: InstalledFile, enabled: boolean) {
   const { name } = file
   if (enabled) checked.value.add(name)
@@ -84,12 +105,14 @@ const batch = computed(() => JSON.stringify(picked.value.map(({ name }) => name)
       </button>
     </div>
     <div v-if="picked.length" class="mod-selection-bar">
-      <strong>已选 {{ picked.length }} 个</strong>
-      <button type="button" class="secondary" data-action="set-mod-state" :data-type="resourceType" :data-files="batch" data-enabled="true"
-        :disabled="locked || !picked.some((file) => !file.enabled)">启用</button>
-      <button type="button" class="secondary" data-action="set-mod-state" :data-type="resourceType" :data-files="batch" data-enabled="false"
-        :disabled="locked || !picked.some((file) => file.enabled)">禁用</button>
-      <button type="button" class="ghost danger" data-action="remove-mods" :data-type="resourceType" :data-files="batch" :disabled="locked">移除</button>
+      <span class="mod-selection-count">已选 {{ picked.length }} 项</span>
+      <div class="mod-selection-actions">
+        <button type="button" class="secondary" data-action="set-mod-state" :data-type="resourceType" :data-files="batch" data-enabled="true"
+          :disabled="locked || !picked.some((file) => !file.enabled)">启用</button>
+        <button type="button" class="secondary" data-action="set-mod-state" :data-type="resourceType" :data-files="batch" data-enabled="false"
+          :disabled="locked || !picked.some((file) => file.enabled)">禁用</button>
+        <button type="button" class="ghost danger" data-action="remove-mods" :data-type="resourceType" :data-files="batch" :disabled="locked">移除</button>
+      </div>
     </div>
     <div v-if="!shown.length" class="empty muted">
       <PixelLoader v-if="status === '正在读取文件…'" :label="'正在读取' + typeLabel" />
@@ -101,7 +124,7 @@ const batch = computed(() => JSON.stringify(picked.value.map(({ name }) => name)
           @change="toggleSelected(file, ($event.target as HTMLInputElement).checked)">
         <span class="library-art" aria-hidden="true" :data-art-id="instance" :data-art-type="resourceType"
           :data-art-name="file.name" :data-art-version="file.mtimeMs">
-          <PxIcon :name="fallbackIcon" width="20" height="20" />
+          <PxIcon :name="fallbackIcon" />
         </span>
         <div class="mod-library-text">
           <div class="mod-library-title">
@@ -109,11 +132,11 @@ const batch = computed(() => JSON.stringify(picked.value.map(({ name }) => name)
               {{ label(file) }}
             </button>
             <strong v-else class="mod-library-name is-static" :title="label(file)">{{ label(file) }}</strong>
-            <span v-if="version(file)" class="muted small" :title="version(file)">{{ version(file) }}</span>
+            <span v-if="version(file)" class="mod-ver-badge" :title="version(file)">{{ version(file) }}</span>
           </div>
           <p class="mod-library-meta small muted" :title="fileName(file)">
-            <span>{{ file.enabled ? '已启用' : '已禁用' }} · {{ bytes(file.size) }}</span>
-            <span v-if="fileName(file) !== label(file)" class="mod-library-file">{{ fileName(file) }}</span>
+            <span class="mod-status-text">{{ file.enabled ? '已启用' : '已禁用' }} · {{ bytes(file.size) }}</span>
+            <span v-if="fileName(file) !== label(file)" class="mod-library-file">· {{ fileName(file) }}</span>
           </p>
         </div>
         <div class="mod-library-controls">
@@ -129,13 +152,12 @@ const batch = computed(() => JSON.stringify(picked.value.map(({ name }) => name)
             :checked="file.enabled"
             :disabled="locked"
           >
-          <button type="button" class="ghost danger" data-action="delete-file" :data-type="resourceType" :data-file="file.name"
+          <button type="button" class="ghost mod-row-delete" data-action="delete-file" :data-type="resourceType" :data-file="file.name"
             :disabled="locked" title="移到回收站" :aria-label="'移除 ' + label(file)">
-            <PxIcon name="trash" width="18" height="18" />
+            <PxIcon name="trash" />
           </button>
         </div>
       </li>
     </ul>
   </section>
 </template>
-

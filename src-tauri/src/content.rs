@@ -1255,6 +1255,8 @@ fn detect_image_mime(bytes: &[u8]) -> &'static str {
         "image/webp"
     } else if bytes.len() >= 6 && (&bytes[..6] == b"GIF87a" || &bytes[..6] == b"GIF89a") {
         "image/gif"
+    } else if bytes.len() >= 2 && &bytes[..2] == b"BM" {
+        "image/bmp"
     } else {
         ""
     }
@@ -2338,6 +2340,7 @@ pub fn read_mod_jar_metadata(jar_path: &Path) -> Vec<Value> {
                 if !id.is_empty() || !name.is_empty() {
                     return vec![json!({
                         "id": id,
+                        "title": name,
                         "name": name,
                         "version": version,
                         "description": desc,
@@ -2380,6 +2383,7 @@ pub fn read_mod_jar_metadata(jar_path: &Path) -> Vec<Value> {
                         .unwrap_or_default();
                     return vec![json!({
                         "id": id,
+                        "title": name,
                         "name": name,
                         "version": ver,
                         "description": desc,
@@ -2462,7 +2466,13 @@ pub fn read_mod_jar_metadata(jar_path: &Path) -> Vec<Value> {
                         version.clear();
                     }
                 }
-                return vec![json!({ "id": id, "name": name, "version": version, "description": "" })];
+                return vec![json!({
+                    "id": id,
+                    "title": name,
+                    "name": name,
+                    "version": version,
+                    "description": ""
+                })];
             }
         }
     }
@@ -2483,7 +2493,13 @@ pub fn read_mod_jar_metadata(jar_path: &Path) -> Vec<Value> {
                             let name = m.get("name").and_then(|x| x.as_str()).unwrap_or(id);
                             let version = m.get("version").and_then(|x| x.as_str()).unwrap_or("");
                             let desc = m.get("description").and_then(|x| x.as_str()).unwrap_or("");
-                            Some(json!({ "id": id, "name": name, "version": version, "description": desc }))
+                            Some(json!({
+                                "id": id,
+                                "title": name,
+                                "name": name,
+                                "version": version,
+                                "description": desc
+                            }))
                         })
                         .collect();
                     if !out.is_empty() {
@@ -2521,9 +2537,22 @@ fn extract_toml_logo_files(toml_text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in toml_text.lines() {
         let trimmed = line.trim();
+        if trimmed.starts_with('#') {
+            continue;
+        }
         if let Some((k, v)) = trimmed.split_once('=') {
             if k.trim() == "logoFile" {
-                let val = v.trim().trim_matches('"').trim_matches('\'').trim();
+                // Strip inline `# comment` outside quotes
+                let mut raw = v.trim();
+                let val = if let Some(rest) = raw.strip_prefix('"') {
+                    rest.split('"').next().unwrap_or("")
+                } else if let Some(rest) = raw.strip_prefix('\'') {
+                    rest.split('\'').next().unwrap_or("")
+                } else {
+                    raw = raw.split('#').next().unwrap_or("").trim();
+                    raw.trim_matches('"').trim_matches('\'')
+                }
+                .trim();
                 if !val.is_empty() {
                     out.push(val.to_string());
                 }
@@ -2533,7 +2562,62 @@ fn extract_toml_logo_files(toml_text: &str) -> Vec<String> {
     out
 }
 
+fn normalize_zip_rel_path(raw: &str) -> String {
+    let replaced = raw.trim().replace('\\', "/");
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in replaced.split('/') {
+        let seg = seg.trim();
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            parts.pop();
+            continue;
+        }
+        parts.push(seg);
+    }
+    parts.join("/")
+}
+
+fn encode_image_bytes(bytes: &[u8]) -> Option<String> {
+    let mime = detect_image_mime(bytes);
+    if mime.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
+fn is_image_ext(lower_name: &str) -> bool {
+    lower_name.ends_with(".png")
+        || lower_name.ends_with(".jpg")
+        || lower_name.ends_with(".jpeg")
+        || lower_name.ends_with(".webp")
+        || lower_name.ends_with(".gif")
+}
+
 pub fn read_archive_artwork(path: &Path, kind: &str) -> String {
+    const MAX_ICON_BYTES: u64 = 4 * 1024 * 1024;
+
+    // Support unpacked directory resourcepacks / shaderpacks directly
+    if path.is_dir() {
+        for cand in ["pack.png", "icon.png", "logo.png", "Pack.png"] {
+            let p = path.join(cand);
+            if let Ok(meta) = fs::metadata(&p) {
+                if meta.is_file() && meta.len() > 0 && meta.len() <= MAX_ICON_BYTES {
+                    if let Ok(bytes) = fs::read(&p) {
+                        if let Some(url) = encode_image_bytes(&bytes) {
+                            return url;
+                        }
+                    }
+                }
+            }
+        }
+        return String::new();
+    }
+
     let Ok(file) = File::open(path) else {
         return String::new();
     };
@@ -2541,88 +2625,258 @@ pub fn read_archive_artwork(path: &Path, kind: &str) -> String {
         return String::new();
     };
 
+    // Build O(1) central-directory lowercase map without decompressing any entries
+    let mut name_map: HashMap<String, String> = HashMap::new();
+    let mut all_names: Vec<String> = Vec::new();
+    for raw_name in archive.file_names() {
+        let exact = raw_name.to_string();
+        let norm = normalize_zip_rel_path(&exact).to_ascii_lowercase();
+        if !norm.is_empty() {
+            name_map.entry(norm).or_insert_with(|| exact.clone());
+        }
+        all_names.push(exact);
+    }
+
+    let read_text_entry = |archive: &mut zip::ZipArchive<File>, map: &HashMap<String, String>, key: &str| -> Option<String> {
+        let exact = map.get(&key.to_ascii_lowercase())?;
+        let e = archive.by_name(exact).ok()?;
+        let mut s = String::new();
+        e.take(512 * 1024).read_to_string(&mut s).ok()?;
+        Some(s)
+    };
+
     let mut icon_candidates: Vec<String> = Vec::new();
     if kind == "resourcepack" || kind == "shader" {
         icon_candidates.push("pack.png".into());
-        for i in 0..archive.len() {
-            if let Ok(entry) = archive.by_index(i) {
-                let name = entry.name();
-                if name.to_lowercase().ends_with("/pack.png") && name.matches('/').count() == 1 {
-                    icon_candidates.push(name.to_string());
-                    break;
-                }
+        icon_candidates.push("icon.png".into());
+        icon_candidates.push("logo.png".into());
+        // Depth-1 wrapped folder pack.png (e.g. "MyPack/pack.png")
+        for exact in &all_names {
+            let norm = normalize_zip_rel_path(exact).to_ascii_lowercase();
+            if norm.ends_with("/pack.png") && norm.matches('/').count() == 1 {
+                icon_candidates.push(exact.clone());
+                break;
+            }
+        }
+        // Any small root-level image as last resort
+        for exact in &all_names {
+            let norm = normalize_zip_rel_path(exact).to_ascii_lowercase();
+            if !norm.contains('/') && is_image_ext(&norm) {
+                icon_candidates.push(exact.clone());
             }
         }
     } else if kind == "mod" {
-        if let Ok(mut e) = archive.by_name("fabric.mod.json") {
-            let mut s = String::new();
-            if e.read_to_string(&mut s).is_ok() {
-                if let Ok(v) = serde_json::from_str::<Value>(s.trim_start_matches('\u{FEFF}')) {
-                    icon_candidates.extend(extract_json_icon_paths(v.get("icon")));
-                }
+        if let Some(s) = read_text_entry(&mut archive, &name_map, "fabric.mod.json") {
+            if let Ok(v) = serde_json::from_str::<Value>(s.trim_start_matches('\u{FEFF}')) {
+                icon_candidates.extend(extract_json_icon_paths(v.get("icon")));
             }
         }
-        if let Ok(mut e) = archive.by_name("quilt.mod.json") {
-            let mut s = String::new();
-            if e.read_to_string(&mut s).is_ok() {
-                if let Ok(v) = serde_json::from_str::<Value>(s.trim_start_matches('\u{FEFF}')) {
-                    let qicon = v
-                        .get("quilt_loader")
-                        .and_then(|q| q.get("metadata"))
-                        .and_then(|m| m.get("icon"));
-                    icon_candidates.extend(extract_json_icon_paths(qicon));
-                }
+        if let Some(s) = read_text_entry(&mut archive, &name_map, "quilt.mod.json") {
+            if let Ok(v) = serde_json::from_str::<Value>(s.trim_start_matches('\u{FEFF}')) {
+                let qicon = v
+                    .get("quilt_loader")
+                    .and_then(|q| q.get("metadata"))
+                    .and_then(|m| m.get("icon"));
+                icon_candidates.extend(extract_json_icon_paths(qicon));
             }
         }
-        for toml_path in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
-            if let Ok(mut e) = archive.by_name(toml_path) {
-                let mut s = String::new();
-                if e.read_to_string(&mut s).is_ok() {
-                    icon_candidates.extend(extract_toml_logo_files(s.trim_start_matches('\u{FEFF}')));
-                }
+        for toml_path in ["meta-inf/neoforge.mods.toml", "meta-inf/mods.toml"] {
+            if let Some(s) = read_text_entry(&mut archive, &name_map, toml_path) {
+                icon_candidates.extend(extract_toml_logo_files(s.trim_start_matches('\u{FEFF}')));
             }
         }
-        if let Ok(mut e) = archive.by_name("mcmod.info") {
-            let mut s = String::new();
-            if e.read_to_string(&mut s).is_ok() {
-                if let Ok(v) = serde_json::from_str::<Value>(s.trim_start_matches('\u{FEFF}')) {
-                    let arr = v
-                        .as_array()
-                        .or_else(|| v.get("modList").and_then(|x| x.as_array()));
-                    if let Some(list) = arr {
-                        for m in list {
-                            icon_candidates.extend(extract_json_icon_paths(m.get("logoFile")));
-                        }
-                    } else {
-                        icon_candidates.extend(extract_json_icon_paths(v.get("logoFile")));
+        if let Some(s) = read_text_entry(&mut archive, &name_map, "mcmod.info") {
+            if let Ok(v) = serde_json::from_str::<Value>(s.trim_start_matches('\u{FEFF}')) {
+                let arr = v
+                    .as_array()
+                    .or_else(|| v.get("modList").and_then(|x| x.as_array()));
+                if let Some(list) = arr {
+                    for m in list {
+                        icon_candidates.extend(extract_json_icon_paths(m.get("logoFile")));
                     }
+                } else {
+                    icon_candidates.extend(extract_json_icon_paths(v.get("logoFile")));
                 }
             }
         }
         icon_candidates.push("logo.png".into());
         icon_candidates.push("icon.png".into());
         icon_candidates.push("mod_logo.png".into());
-    }
-
-    for raw_cand in icon_candidates {
-        let cand = raw_cand
-            .trim()
-            .trim_start_matches("./")
-            .trim_start_matches('/');
-        if cand.is_empty() {
-            continue;
+        icon_candidates.push("pack.png".into());
+        // Root-level *_logo.png / *_icon.png (e.g. biomesoplenty_logo.png)
+        for exact in &all_names {
+            let norm = normalize_zip_rel_path(exact).to_ascii_lowercase();
+            if !norm.contains('/') && is_image_ext(&norm) && (norm.contains("logo") || norm.contains("icon")) {
+                icon_candidates.push(exact.clone());
+            }
         }
-        if let Ok(e) = archive.by_name(cand) {
-            let mut buf = Vec::new();
-            if e.take(1024 * 1024).read_to_end(&mut buf).is_ok() {
-                let mime = detect_image_mime(&buf);
-                if !mime.is_empty() {
-                    return format!(
-                        "data:{mime};base64,{}",
-                        base64::engine::general_purpose::STANDARD.encode(&buf)
-                    );
+        // Mod asset root icon/logo (e.g. assets/<modid>/icon.png, assets/<modid>/idas_logo.png)
+        for exact in &all_names {
+            let norm = normalize_zip_rel_path(exact).to_ascii_lowercase();
+            if norm.starts_with("assets/") && norm.matches('/').count() == 2 && is_image_ext(&norm) {
+                let file_part = norm.rsplit('/').next().unwrap_or("");
+                if file_part == "icon.png"
+                    || file_part == "logo.png"
+                    || file_part.contains("logo")
+                    || file_part.contains("icon")
+                {
+                    icon_candidates.push(exact.clone());
                 }
             }
+        }
+    }
+
+    let mut tried = std::collections::HashSet::new();
+    for raw_cand in icon_candidates {
+        let norm = normalize_zip_rel_path(&raw_cand).to_ascii_lowercase();
+        if norm.is_empty() || !tried.insert(norm.clone()) {
+            continue;
+        }
+        let Some(exact) = name_map.get(&norm) else {
+            continue;
+        };
+        if let Ok(mut e) = archive.by_name(exact) {
+            // Never silently truncate a PNG mid-stream (produces corrupt base64 that fails decode)
+            if e.size() == 0 || e.size() > MAX_ICON_BYTES {
+                continue;
+            }
+            let mut buf = Vec::with_capacity(e.size().min(256 * 1024) as usize);
+            if e.read_to_end(&mut buf).is_ok() {
+                if let Some(url) = encode_image_bytes(&buf) {
+                    return url;
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+/// Optional online Modrinth SHA-1 fallback for Mods, Resource Packs & Shaders that ship no
+/// embedded icon inside their archive (e.g. BSL / Complementary shaders, StorageDrawers, etc.).
+/// Caches resolved data URLs (and negative misses) under `data_root/cache/file-icons/` by SHA-1.
+pub async fn resolve_remote_file_artwork(
+    path: &Path,
+    data_root: &Path,
+    prefer_mirror: bool,
+) -> String {
+    use sha1::{Digest, Sha1};
+
+    if !path.is_file() {
+        return String::new();
+    }
+    let path_owned = path.to_path_buf();
+    let Ok(Ok(sha1_hex)) = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        let mut f = File::open(&path_owned).map_err(|e| e.to_string())?;
+        let mut hasher = Sha1::new();
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        Ok(hex::encode(hasher.finalize()))
+    })
+    .await
+    else {
+        return String::new();
+    };
+
+    let cache_dir = data_root.join("cache").join("file-icons");
+    let _ = fs::create_dir_all(&cache_dir);
+    let cache_file = cache_dir.join(&sha1_hex);
+    let miss_file = cache_dir.join(format!("{sha1_hex}.miss"));
+
+    if let Ok(bytes) = fs::read(&cache_file) {
+        if let Some(url) = encode_image_bytes(&bytes) {
+            return url;
+        }
+    }
+    // Honor negative cache for 24h so unknown local files never re-hit the network
+    if let Ok(meta) = fs::metadata(&miss_file) {
+        if let Ok(modified) = meta.modified() {
+            if std::time::SystemTime::now()
+                .duration_since(modified)
+                .map(|d| d.as_secs() < 86_400)
+                .unwrap_or(false)
+            {
+                return String::new();
+            }
+        }
+    }
+
+    let Ok(client) = reqwest::Client::builder()
+        .user_agent("PIZZA-Launcher/0.6 (+https://github.com/yyy1441drq1/MyMCLauncher)")
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(6))
+        .build()
+    else {
+        return String::new();
+    };
+
+    let bases: &[&str] = if prefer_mirror {
+        &["https://mod.mcimirror.top/modrinth/v2", "https://api.modrinth.com/v2"]
+    } else {
+        &["https://api.modrinth.com/v2", "https://mod.mcimirror.top/modrinth/v2"]
+    };
+
+    let mut project_id = String::new();
+    let mut got_404 = false;
+    for base in bases {
+        let url = format!("{base}/version_file/{sha1_hex}?algorithm=sha1");
+        match client.get(&url).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                if let Ok(v) = resp.json::<Value>().await {
+                    if let Some(pid) = v.get("project_id").and_then(|x| x.as_str()) {
+                        project_id = pid.to_string();
+                        break;
+                    }
+                }
+            }
+            Ok(resp) if resp.status().as_u16() == 404 => {
+                got_404 = true;
+                break;
+            }
+            _ => continue,
+        }
+    }
+
+    if project_id.is_empty() {
+        if got_404 {
+            let _ = fs::write(&miss_file, b"");
+        }
+        return String::new();
+    }
+
+    let mut icon_url = String::new();
+    for base in bases {
+        let url = format!("{base}/project/{project_id}");
+        if let Ok(resp) = client.get(&url).send().await {
+            if resp.status().is_success() {
+                if let Ok(v) = resp.json::<Value>().await {
+                    if let Some(u) = v.get("icon_url").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                        icon_url = u.to_string();
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if icon_url.is_empty() {
+        let _ = fs::write(&miss_file, b"");
+        return String::new();
+    }
+
+    if let Ok(data_url) = project_icon_data_url(data_root, &icon_url, &[]).await {
+        if !data_url.is_empty() {
+            if let Some((_, b64)) = data_url.split_once(";base64,") {
+                if let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(b64) {
+                    let _ = fs::write(&cache_file, &raw);
+                }
+            }
+            return data_url;
         }
     }
     String::new()
@@ -3169,6 +3423,61 @@ mod tests {
         assert_eq!(meta.len(), 1);
         assert_eq!(meta[0]["id"], "sodium");
         assert_eq!(meta[0]["name"], "Sodium");
+        assert_eq!(meta[0]["title"], "Sodium");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn reads_relative_toml_logo_case_insensitive_pack_png_and_folder_art() {
+        let tmp = std::env::temp_dir().join(format!("pizza-art-edge-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let fake_png: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+
+        // 1. NeoForge JAR with ../assets/... logoFile and inline # comment
+        let jar1 = tmp.join("idas.jar");
+        {
+            let f = File::create(&jar1).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("META-INF/neoforge.mods.toml", opts).unwrap();
+            z.write_all(b"[[mods]]\nmodId=\"idas\"\nlogoFile=\"../assets/idas/idas_logo.png\" # optional\n")
+                .unwrap();
+            z.start_file("assets/idas/idas_logo.png", opts).unwrap();
+            z.write_all(fake_png).unwrap();
+            z.finish().unwrap();
+        }
+        assert!(read_archive_artwork(&jar1, "mod").starts_with("data:image/png;base64,"));
+
+        // 2. Datapack-style mod JAR with undeclared root pack.png
+        let jar2 = tmp.join("tidal.jar");
+        {
+            let f = File::create(&jar2).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("pack.png", opts).unwrap();
+            z.write_all(fake_png).unwrap();
+            z.finish().unwrap();
+        }
+        assert!(read_archive_artwork(&jar2, "mod").starts_with("data:image/png;base64,"));
+
+        // 3. Resourcepack ZIP with uppercase Pack.PNG
+        let rp = tmp.join("rp.zip");
+        {
+            let f = File::create(&rp).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("Pack.PNG", opts).unwrap();
+            z.write_all(fake_png).unwrap();
+            z.finish().unwrap();
+        }
+        assert!(read_archive_artwork(&rp, "resourcepack").starts_with("data:image/png;base64,"));
+
+        // 4. Unpacked folder resourcepack with pack.png
+        let folder_rp = tmp.join("UnpackedPack");
+        fs::create_dir_all(&folder_rp).unwrap();
+        fs::write(folder_rp.join("pack.png"), fake_png).unwrap();
+        assert!(read_archive_artwork(&folder_rp, "resourcepack").starts_with("data:image/png;base64,"));
+
         let _ = fs::remove_dir_all(&tmp);
     }
 

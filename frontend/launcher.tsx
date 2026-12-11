@@ -234,7 +234,8 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
 
 function artworkKey(target: HTMLElement) {
   const { artUrl, artId, artName, artType, artVersion } = target.dataset
-  return artUrl || JSON.stringify([artId, artType, artName, artVersion])
+  const baseName = artName ? artName.replace(/\.disabled$/i, '') : artName
+  return artUrl || JSON.stringify([artId, artType, baseName, artVersion])
 }
 
 function rememberArtwork(key: string, entry: ArtworkEntry) {

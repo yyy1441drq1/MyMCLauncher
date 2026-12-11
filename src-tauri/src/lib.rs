@@ -2977,13 +2977,19 @@ async fn launcher_call(
         }
         "files" => {
             let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
-            let kind = data.get("type").and_then(|v| v.as_str()).ok_or("缺少文件类型")?;
+            let kind = data
+                .get("type")
+                .and_then(|v| v.as_str())
+                .ok_or("缺少文件类型")?
+                .to_string();
             let game_dir = {
                 let g = state_arc.lock().map_err(|_| "状态锁异常")?;
                 let inst = g.find_instance(id).ok_or("找不到指定实例")?;
                 PathBuf::from(inst.directory)
             };
-            let list = content::list_instance_files(&game_dir, kind)?;
+            let list = tokio::task::spawn_blocking(move || content::list_instance_files(&game_dir, &kind))
+                .await
+                .map_err(|e| format!("读取文件列表异常：{e}"))??;
             Ok(serde_json::to_value(list).unwrap_or(json!([])))
         }
         "modMetadata" => {
@@ -2993,33 +2999,59 @@ async fn launcher_call(
                 let inst = g.find_instance(id).ok_or("找不到指定实例")?;
                 PathBuf::from(inst.directory)
             };
-            let list = content::list_instance_files(&game_dir, "mod")?;
-            let mods_dir = game_dir.join("mods");
-            let out: Vec<Value> = list
-                .into_iter()
-                .map(|f| {
-                    let mods = content::read_mod_jar_metadata(&mods_dir.join(&f.name));
-                    json!({
-                        "name": f.name,
-                        "size": f.size,
-                        "mtimeMs": f.mtime_ms,
-                        "mods": mods,
+            let out = tokio::task::spawn_blocking(move || -> Result<Vec<Value>, String> {
+                let list = content::list_instance_files(&game_dir, "mod")?;
+                let mods_dir = game_dir.join("mods");
+                Ok(list
+                    .into_iter()
+                    .map(|f| {
+                        let mods = content::read_mod_jar_metadata(&mods_dir.join(&f.name));
+                        json!({
+                            "name": f.name,
+                            "size": f.size,
+                            "mtimeMs": f.mtime_ms,
+                            "mods": mods,
+                        })
                     })
-                })
-                .collect();
+                    .collect())
+            })
+            .await
+            .map_err(|e| format!("解析模组元数据异常：{e}"))??;
             Ok(Value::Array(out))
         }
         "fileArtwork" => {
             let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;
-            let kind = data.get("type").and_then(|v| v.as_str()).unwrap_or("mod");
-            let name = data.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let game_dir = {
+            let kind = data
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("mod")
+                .to_string();
+            let name = data
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let (game_dir, data_root, prefer_mirror) = {
                 let g = state_arc.lock().map_err(|_| "状态锁异常")?;
                 let inst = g.find_instance(id).ok_or("找不到指定实例")?;
-                PathBuf::from(inst.directory)
+                (
+                    PathBuf::from(inst.directory),
+                    g.data_root.clone(),
+                    g.stored.settings.source != "official",
+                )
             };
-            let sub = content::subfolder_for_type(kind)?;
-            let art = content::read_archive_artwork(&game_dir.join(sub).join(name), kind);
+            let sub = content::subfolder_for_type(&kind)?;
+            let target_path = game_dir.join(sub).join(&name);
+            let target_for_local = target_path.clone();
+            let kind_for_local = kind.clone();
+            let mut art = tokio::task::spawn_blocking(move || {
+                content::read_archive_artwork(&target_for_local, &kind_for_local)
+            })
+            .await
+            .unwrap_or_default();
+            if art.is_empty() && matches!(kind.as_str(), "mod" | "resourcepack" | "shader") {
+                art = content::resolve_remote_file_artwork(&target_path, &data_root, prefer_mirror).await;
+            }
             Ok(Value::String(art))
         }
         "instanceArtwork" => {
@@ -3039,14 +3071,19 @@ async fn launcher_call(
                 };
                 (gd, vd)
             };
-            let mut art = content::read_instance_artwork(&game_dir);
-            if art.is_empty() {
-                if let Some(vd) = version_dir {
-                    if vd != game_dir {
-                        art = content::read_instance_artwork(&vd);
+            let art = tokio::task::spawn_blocking(move || {
+                let mut found = content::read_instance_artwork(&game_dir);
+                if found.is_empty() {
+                    if let Some(vd) = version_dir {
+                        if vd != game_dir {
+                            found = content::read_instance_artwork(&vd);
+                        }
                     }
                 }
-            }
+                found
+            })
+            .await
+            .unwrap_or_default();
             Ok(Value::String(art))
         }
         "taskArtwork" => Ok(Value::String(String::new())),
