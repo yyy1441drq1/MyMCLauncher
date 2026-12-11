@@ -5070,11 +5070,24 @@ button.cd-dl-btn.primary:enabled:active {
 .mod-library-title {
   align-items: center;
   gap: 7px;
+  min-width: 0;
 }
 .mod-library-title .mod-library-name {
   font-size: 14px;
   font-weight: 700;
   color: var(--ink);
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.mod-library-sub {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  flex: 0 8 auto;
+  min-width: 0;
 }
 .mod-ver-badge {
   display: inline-flex;

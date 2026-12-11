@@ -353,9 +353,11 @@ export interface PackPreview {
 export interface LocalMod {
   id: string
   title: string
+  name?: string
+  cnTitle?: string
   version: string
   description: string
-  loader: string
+  loader?: string
 }
 export interface InstalledFile {
   name: string

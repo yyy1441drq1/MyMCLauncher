@@ -2982,15 +2982,27 @@ async fn launcher_call(
                 .and_then(|v| v.as_str())
                 .ok_or("缺少文件类型")?
                 .to_string();
-            let game_dir = {
+            let (game_dir, data_root) = {
                 let g = state_arc.lock().map_err(|_| "状态锁异常")?;
                 let inst = g.find_instance(id).ok_or("找不到指定实例")?;
-                PathBuf::from(inst.directory)
+                (PathBuf::from(inst.directory), g.data_root.clone())
             };
-            let list = tokio::task::spawn_blocking(move || content::list_instance_files(&game_dir, &kind))
-                .await
-                .map_err(|e| format!("读取文件列表异常：{e}"))??;
-            Ok(serde_json::to_value(list).unwrap_or(json!([])))
+            let out = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+                let list = content::list_instance_files(&game_dir, &kind)?;
+                if kind == "mod" {
+                    let mods_dir = game_dir.join("mods");
+                    Ok(Value::Array(content::attach_cached_mod_metadata(
+                        &mods_dir,
+                        &list,
+                        &data_root,
+                    )))
+                } else {
+                    Ok(serde_json::to_value(list).unwrap_or(json!([])))
+                }
+            })
+            .await
+            .map_err(|e| format!("读取文件列表异常：{e}"))??;
+            Ok(out)
         }
         "modMetadata" => {
             let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少实例 ID")?;

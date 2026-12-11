@@ -2549,12 +2549,16 @@ const actions: Record<string, Action> = {
   'mod-details': ({ file }) => {
     const entry = ui.files.find((item) => item.name === file)
     if (!entry) return
-    openDialog(entry.mods?.find((mod) => mod.title)?.title || entry.name, (
+    const stem = entry.name.replace(/\.jar(?:\.disabled)?$/i, '').replace(/\.disabled$/i, '')
+    const cjkBracket = stem.match(/^[\[【]\s*([^\]】]*[\u3400-\u9fff\uf900-\ufaff][^\]】]*?)\s*[\]】]/)
+    const primary = entry.mods?.find((mod) => mod.cnTitle || mod.title || mod.name)
+    const heading = cjkBracket?.[1]?.trim() || primary?.cnTitle || primary?.title || primary?.name || entry.name
+    openDialog(heading, (
       <div class="stack mod-detail">
         <p class="muted small">{entry.name} · {entry.enabled ? '已启用' : '已禁用'}</p>
         {(entry.mods || []).map((mod) => (
           <section key={mod.id} class="stack">
-            <strong>{mod.title || mod.id}</strong>
+            <strong>{mod.cnTitle ? `${mod.cnTitle} (${mod.title || mod.id})` : (mod.title || mod.id)}</strong>
             <p class="small muted">{[mod.id, mod.loader, mod.version].filter(Boolean).join(' · ')}</p>
             {mod.description && <p>{mod.description}</p>}
           </section>

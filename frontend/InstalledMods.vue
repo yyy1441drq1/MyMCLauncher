@@ -29,17 +29,58 @@ const filter = ref<Filter>('all')
 const checked = ref(new Set<string>())
 const root = ref<HTMLElement>()
 
+const CJK_RE = /[\u3400-\u9fff\uf900-\ufaff]/
 const stripMcFormat = (raw: string) => raw.replace(/§[0-9a-fk-or]/gi, '').replace(/\s{2,}/g, ' ').trim()
 const fileName = (file: InstalledFile) => file.name.replace(/\.disabled$/i, '')
+const cleanModStem = (rawName: string) => stripMcFormat(rawName.replace(/\.jar(?:\.disabled)?$/i, '').replace(/\.disabled$/i, ''))
+const extractFilenameCnTitle = (rawName: string): string => {
+  const stem = cleanModStem(rawName)
+  if (!CJK_RE.test(stem)) return ''
+  // 1. Leading bracketed Chinese prefix, e.g. "[超多生物群系] BiomesOPlenty-..." or "[1.21.1][车万女仆] ..."
+  let rest = stem
+  let bracketCn = ''
+  while (true) {
+    const match = rest.match(/^[\[【]\s*([^\]】]+?)\s*[\]】]\s*/)
+    if (!match) break
+    if (CJK_RE.test(match[1])) bracketCn = match[1].trim()
+    rest = rest.slice(match[0].length)
+  }
+  if (bracketCn) return bracketCn
+  // 2. Dash-separated Chinese prefix before English slug, e.g. "机械动力：超级管道-create_hypertube-0.6.0"
+  const dash = stem.match(/^([^[\]【】\-–—]+?)\s*[-–—]\s*[A-Za-z]/)
+  if (dash && CJK_RE.test(dash[1])) return dash[1].trim()
+  // 3. Pure Chinese filename with optional trailing version
+  const trimmed = stem.replace(/[-_\s]+v?\d+(?:\.\d+).*$/i, '').trim()
+  return CJK_RE.test(trimmed) ? trimmed : ''
+}
+const primaryMod = (file: InstalledFile) =>
+  file.mods?.find((entry) => entry.cnTitle || entry.title || entry.name)
+const rawMetaTitle = (file: InstalledFile) => {
+  const mod = primaryMod(file)
+  const raw = mod?.title || mod?.name || ''
+  return raw ? stripMcFormat(raw) : ''
+}
 const label = (file: InstalledFile) => {
   if (resourceType.value === 'mod') {
-    const metaTitle = file.mods?.find((entry) => entry.title || (entry as { name?: string }).name)
-    const raw = metaTitle?.title || (metaTitle as { name?: string } | undefined)?.name
-    if (raw && raw.trim()) return stripMcFormat(raw)
-    return stripMcFormat(file.name.replace(/\.jar(?:\.disabled)?$/i, ''))
+    const fileCn = extractFilenameCnTitle(file.name)
+    if (fileCn) return fileCn
+    const mod = primaryMod(file)
+    const metaCn = mod?.cnTitle ? stripMcFormat(mod.cnTitle) : ''
+    if (metaCn) return metaCn
+    const metaEn = rawMetaTitle(file)
+    if (metaEn) return metaEn
+    return cleanModStem(file.name) || fileName(file)
   }
   const stripped = stripMcFormat(file.name.replace(/\.(?:zip|jar)(?:\.disabled)?$/i, '').replace(/\.disabled$/i, ''))
   return stripped || fileName(file)
+}
+const subLabel = (file: InstalledFile) => {
+  if (resourceType.value !== 'mod') return ''
+  const main = label(file)
+  const metaEn = rawMetaTitle(file)
+  if (!metaEn || metaEn.toLowerCase() === main.toLowerCase()) return ''
+  // Show subtle English/original name alongside Chinese title so same-prefix addons stay distinguishable
+  return CJK_RE.test(main) ? metaEn : ''
 }
 const version = (file: InstalledFile) => (resourceType.value === 'mod' ? file.mods?.find((entry) => entry.version)?.version : undefined)
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
@@ -50,9 +91,11 @@ const matched = computed(() => {
     const haystack = [
       file.name,
       label(file),
+      subLabel(file),
       ...(file.mods || []).flatMap((mod) => [
+        mod.cnTitle,
         mod.title,
-        (mod as { name?: string }).name,
+        mod.name,
         mod.id,
         mod.version,
         mod.description,
@@ -65,8 +108,14 @@ const counts = computed(() => {
   const enabled = matched.value.filter((file) => file.enabled).length
   return { all: matched.value.length, enabled, disabled: matched.value.length - enabled }
 })
-const sortKey = (file: InstalledFile) =>
-  stripMcFormat(fileName(file).replace(/\.(?:jar|zip)$/i, '')) || fileName(file)
+// Sort key depends ONLY on filename (never async modMetadata) so the list order never jumps
+const sortKey = (file: InstalledFile) => {
+  if (resourceType.value === 'mod') {
+    const fileCn = extractFilenameCnTitle(file.name)
+    if (fileCn) return `${fileCn}\0${fileName(file)}`
+  }
+  return stripMcFormat(fileName(file).replace(/\.(?:jar|zip)$/i, '')) || fileName(file)
+}
 const shown = computed(() =>
   matched.value
     .filter((file) => filter.value === 'all' || file.enabled === (filter.value === 'enabled'))
@@ -137,6 +186,7 @@ const batch = computed(() => JSON.stringify(picked.value.map(({ name }) => name)
               {{ label(file) }}
             </button>
             <strong v-else class="mod-library-name is-static" :title="label(file)">{{ label(file) }}</strong>
+            <span v-if="subLabel(file)" class="mod-library-sub" :title="subLabel(file)">{{ subLabel(file) }}</span>
             <span v-if="version(file)" class="mod-ver-badge" :title="version(file)">{{ version(file) }}</span>
           </div>
           <p class="mod-library-meta small muted" :title="fileName(file)">

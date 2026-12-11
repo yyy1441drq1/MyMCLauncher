@@ -2311,6 +2311,126 @@ pub fn list_instance_files(game_dir: &Path, kind: &str) -> Result<Vec<InstanceFi
     Ok(out)
 }
 
+fn lookup_local_mod_cn_title(id: &str, name: &str) -> Option<String> {
+    if has_cjk(name) {
+        return None;
+    }
+    let db = get_dict("mod")?;
+    let try_entry = |entry: &DictEntry| {
+        if !entry.cn_primary.is_empty() {
+            Some(entry.cn_primary.clone())
+        } else {
+            None
+        }
+    };
+    let clean_id = id.trim().to_lowercase();
+    if clean_id.len() >= 3 {
+        if let Some(entry) = lookup_dict("mod", "modrinth", &clean_id, name) {
+            if let Some(cn) = try_entry(entry) {
+                return Some(cn);
+            }
+        }
+        if clean_id.contains('_') {
+            let hyphen = clean_id.replace('_', "-");
+            if let Some(entry) = lookup_dict("mod", "modrinth", &hyphen, name) {
+                if let Some(cn) = try_entry(entry) {
+                    return Some(cn);
+                }
+            }
+        }
+    } else if let Some(entry) = lookup_dict("mod", "modrinth", "", name) {
+        if let Some(cn) = try_entry(entry) {
+            return Some(cn);
+        }
+    }
+    let id_norm = normalize_en_lookup_key(&clean_id);
+    if id_norm.len() >= 4 {
+        if let Some(Some(idx)) = db.by_en_norm.get(&id_norm) {
+            if let Some(entry) = db.entries.get(*idx) {
+                if let Some(cn) = try_entry(entry) {
+                    return Some(cn);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn make_mod_meta(
+    id: &str,
+    name: &str,
+    version: &str,
+    desc: &str,
+    loader: &str,
+    provides: Option<Vec<String>>,
+) -> Value {
+    let cn_title = lookup_local_mod_cn_title(id, name);
+    let mut obj = serde_json::Map::new();
+    obj.insert("id".into(), json!(id));
+    obj.insert("title".into(), json!(name));
+    obj.insert("name".into(), json!(name));
+    if let Some(cn) = cn_title {
+        obj.insert("cnTitle".into(), json!(cn));
+    }
+    obj.insert("version".into(), json!(version));
+    obj.insert("description".into(), json!(desc));
+    if !loader.is_empty() {
+        obj.insert("loader".into(), json!(loader));
+    }
+    if let Some(p) = provides {
+        obj.insert("provides".into(), json!(p));
+    }
+    Value::Object(obj)
+}
+
+const MOD_META_CACHE_FILE: &str = "mod-meta-v2.json";
+
+fn mod_meta_cache_key(dir_prefix: &str, f: &InstanceFileItem) -> String {
+    let base_name = f
+        .name
+        .strip_suffix(".disabled")
+        .or_else(|| f.name.strip_suffix(".DISABLED"))
+        .unwrap_or(&f.name);
+    format!("{dir_prefix}|{base_name}|{}|{}", f.size, f.mtime_ms)
+}
+
+pub fn attach_cached_mod_metadata(
+    mods_dir: &Path,
+    files: &[InstanceFileItem],
+    data_root: &Path,
+) -> Vec<Value> {
+    let cache_path = data_root.join("cache").join(MOD_META_CACHE_FILE);
+    let cache: HashMap<String, Vec<Value>> = fs::read_to_string(&cache_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let dir_prefix = mods_dir
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    let mut out = Vec::with_capacity(files.len());
+    for f in files {
+        let key = mod_meta_cache_key(&dir_prefix, f);
+        if let Some(hit) = cache.get(&key) {
+            out.push(json!({
+                "name": f.name,
+                "size": f.size,
+                "mtimeMs": f.mtime_ms,
+                "enabled": f.enabled,
+                "mods": hit,
+            }));
+        } else {
+            out.push(json!({
+                "name": f.name,
+                "size": f.size,
+                "mtimeMs": f.mtime_ms,
+                "enabled": f.enabled,
+            }));
+        }
+    }
+    out
+}
+
 pub fn read_mod_jar_metadata_cached(
     mods_dir: &Path,
     files: &[InstanceFileItem],
@@ -2318,7 +2438,7 @@ pub fn read_mod_jar_metadata_cached(
 ) -> Vec<Value> {
     let cache_dir = data_root.join("cache");
     let _ = fs::create_dir_all(&cache_dir);
-    let cache_path = cache_dir.join("mod-meta-v1.json");
+    let cache_path = cache_dir.join(MOD_META_CACHE_FILE);
     let mut cache: HashMap<String, Vec<Value>> = fs::read_to_string(&cache_path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -2332,12 +2452,7 @@ pub fn read_mod_jar_metadata_cached(
     let mut out = Vec::with_capacity(files.len());
 
     for f in files {
-        let base_name = f
-            .name
-            .strip_suffix(".disabled")
-            .or_else(|| f.name.strip_suffix(".DISABLED"))
-            .unwrap_or(&f.name);
-        let key = format!("{dir_prefix}|{base_name}|{}|{}", f.size, f.mtime_ms);
+        let key = mod_meta_cache_key(&dir_prefix, f);
         let mods = if let Some(hit) = cache.get(&key) {
             hit.clone()
         } else {
@@ -2360,15 +2475,12 @@ pub fn read_mod_jar_metadata_cached(
             // Keep cache bounded without losing current instance entries
             let keep: std::collections::HashSet<String> = files
                 .iter()
-                .map(|f| {
-                    let base = f.name.strip_suffix(".disabled").unwrap_or(&f.name);
-                    format!("{dir_prefix}|{base}|{}|{}", f.size, f.mtime_ms)
-                })
+                .map(|f| mod_meta_cache_key(&dir_prefix, f))
                 .collect();
             cache.retain(|k, _| keep.contains(k));
         }
         if let Ok(text) = serde_json::to_string(&cache) {
-            let tmp = cache_dir.join("mod-meta-v1.json.tmp");
+            let tmp = cache_dir.join(format!("{MOD_META_CACHE_FILE}.tmp"));
             if fs::write(&tmp, text).is_ok() {
                 let _ = fs::rename(&tmp, &cache_path);
             }
@@ -2405,14 +2517,7 @@ pub fn read_mod_jar_metadata(jar_path: &Path) -> Vec<Value> {
                     })
                     .unwrap_or_default();
                 if !id.is_empty() || !name.is_empty() {
-                    return vec![json!({
-                        "id": id,
-                        "title": name,
-                        "name": name,
-                        "version": version,
-                        "description": desc,
-                        "provides": provides
-                    })];
+                    return vec![make_mod_meta(id, name, version, desc, "fabric", Some(provides))];
                 }
             }
         }
@@ -2448,14 +2553,7 @@ pub fn read_mod_jar_metadata(jar_path: &Path) -> Vec<Value> {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    return vec![json!({
-                        "id": id,
-                        "title": name,
-                        "name": name,
-                        "version": ver,
-                        "description": desc,
-                        "provides": provides
-                    })];
+                    return vec![make_mod_meta(id, name, ver, desc, "quilt", Some(provides))];
                 }
             }
         }
@@ -2533,13 +2631,12 @@ pub fn read_mod_jar_metadata(jar_path: &Path) -> Vec<Value> {
                         version.clear();
                     }
                 }
-                return vec![json!({
-                    "id": id,
-                    "title": name,
-                    "name": name,
-                    "version": version,
-                    "description": ""
-                })];
+                let loader = if toml_path.contains("neoforge") {
+                    "neoforge"
+                } else {
+                    "forge"
+                };
+                return vec![make_mod_meta(&id, &name, &version, "", loader, None)];
             }
         }
     }
@@ -2560,13 +2657,7 @@ pub fn read_mod_jar_metadata(jar_path: &Path) -> Vec<Value> {
                             let name = m.get("name").and_then(|x| x.as_str()).unwrap_or(id);
                             let version = m.get("version").and_then(|x| x.as_str()).unwrap_or("");
                             let desc = m.get("description").and_then(|x| x.as_str()).unwrap_or("");
-                            Some(json!({
-                                "id": id,
-                                "title": name,
-                                "name": name,
-                                "version": version,
-                                "description": desc
-                            }))
+                            Some(make_mod_meta(id, name, version, desc, "forge", None))
                         })
                         .collect();
                     if !out.is_empty() {
@@ -3658,6 +3749,23 @@ mod tests {
         assert_eq!(meta[0]["id"], "sodium");
         assert_eq!(meta[0]["name"], "Sodium");
         assert_eq!(meta[0]["title"], "Sodium");
+        assert_eq!(meta[0]["cnTitle"], "钠");
+        assert_eq!(meta[0]["loader"], "fabric");
+
+        // Verify cached metadata is attached immediately on Frame-1 files listing
+        let data_root = tmp.join("data");
+        let files = list_instance_files(&tmp, "mod").unwrap_or_default();
+        assert!(files.is_empty()); // tmp itself has no mods/ subdir
+        let mods_dir = tmp.join("mods");
+        fs::create_dir_all(&mods_dir).unwrap();
+        fs::copy(&jar, mods_dir.join("sodium.jar")).unwrap();
+        let list = list_instance_files(&tmp, "mod").unwrap();
+        let before = attach_cached_mod_metadata(&mods_dir, &list, &data_root);
+        assert!(before[0].get("mods").is_none());
+        let populated = read_mod_jar_metadata_cached(&mods_dir, &list, &data_root);
+        assert_eq!(populated[0]["mods"][0]["cnTitle"], "钠");
+        let after = attach_cached_mod_metadata(&mods_dir, &list, &data_root);
+        assert_eq!(after[0]["mods"][0]["cnTitle"], "钠");
         let _ = fs::remove_dir_all(&tmp);
     }
 
