@@ -1,11 +1,12 @@
-use crate::download::{make_http_client, sha256_file};
+use crate::download::{make_http_client, sha256_file, TransferMeter};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -32,6 +33,9 @@ pub struct PortableManifest {
     pub download_url: String,
     pub sha256: String,
     pub size: u64,
+    pub zip_file: Option<String>,
+    pub zip_sha256: String,
+    pub zip_size: u64,
     pub release_date: String,
     pub release_notes: String,
 }
@@ -156,6 +160,16 @@ pub fn build_update_feeds(custom_feed: &str, source_pref: &str) -> Vec<UpdateFee
 
     let mirrors = vec![
         UpdateFeed {
+            label: "GitHub 国内加速 (gh-proxy.com)".into(),
+            base_url: format!("https://gh-proxy.com/{GITHUB_FEED_BASE}"),
+            manifest_url: format!("https://gh-proxy.com/{GITHUB_FEED_BASE}{MANIFEST_NAME}"),
+        },
+        UpdateFeed {
+            label: "GitHub 国内加速 (ghfast.top)".into(),
+            base_url: format!("https://ghfast.top/{GITHUB_FEED_BASE}"),
+            manifest_url: format!("https://ghfast.top/{GITHUB_FEED_BASE}{MANIFEST_NAME}"),
+        },
+        UpdateFeed {
             label: "GitHub 国内加速 (gh-proxy.org)".into(),
             base_url: format!("https://gh-proxy.org/{GITHUB_FEED_BASE}"),
             manifest_url: format!("https://gh-proxy.org/{GITHUB_FEED_BASE}{MANIFEST_NAME}"),
@@ -166,9 +180,9 @@ pub fn build_update_feeds(custom_feed: &str, source_pref: &str) -> Vec<UpdateFee
             manifest_url: format!("https://cdn.gh-proxy.org/{GITHUB_FEED_BASE}{MANIFEST_NAME}"),
         },
         UpdateFeed {
-            label: "GitHub 国内加速 (gh-proxy.com)".into(),
-            base_url: format!("https://gh-proxy.com/{GITHUB_FEED_BASE}"),
-            manifest_url: format!("https://gh-proxy.com/{GITHUB_FEED_BASE}{MANIFEST_NAME}"),
+            label: "GitHub 国内加速 (edgeone)".into(),
+            base_url: format!("https://edgeone.gh-proxy.org/{GITHUB_FEED_BASE}"),
+            manifest_url: format!("https://edgeone.gh-proxy.org/{GITHUB_FEED_BASE}{MANIFEST_NAME}"),
         },
     ];
     let direct = UpdateFeed {
@@ -231,6 +245,19 @@ pub fn parse_portable_manifest(text: &str, feed: &UpdateFeed) -> Option<Portable
         .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()))
         .unwrap_or_default();
     let size = data.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+    let zip_file = data
+        .get("zipFile")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| s.to_lowercase().ends_with(".zip") && !s.contains('/') && !s.contains('\\'))
+        .map(String::from);
+    let zip_sha256 = data
+        .get("zipSha256")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()))
+        .unwrap_or_default();
+    let zip_size = data.get("zipSize").and_then(|v| v.as_u64()).unwrap_or(0);
     let release_date = data
         .get("releaseDate")
         .and_then(|v| v.as_str())
@@ -253,6 +280,9 @@ pub fn parse_portable_manifest(text: &str, feed: &UpdateFeed) -> Option<Portable
         download_url,
         sha256,
         size,
+        zip_file,
+        zip_sha256,
+        zip_size,
         release_date,
         release_notes,
     })
@@ -440,51 +470,126 @@ impl AppUpdater {
         };
         (self.on_change)();
 
+        // Prefer compressed ZIP (~50% smaller) when published in manifest; fall back to raw EXE
+        let use_zip = manifest.zip_file.is_some();
+        let target_total = if use_zip && manifest.zip_size > 0 {
+            manifest.zip_size
+        } else {
+            manifest.size
+        };
+
         // Prefer staging right next to current_exe() so the final rename is an instant atomic NTFS move
         let stage_path = staging_path_for(data_root, &manifest.version);
-        let mut urls: Vec<String> = vec![manifest.download_url.clone()];
-        for f in &feeds {
-            let u = format!("{}{}", f.base_url, manifest.file);
-            if !urls.contains(&u) {
-                urls.push(u);
+        let mut urls: Vec<String> = Vec::new();
+        if let Some(zip_name) = &manifest.zip_file {
+            for f in &feeds {
+                let u = format!("{}{}", f.base_url, zip_name);
+                if !urls.contains(&u) {
+                    urls.push(u);
+                }
+            }
+        } else {
+            urls.push(manifest.download_url.clone());
+            for f in &feeds {
+                let u = format!("{}{}", f.base_url, manifest.file);
+                if !urls.contains(&u) {
+                    urls.push(u);
+                }
             }
         }
 
-        let client = make_http_client();
+        if let Ok(mut g) = self.inner.lock() {
+            g.snapshot.total = Some(target_total);
+            if urls.len() > 1 {
+                g.snapshot.source_label = format!(
+                    "多源并发加速（{} 个节点{}）",
+                    urls.len(),
+                    if use_zip { " · 压缩包" } else { "" }
+                );
+            }
+        }
+        (self.on_change)();
+
+        let on_progress = Arc::new({
+            let inner = self.inner.clone();
+            let on_change = self.on_change.clone();
+            move |transferred: u64, total: u64, speed: u64| {
+                let pct = if total > 0 {
+                    ((transferred.saturating_mul(100) / total) as u32).min(100)
+                } else {
+                    0
+                };
+                if let Ok(mut g) = inner.lock() {
+                    g.snapshot.progress = Some(pct);
+                    g.snapshot.speed = Some(speed);
+                    g.snapshot.transferred = Some(transferred);
+                    g.snapshot.total = Some(total);
+                }
+                (on_change)();
+            }
+        });
+
         let mut last_err = String::from("下载更新失败");
         let mut downloaded_ok = false;
 
-        for url in &urls {
-            match download_verified_exe(
-                &client,
-                url,
+        if use_zip {
+            let zip_stage = PathBuf::from(format!("{}.zip", stage_path.to_string_lossy()));
+            let zip_res = download_multi_source_file(
+                &urls,
+                &zip_stage,
+                &manifest.zip_sha256,
+                manifest.zip_size,
+                FileMagic::Zip,
+                on_progress.clone(),
+            )
+            .await;
+            match zip_res {
+                Ok(_) => {
+                    match extract_verified_exe_from_zip(
+                        &zip_stage,
+                        &stage_path,
+                        &manifest.file,
+                        &manifest.sha256,
+                        manifest.size,
+                    ) {
+                        Ok(_) => {
+                            let _ = fs::remove_file(&zip_stage);
+                            downloaded_ok = true;
+                        }
+                        Err(e) => {
+                            let _ = fs::remove_file(&zip_stage);
+                            last_err = e;
+                        }
+                    }
+                }
+                Err(e) => {
+                    let _ = fs::remove_file(&zip_stage);
+                    last_err = e;
+                }
+            }
+        }
+
+        // If ZIP wasn't available or failed, download EXE directly via multi-source Range chunker
+        if !downloaded_ok {
+            let mut exe_urls: Vec<String> = vec![manifest.download_url.clone()];
+            for f in &feeds {
+                let u = format!("{}{}", f.base_url, manifest.file);
+                if !exe_urls.contains(&u) {
+                    exe_urls.push(u);
+                }
+            }
+            match download_multi_source_file(
+                &exe_urls,
                 &stage_path,
                 &manifest.sha256,
                 manifest.size,
-                |transferred, total, speed| {
-                    let pct = if total > 0 {
-                        ((transferred.saturating_mul(100) / total) as u32).min(100)
-                    } else {
-                        0
-                    };
-                    if let Ok(mut g) = self.inner.lock() {
-                        g.snapshot.progress = Some(pct);
-                        g.snapshot.speed = Some(speed);
-                        g.snapshot.transferred = Some(transferred);
-                        g.snapshot.total = Some(total);
-                    }
-                    (self.on_change)();
-                },
+                FileMagic::PeExe,
+                on_progress.clone(),
             )
             .await
             {
-                Ok(_) => {
-                    downloaded_ok = true;
-                    break;
-                }
-                Err(e) => {
-                    last_err = e;
-                }
+                Ok(_) => downloaded_ok = true,
+                Err(e) => last_err = e,
             }
         }
 
@@ -645,12 +750,700 @@ pub fn cleanup_old_exe_on_startup() {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileMagic {
+    PeExe,
+    Zip,
+}
+
+impl FileMagic {
+    fn matches(self, bytes: &[u8]) -> bool {
+        match self {
+            FileMagic::PeExe => bytes.len() >= 2 && bytes[0] == b'M' && bytes[1] == b'Z',
+            FileMagic::Zip => {
+                bytes.len() >= 4
+                    && bytes[0] == b'P'
+                    && bytes[1] == b'K'
+                    && bytes[2] == 0x03
+                    && bytes[3] == 0x04
+            }
+        }
+    }
+
+    fn err_msg(self) -> &'static str {
+        match self {
+            FileMagic::PeExe => "下载的文件不是有效的 Windows 程序",
+            FileMagic::Zip => "下载的文件不是有效的 ZIP 压缩包",
+        }
+    }
+}
+
+const RANGE_CHUNK_SIZE: u64 = 192 * 1024; // 192 KB per Range slice for finer work stealing
+
+fn make_worker_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(format!("PIZZA-Launcher/{}", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(8))
+        .read_timeout(Duration::from_secs(8))
+        .tcp_keepalive(Duration::from_secs(15))
+        .pool_max_idle_per_host(2)
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+fn parse_total_from_content_range(header: &str) -> Option<u64> {
+    let (_, total_str) = header.rsplit_once('/')?;
+    total_str.trim().parse::<u64>().ok().filter(|&n| n > 0)
+}
+
+async fn probe_total_size(urls: &[String]) -> Option<u64> {
+    let mut set = tokio::task::JoinSet::new();
+    for url in urls.iter().cloned() {
+        set.spawn(async move {
+            let cli = make_worker_http_client();
+            let resp = cli
+                .get(&url)
+                .header(reqwest::header::RANGE, "bytes=0-0")
+                .timeout(Duration::from_secs(8))
+                .send()
+                .await
+                .ok()?;
+            if resp.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+                if let Some(cr) = resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                {
+                    return parse_total_from_content_range(cr);
+                }
+            }
+            if resp.status().is_success() {
+                return resp.content_length().filter(|&n| n > 0);
+            }
+            None
+        });
+    }
+    while let Some(res) = set.join_next().await {
+        if let Ok(Some(sz)) = res {
+            set.abort_all();
+            return Some(sz);
+        }
+    }
+    None
+}
+
+struct ChunkSlot {
+    start: u64,
+    end: u64, // inclusive
+    done: bool,
+    in_flight_since: Option<Instant>,
+    in_flight_sources: Vec<usize>,
+    hedges: u32,
+}
+
+struct SourceHealth {
+    failures: u32,
+    dead: bool,
+    range_unsupported: bool,
+}
+
+struct SchedulerState {
+    chunks: Vec<ChunkSlot>,
+    sources: Vec<SourceHealth>,
+    completed_chunks: usize,
+    last_err: String,
+}
+
+enum NextChunk {
+    Work {
+        idx: usize,
+        start: u64,
+        end: u64,
+        is_hedge: bool,
+    },
+    Wait,
+    DoneAll,
+    SourceDead,
+}
+
+impl SchedulerState {
+    fn all_sources_dead(&self) -> bool {
+        self.sources.iter().all(|s| s.dead)
+    }
+
+    fn healthy_source_count(&self) -> usize {
+        self.sources.iter().filter(|s| !s.dead).count()
+    }
+
+    fn next_for(&mut self, source_idx: usize) -> NextChunk {
+        if self.completed_chunks >= self.chunks.len() {
+            return NextChunk::DoneAll;
+        }
+        if self.sources[source_idx].dead {
+            return NextChunk::SourceDead;
+        }
+        // 1. Prefer unstarted Pending chunks first
+        for (idx, slot) in self.chunks.iter_mut().enumerate() {
+            if !slot.done && slot.in_flight_since.is_none() {
+                slot.in_flight_since = Some(Instant::now());
+                slot.in_flight_sources.push(source_idx);
+                return NextChunk::Work {
+                    idx,
+                    start: slot.start,
+                    end: slot.end,
+                    is_hedge: false,
+                };
+            }
+        }
+        // 2. Hedged tail retry: steal slow in-flight chunks once no pending chunks remain
+        let multi_healthy = self.healthy_source_count() > 1;
+        let hedge_delay = if multi_healthy {
+            Duration::from_millis(1500)
+        } else {
+            Duration::from_millis(2800)
+        };
+        let mut best: Option<(usize, Duration)> = None;
+        for (idx, slot) in self.chunks.iter().enumerate() {
+            if slot.done || slot.hedges >= 3 {
+                continue;
+            }
+            let Some(since) = slot.in_flight_since else {
+                continue;
+            };
+            let elapsed = since.elapsed();
+            if elapsed < hedge_delay {
+                continue;
+            }
+            if multi_healthy && slot.in_flight_sources.contains(&source_idx) {
+                continue;
+            }
+            if best.map(|(_, d)| elapsed > d).unwrap_or(true) {
+                best = Some((idx, elapsed));
+            }
+        }
+        if let Some((idx, _)) = best {
+            let slot = &mut self.chunks[idx];
+            slot.hedges += 1;
+            slot.in_flight_since = Some(Instant::now());
+            if !slot.in_flight_sources.contains(&source_idx) {
+                slot.in_flight_sources.push(source_idx);
+            }
+            return NextChunk::Work {
+                idx,
+                start: slot.start,
+                end: slot.end,
+                is_hedge: true,
+            };
+        }
+        NextChunk::Wait
+    }
+
+    fn release_failed(
+        &mut self,
+        chunk_idx: usize,
+        source_idx: usize,
+        err: String,
+        fatal_source: bool,
+        range_unsupported: bool,
+    ) -> bool {
+        self.last_err = err;
+        let src = &mut self.sources[source_idx];
+        src.failures += 1;
+        if range_unsupported {
+            src.range_unsupported = true;
+            src.dead = true;
+        } else if fatal_source || src.failures >= 3 {
+            src.dead = true;
+        }
+        let slot = &mut self.chunks[chunk_idx];
+        if let Some(pos) = slot.in_flight_sources.iter().position(|&s| s == source_idx) {
+            slot.in_flight_sources.remove(pos);
+        }
+        if !slot.done && slot.in_flight_sources.is_empty() {
+            slot.in_flight_since = None;
+            return true; // chunk fully returned to Pending; caller may reset chunk progress
+        }
+        false
+    }
+}
+
+async fn download_ranged_multi_source<F>(
+    urls: &[String],
+    dest: &Path,
+    expected_sha256: &str,
+    total_size: u64,
+    magic: FileMagic,
+    on_progress: Arc<F>,
+) -> Result<(), String>
+where
+    F: Fn(u64, u64, u64) + Send + Sync + 'static,
+{
+    if let Some(p) = dest.parent() {
+        fs::create_dir_all(p).map_err(|e| e.to_string())?;
+    }
+    let tmp = PathBuf::from(format!("{}.part", dest.to_string_lossy()));
+    {
+        let f = File::create(&tmp).map_err(|e| format!("无法创建临时更新文件: {e}"))?;
+        f.set_len(total_size)
+            .map_err(|e| format!("预分配更新文件失败: {e}"))?;
+    }
+    let out_file = Arc::new(Mutex::new(
+        OpenOptions::new()
+            .write(true)
+            .open(&tmp)
+            .map_err(|e| format!("打开临时更新文件失败: {e}"))?,
+    ));
+
+    let mut chunks = Vec::new();
+    let mut offset = 0u64;
+    while offset < total_size {
+        let end = (offset + RANGE_CHUNK_SIZE - 1).min(total_size - 1);
+        chunks.push(ChunkSlot {
+            start: offset,
+            end,
+            done: false,
+            in_flight_since: None,
+            in_flight_sources: Vec::new(),
+            hedges: 0,
+        });
+        offset = end + 1;
+    }
+    let chunk_count = chunks.len();
+    let chunk_progress: Arc<Vec<AtomicU64>> = Arc::new(
+        (0..chunk_count)
+            .map(|_| AtomicU64::new(0))
+            .collect(),
+    );
+
+    let sources: Vec<SourceHealth> = (0..urls.len())
+        .map(|_| SourceHealth {
+            failures: 0,
+            dead: false,
+            range_unsupported: false,
+        })
+        .collect();
+
+    let sched = Arc::new(Mutex::new(SchedulerState {
+        chunks,
+        sources,
+        completed_chunks: 0,
+        last_err: "多源分片下载失败".into(),
+    }));
+    let finished_flag = Arc::new(AtomicBool::new(false));
+
+    // Smooth progress reporter task (150ms interval, exact monotonic sum across chunks)
+    let ticker = {
+        let prog = chunk_progress.clone();
+        let done_flag = finished_flag.clone();
+        let cb = on_progress.clone();
+        tokio::spawn(async move {
+            let mut meter = TransferMeter::new();
+            while !done_flag.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                let cur: u64 = prog
+                    .iter()
+                    .map(|a| a.load(Ordering::Relaxed))
+                    .sum::<u64>()
+                    .min(total_size);
+                let (speed, _) = meter.sample(cur, total_size);
+                cb(cur, total_size, speed);
+            }
+        })
+    };
+
+    // Spawn 3..4 independent TCP workers per mirror (up to 18 total; 6 for a single custom source)
+    let workers_per_source = if urls.len() <= 1 {
+        6usize.min(chunk_count)
+    } else {
+        (18 / urls.len()).clamp(3, 4)
+    };
+
+    let mut handles = tokio::task::JoinSet::new();
+    for source_idx in 0..urls.len() {
+        for _ in 0..workers_per_source {
+            let sched_c = sched.clone();
+            let file_c = out_file.clone();
+            let prog_c = chunk_progress.clone();
+            let url = urls[source_idx].clone();
+            handles.spawn(async move {
+                // Dedicated client per worker ensures independent TCP sockets & congestion windows
+                let client = make_worker_http_client();
+                loop {
+                    let task = {
+                        let Ok(mut g) = sched_c.lock() else {
+                            break;
+                        };
+                        if g.all_sources_dead() {
+                            break;
+                        }
+                        g.next_for(source_idx)
+                    };
+                    let (chunk_idx, start, end, is_hedge) = match task {
+                        NextChunk::Work {
+                            idx,
+                            start,
+                            end,
+                            is_hedge,
+                        } => (idx, start, end, is_hedge),
+                        NextChunk::Wait => {
+                            tokio::time::sleep(Duration::from_millis(120)).await;
+                            continue;
+                        }
+                        NextChunk::DoneAll | NextChunk::SourceDead => break,
+                    };
+
+                    let expected_len = (end - start + 1) as usize;
+                    let range_hdr = format!("bytes={start}-{end}");
+                    let fetch_res: Result<Vec<u8>, (String, bool, bool)> = async {
+                        let mut resp = client
+                            .get(&url)
+                            .header(reqwest::header::RANGE, &range_hdr)
+                            .timeout(Duration::from_secs(20))
+                            .send()
+                            .await
+                            .map_err(|e| (format!("连接失败: {e}"), false, false))?;
+
+                        let status = resp.status();
+                        if status == reqwest::StatusCode::OK {
+                            return Err(("节点不支持 Range 分片".into(), true, true));
+                        }
+                        if status == reqwest::StatusCode::FORBIDDEN
+                            || status == reqwest::StatusCode::NOT_FOUND
+                        {
+                            return Err((format!("HTTP {}", status.as_u16()), true, false));
+                        }
+                        if status != reqwest::StatusCode::PARTIAL_CONTENT {
+                            return Err((format!("HTTP {}", status.as_u16()), false, false));
+                        }
+                        if let Some(ct) = resp
+                            .headers()
+                            .get(reqwest::header::CONTENT_TYPE)
+                            .and_then(|v| v.to_str().ok())
+                        {
+                            if ct.to_lowercase().contains("text/html") {
+                                return Err(("镜像返回了无效网页".into(), true, false));
+                            }
+                        }
+
+                        let mut buf = Vec::with_capacity(expected_len);
+                        while let Some(part) = resp
+                            .chunk()
+                            .await
+                            .map_err(|e| (format!("读取分片失败: {e}"), false, false))?
+                        {
+                            if buf.len() + part.len() > expected_len + 1024 {
+                                return Err(("分片返回数据超出范围".into(), true, false));
+                            }
+                            buf.extend_from_slice(&part);
+                            if chunk_idx == 0 && buf.len() >= 4 && !magic.matches(&buf) {
+                                return Err((magic.err_msg().into(), true, false));
+                            }
+                            // Only advance monotonic progress up to expected_len
+                            let cur = (buf.len() as u64).min(expected_len as u64);
+                            let _ = prog_c[chunk_idx].fetch_max(cur, Ordering::Relaxed);
+                            // Early exit if a hedged sibling already completed this chunk
+                            if is_hedge {
+                                if let Ok(g) = sched_c.lock() {
+                                    if g.chunks[chunk_idx].done {
+                                        return Ok(Vec::new());
+                                    }
+                                }
+                            }
+                        }
+                        if buf.len() != expected_len {
+                            return Err((
+                                format!("分片长度不匹配（期望 {expected_len}，实际 {}）", buf.len()),
+                                false,
+                                false,
+                            ));
+                        }
+                        if chunk_idx == 0 && !magic.matches(&buf) {
+                            return Err((magic.err_msg().into(), true, false));
+                        }
+                        Ok(buf)
+                    }
+                    .await;
+
+                    match fetch_res {
+                        Ok(buf) => {
+                            if buf.is_empty() {
+                                continue; // sibling already finished this chunk
+                            }
+                            let should_write = {
+                                let Ok(g) = sched_c.lock() else {
+                                    break;
+                                };
+                                !g.chunks[chunk_idx].done
+                            };
+                            if should_write {
+                                let write_res = {
+                                    let Ok(mut f) = file_c.lock() else {
+                                        break;
+                                    };
+                                    f.seek(SeekFrom::Start(start))
+                                        .and_then(|_| f.write_all(&buf))
+                                };
+                                if let Err(e) = write_res {
+                                    if let Ok(mut g) = sched_c.lock() {
+                                        g.release_failed(
+                                            chunk_idx,
+                                            source_idx,
+                                            format!("写入分片失败: {e}"),
+                                            false,
+                                            false,
+                                        );
+                                    }
+                                    continue;
+                                }
+                                if let Ok(mut g) = sched_c.lock() {
+                                    if !g.chunks[chunk_idx].done {
+                                        g.chunks[chunk_idx].done = true;
+                                        g.chunks[chunk_idx].in_flight_sources.clear();
+                                        g.completed_chunks += 1;
+                                        prog_c[chunk_idx]
+                                            .store(expected_len as u64, Ordering::Relaxed);
+                                    }
+                                }
+                            }
+                        }
+                        Err((msg, fatal_src, no_range)) => {
+                            if let Ok(mut g) = sched_c.lock() {
+                                let reset_prog = g.release_failed(
+                                    chunk_idx,
+                                    source_idx,
+                                    msg,
+                                    fatal_src,
+                                    no_range,
+                                );
+                                if reset_prog {
+                                    prog_c[chunk_idx].store(0, Ordering::Relaxed);
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    while handles.join_next().await.is_some() {}
+    finished_flag.store(true, Ordering::Relaxed);
+    let _ = ticker.await;
+    drop(out_file);
+
+    let (ok, err_msg, all_no_range) = {
+        let g = sched.lock().map_err(|_| "调度锁异常".to_string())?;
+        (
+            g.completed_chunks == chunk_count,
+            g.last_err.clone(),
+            g.sources.iter().all(|s| s.range_unsupported),
+        )
+    };
+    if !ok {
+        let _ = fs::remove_file(&tmp);
+        if all_no_range {
+            return Err("所有节点均不支持 Range 分片".into());
+        }
+        return Err(err_msg);
+    }
+
+    // Verify full file size and SHA-256
+    let meta = fs::metadata(&tmp).map_err(|e| format!("读取更新文件失败: {e}"))?;
+    if meta.len() != total_size {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!(
+            "更新包大小不匹配（期望 {total_size}，实际 {}）",
+            meta.len()
+        ));
+    }
+    if expected_sha256.len() == 64 {
+        let actual = sha256_file(&tmp)?;
+        if actual != expected_sha256 {
+            let _ = fs::remove_file(&tmp);
+            return Err("更新包 SHA-256 校验失败".into());
+        }
+    }
+
+    if dest.exists() {
+        let _ = fs::remove_file(dest);
+    }
+    fs::rename(&tmp, dest).map_err(|e| format!("保存更新包失败: {e}"))?;
+    on_progress(total_size, total_size, 0);
+    Ok(())
+}
+
+async fn download_multi_source_file<F>(
+    urls: &[String],
+    dest: &Path,
+    expected_sha256: &str,
+    expected_size: u64,
+    magic: FileMagic,
+    on_progress: Arc<F>,
+) -> Result<(), String>
+where
+    F: Fn(u64, u64, u64) + Send + Sync + 'static,
+{
+    if urls.is_empty() {
+        return Err("没有可用的更新下载地址".into());
+    }
+
+    let known_size = if expected_size > 0 {
+        expected_size
+    } else {
+        probe_total_size(urls).await.unwrap_or(0)
+    };
+
+    // Use multi-source Range chunker whenever the file is large enough to split
+    if known_size >= RANGE_CHUNK_SIZE {
+        if download_ranged_multi_source(
+            urls,
+            dest,
+            expected_sha256,
+            known_size,
+            magic,
+            on_progress.clone(),
+        )
+        .await
+        .is_ok()
+        {
+            return Ok(());
+        }
+    }
+
+    // Fallback: single-stream sequential download across mirrors (e.g., proxy strips Range or tiny file)
+    let client = make_http_client();
+    let mut last_err = String::from("下载更新失败");
+    for url in urls {
+        match download_verified_single(
+            &client,
+            url,
+            dest,
+            expected_sha256,
+            expected_size,
+            magic,
+            |t, tot, spd| on_progress(t, tot, spd),
+        )
+        .await
+        {
+            Ok(_) => return Ok(()),
+            Err(e) => last_err = e,
+        }
+    }
+    Err(last_err)
+}
+
+fn extract_verified_exe_from_zip(
+    zip_path: &Path,
+    dest_exe: &Path,
+    expected_file: &str,
+    expected_sha256: &str,
+    expected_size: u64,
+) -> Result<(), String> {
+    let f = File::open(zip_path).map_err(|e| format!("无法打开更新压缩包: {e}"))?;
+    let mut archive =
+        zip::ZipArchive::new(f).map_err(|e| format!("更新压缩包已损坏: {e}"))?;
+
+    let mut target_idx: Option<usize> = None;
+    for i in 0..archive.len() {
+        if let Ok(entry) = archive.by_index(i) {
+            let name = entry.name();
+            if name.eq_ignore_ascii_case(expected_file) {
+                target_idx = Some(i);
+                break;
+            }
+            if target_idx.is_none() && name.to_lowercase().ends_with(".exe") {
+                target_idx = Some(i);
+            }
+        }
+    }
+    let idx = target_idx.ok_or_else(|| "更新压缩包内未找到可执行程序".to_string())?;
+    let mut entry = archive
+        .by_index(idx)
+        .map_err(|e| format!("读取压缩包内容失败: {e}"))?;
+
+    if let Some(p) = dest_exe.parent() {
+        fs::create_dir_all(p).map_err(|e| e.to_string())?;
+    }
+    let tmp = PathBuf::from(format!("{}.extract", dest_exe.to_string_lossy()));
+    let mut out = File::create(&tmp).map_err(|e| format!("创建解压文件失败: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 65536];
+    let mut written = 0u64;
+    let mut checked_mz = false;
+
+    loop {
+        let n = entry
+            .read(&mut buf)
+            .map_err(|e| format!("解压更新程序失败: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        if !checked_mz && n >= 2 {
+            checked_mz = true;
+            if buf[0] != b'M' || buf[1] != b'Z' {
+                drop(out);
+                let _ = fs::remove_file(&tmp);
+                return Err("解压出的文件不是有效的 Windows 程序".into());
+            }
+        }
+        hasher.update(&buf[..n]);
+        out.write_all(&buf[..n])
+            .map_err(|e| format!("写入解压文件失败: {e}"))?;
+        written += n as u64;
+    }
+    out.flush().map_err(|e| e.to_string())?;
+    drop(out);
+
+    if expected_size > 0 && written != expected_size {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!(
+            "解压后程序大小不匹配（期望 {expected_size}，实际 {written}）"
+        ));
+    }
+    if expected_sha256.len() == 64 {
+        let actual = hex::encode(hasher.finalize());
+        if actual != expected_sha256 {
+            let _ = fs::remove_file(&tmp);
+            return Err("解压后程序 SHA-256 校验失败".into());
+        }
+    }
+    if dest_exe.exists() {
+        let _ = fs::remove_file(dest_exe);
+    }
+    fs::rename(&tmp, dest_exe).map_err(|e| format!("保存解压程序失败: {e}"))?;
+    Ok(())
+}
+
 pub async fn download_verified_exe<F>(
     client: &reqwest::Client,
     url: &str,
     dest: &Path,
     expected_sha256: &str,
     expected_size: u64,
+    on_progress: F,
+) -> Result<(), String>
+where
+    F: FnMut(u64, u64, u64),
+{
+    download_verified_single(
+        client,
+        url,
+        dest,
+        expected_sha256,
+        expected_size,
+        FileMagic::PeExe,
+        on_progress,
+    )
+    .await
+}
+
+async fn download_verified_single<F>(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &Path,
+    expected_sha256: &str,
+    expected_size: u64,
+    magic: FileMagic,
     mut on_progress: F,
 ) -> Result<(), String>
 where
@@ -658,7 +1451,7 @@ where
 {
     let mut resp = client
         .get(url)
-        .timeout(Duration::from_secs(240))
+        .timeout(Duration::from_secs(180))
         .send()
         .await
         .map_err(|e| format!("连接更新地址失败: {e}"))?;
@@ -684,21 +1477,26 @@ where
     let mut hasher = Sha256::new();
 
     let mut transferred = 0u64;
-    let mut checked_mz = false;
-    let mut last_tick = Instant::now();
-    let mut last_bytes = 0u64;
+    let mut header_buf: Vec<u8> = Vec::with_capacity(4);
+    let mut checked_magic = false;
+    let mut meter = TransferMeter::new();
+    let mut last_emit = Instant::now();
 
     while let Some(chunk) = resp
         .chunk()
         .await
         .map_err(|e| format!("读取更新流失败: {e}"))?
     {
-        if !checked_mz && chunk.len() >= 2 {
-            checked_mz = true;
-            if chunk[0] != b'M' || chunk[1] != b'Z' {
-                drop(file);
-                let _ = fs::remove_file(&tmp);
-                return Err("下载的文件不是有效的 Windows 程序".into());
+        if !checked_magic {
+            let need = 4usize.saturating_sub(header_buf.len());
+            header_buf.extend_from_slice(&chunk[..chunk.len().min(need)]);
+            if header_buf.len() >= 4 {
+                checked_magic = true;
+                if !magic.matches(&header_buf) {
+                    drop(file);
+                    let _ = fs::remove_file(&tmp);
+                    return Err(magic.err_msg().into());
+                }
             }
         }
         hasher.update(&chunk);
@@ -706,14 +1504,9 @@ where
             .map_err(|e| format!("写入更新文件失败: {e}"))?;
         transferred += chunk.len() as u64;
 
-        let dt = last_tick.elapsed().as_millis() as u64;
-        if dt >= 200 {
-            let speed = transferred
-                .saturating_sub(last_bytes)
-                .saturating_mul(1000)
-                / dt.max(1);
-            last_tick = Instant::now();
-            last_bytes = transferred;
+        if last_emit.elapsed().as_millis() >= 180 {
+            let (speed, _) = meter.sample(transferred, total);
+            last_emit = Instant::now();
             on_progress(transferred, total, speed);
         }
     }
@@ -756,17 +1549,22 @@ mod tests {
         assert_eq!(compare_semver("1.0.0", "1.0.0-beta.1"), 1);
 
         let feeds = build_update_feeds("", "mirror");
-        assert!(feeds[0].manifest_url.contains("gh-proxy.org"));
+        assert!(feeds[0].manifest_url.contains("gh-proxy.com"));
+        assert!(feeds.iter().any(|f| f.manifest_url.contains("ghfast.top")));
         assert!(feeds.last().unwrap().manifest_url.contains("github.com"));
 
         let sha = "a".repeat(64);
+        let zsha = "b".repeat(64);
         let raw = format!(
-            r#"{{"version":"0.5.0","file":"PIZZA-Windows-x64.exe","sha256":"{sha}","size":6000000}}"#
+            r#"{{"version":"0.7.1","file":"Pizza.exe","sha256":"{sha}","size":9000000,"zipFile":"Pizza-Windows-x64.zip","zipSha256":"{zsha}","zipSize":4500000}}"#
         );
         let mf = parse_portable_manifest(&raw, &feeds[0]).unwrap();
-        assert_eq!(mf.version, "0.5.0");
+        assert_eq!(mf.version, "0.7.1");
         assert_eq!(mf.sha256, sha);
-        assert!(mf.download_url.ends_with("PIZZA-Windows-x64.exe"));
+        assert!(mf.download_url.ends_with("Pizza.exe"));
+        assert_eq!(mf.zip_file.as_deref(), Some("Pizza-Windows-x64.zip"));
+        assert_eq!(mf.zip_sha256, zsha);
+        assert_eq!(mf.zip_size, 4500000);
     }
 
     #[tokio::test]
@@ -839,6 +1637,115 @@ mod tests {
         // Custom filenames stay untouched
         let custom = tmp.join("MyLauncher.exe");
         assert_eq!(preferred_target_exe_path(&custom), custom);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn downloads_ranged_multi_source_zip_and_retires_faulty_mirror() {
+        // Build a real ZIP > 600 KB (3 Range chunks) containing a valid MZ payload
+        let mut fake_exe = Vec::with_capacity(700 * 1024);
+        fake_exe.extend_from_slice(b"MZ\x90\x00");
+        // Pseudo-random incompressible bytes so ZIP stays > 600 KB (> 2 chunks)
+        let mut state: u64 = 0x1234_5678_9abc_def0;
+        while fake_exe.len() < 650 * 1024 {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            fake_exe.extend_from_slice(&state.to_le_bytes());
+        }
+        let exe_sha = hex::encode(Sha256::digest(&fake_exe));
+
+        let mut zip_bytes = Vec::new();
+        {
+            let cursor = std::io::Cursor::new(&mut zip_bytes);
+            let mut zw = zip::ZipWriter::new(cursor);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            zw.start_file("Pizza.exe", opts).unwrap();
+            zw.write_all(&fake_exe).unwrap();
+            zw.finish().unwrap();
+        }
+        assert!(zip_bytes.len() as u64 > RANGE_CHUNK_SIZE * 2);
+        let zip_sha = hex::encode(Sha256::digest(&zip_bytes));
+        let zip_len = zip_bytes.len() as u64;
+
+        // Faulty server: always returns HTML error page
+        let bad_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bad_addr = bad_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = bad_listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let _ = sock.read(&mut buf).await;
+                    let resp = "HTTP/1.1 206 Partial Content\r\nContent-Type: text/html\r\nContent-Length: 19\r\nConnection: close\r\n\r\n<html>blocked</html>";
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        // Good Range server: serves exact HTTP 206 byte slices
+        let good_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let good_addr = good_listener.local_addr().unwrap();
+        let body_arc = Arc::new(zip_bytes);
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = good_listener.accept().await {
+                let data = body_arc.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let Ok(n) = sock.read(&mut buf).await else { return };
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let mut range: Option<(usize, usize)> = None;
+                    for line in req.lines() {
+                        if let Some(rest) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                            if let Some((a, b)) = rest.trim().split_once('-') {
+                                if let (Ok(s), Ok(e)) = (a.parse::<usize>(), b.parse::<usize>()) {
+                                    range = Some((s, e.min(data.len() - 1)));
+                                }
+                            }
+                        }
+                    }
+                    if let Some((s, e)) = range {
+                        let slice = &data[s..=e];
+                        let hdr = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Type: application/zip\r\nContent-Range: bytes {s}-{e}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            data.len(),
+                            slice.len()
+                        );
+                        let _ = sock.write_all(hdr.as_bytes()).await;
+                        let _ = sock.write_all(slice).await;
+                    }
+                });
+            }
+        });
+
+        let tmp = std::env::temp_dir().join(format!("pizza-range-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let zip_dest = tmp.join("update.zip");
+        let exe_dest = tmp.join("Pizza-new.exe");
+
+        let urls = vec![
+            format!("http://{bad_addr}/Pizza-Windows-x64.zip"),
+            format!("http://{good_addr}/Pizza-Windows-x64.zip"),
+        ];
+        download_multi_source_file(
+            &urls,
+            &zip_dest,
+            &zip_sha,
+            zip_len,
+            FileMagic::Zip,
+            Arc::new(|_, _, _| {}),
+        )
+        .await
+        .unwrap();
+
+        extract_verified_exe_from_zip(
+            &zip_dest,
+            &exe_dest,
+            "Pizza.exe",
+            &exe_sha,
+            fake_exe.len() as u64,
+        )
+        .unwrap();
+
+        assert_eq!(fs::read(&exe_dest).unwrap(), fake_exe);
         let _ = fs::remove_dir_all(&tmp);
     }
 }
