@@ -1499,6 +1499,22 @@ pub fn import_scanned_mod_keys(
             }
             if existing.default_value.is_empty() {
                 existing.default_value = item.value.clone();
+                // Legacy entries imported before `modified`/`default_value` existed defaulted to `modified=true`;
+                // if their value still matches `options.txt`, clear the bogus modified flag.
+                if existing.is_mod
+                    && existing.cleared_by.is_none()
+                    && normalize_options_value(&existing.value) == normalize_options_value(&item.value)
+                {
+                    existing.modified = false;
+                }
+                touched = true;
+            } else if existing.is_mod
+                && existing.modified
+                && existing.cleared_by.is_none()
+                && normalize_options_value(&existing.value)
+                    == normalize_options_value(&existing.default_value)
+            {
+                existing.modified = false;
                 touched = true;
             }
             if touched {

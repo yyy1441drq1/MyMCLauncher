@@ -10136,24 +10136,48 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   max-height: 560px;
   overflow-y: auto;
-  scrollbar-width: thin;
+  overflow-x: hidden;
+}
+.kb-c-sidebar::-webkit-scrollbar {
+  width: 6px;
+}
+.kb-c-sidebar::-webkit-scrollbar-button {
+  display: none;
+  height: 0;
+  width: 0;
+}
+.kb-c-sidebar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.kb-c-sidebar::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 32%, transparent);
+  border-radius: var(--radius-pill);
+}
+.kb-c-sidebar::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--muted) 52%, transparent);
 }
 .kb-c-side-label {
+  flex: none;
   font-size: 11px;
   font-weight: 800;
   color: var(--muted);
-  padding: 8px 10px 4px;
+  padding: 10px 10px 4px;
   letter-spacing: 0.04em;
 }
+.kb-c-side-label:first-child {
+  padding-top: 4px;
+}
 .kb-c-side-item {
+  flex: none;
+  flex-shrink: 0;
   width: 100%;
-  min-height: 0;
+  min-height: 36px;
   border: 0;
   border-radius: var(--radius-sm);
-  padding: 8px 10px;
+  padding: 7px 10px;
   background: transparent;
   color: var(--ink);
   display: flex;
@@ -10162,6 +10186,7 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   gap: 8px;
   cursor: pointer;
   text-align: left;
+  overflow: hidden;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .kb-c-side-item:hover {
