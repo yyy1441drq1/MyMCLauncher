@@ -4997,7 +4997,9 @@ async fn launcher_call(
                     parsed.push(keybinds::ScannedModKey {
                         key_id: key_id.to_string(),
                         label: item.get("label").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        en_label: item.get("enLabel").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                         source: item.get("source").and_then(|v| v.as_str()).unwrap_or("Mod").to_string(),
+                        en_source: item.get("enSource").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                         mod_id: item.get("modId").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                         value: keybinds::normalize_options_value(
                             item.get("value").and_then(|v| v.as_str()).unwrap_or("key.keyboard.unknown"),

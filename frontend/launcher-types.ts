@@ -174,7 +174,9 @@ export interface KeybindOverride {
   defaultValue?: string
   modified?: boolean
   label?: string
+  enLabel?: string
   source?: string
+  enSource?: string
   modId?: string
   aliases?: string[]
   isMod?: boolean
@@ -214,7 +216,9 @@ export interface KeybindConfig {
 export interface ScannedModKey {
   keyId: string
   label: string
+  enLabel?: string
   source: string
+  enSource?: string
   modId?: string
   value: string
   instanceId: string
