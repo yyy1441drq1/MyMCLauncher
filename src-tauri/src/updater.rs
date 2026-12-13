@@ -1414,6 +1414,7 @@ fn extract_verified_exe_from_zip(
     Ok(())
 }
 
+#[cfg(test)]
 pub async fn download_verified_exe<F>(
     client: &reqwest::Client,
     url: &str,
