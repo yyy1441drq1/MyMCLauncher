@@ -171,8 +171,11 @@ export type UpdateInfo = {
 }
 export interface KeybindOverride {
   value: string
+  defaultValue?: string
+  modified?: boolean
   label?: string
   source?: string
+  modId?: string
   aliases?: string[]
   isMod?: boolean
   clearedBy?: string | null
@@ -200,7 +203,8 @@ export interface KeybindSyncSummary {
 
 export interface KeybindConfig {
   enabled: boolean
-  autoUnbindConflicts: boolean
+  syncFromGame?: boolean
+  autoUnbindConflicts?: boolean
   overrides: Record<string, KeybindOverride>
   issues: KeybindIssue[]
   ignoredPerInstance?: Record<string, string[]>
@@ -211,6 +215,7 @@ export interface ScannedModKey {
   keyId: string
   label: string
   source: string
+  modId?: string
   value: string
   instanceId: string
   instanceName: string
@@ -548,9 +553,11 @@ interface LauncherResults {
   updateInstall: { installing: boolean }
   keybindsConfig: KeybindConfig
   keybindsSet: { keybinds: KeybindConfig; cleared: string[] }
+  keybindsKeepOnly: { keybinds: KeybindConfig; cleared: string[] }
   keybindsRestore: KeybindConfig
   keybindsResetAll: KeybindConfig
   keybindsSyncAll: { keybinds: KeybindConfig; summary: KeybindSyncSummary }
+  keybindsAutoImportMods: { keybinds: KeybindConfig; added: number; refreshed: number; total: number }
   keybindsScanMods: ScannedModKey[]
   keybindsImportMods: { keybinds: KeybindConfig; added: number; cleared: string[] }
   keybindsResolveIssue: { keybinds: KeybindConfig; message: string }

@@ -1,80 +1,88 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { KeybindConfig, KeybindIssue, ScannedModKey } from './launcher-types'
+import type { KeybindConfig, KeybindIssue } from './launcher-types'
 import PxIcon from './PxIcon.vue'
-import PixelLoader from './PixelLoader.vue'
 
 interface KeyEntryView {
   keyId: string
   label: string
-  category: string
+  groupId: string
+  groupName: string
+  isMod: boolean
   source: string
   defaultValue: string
   value: string
   modified: boolean
-  isMod: boolean
   clearedBy: string | null
   aliases: string[]
 }
 
+interface KeyGroupView {
+  id: string
+  name: string
+  isMod: boolean
+  entries: KeyEntryView[]
+  modifiedCount: number
+  conflictCount: number
+}
+
+const VANILLA_GROUPS: ReadonlyArray<{ id: string; name: string }> = [
+  { id: 'vanilla:movement', name: '移动' },
+  { id: 'vanilla:gameplay', name: '游戏玩法' },
+  { id: 'vanilla:inventory', name: '物品栏' },
+  { id: 'vanilla:misc', name: '视角与杂项' },
+  { id: 'vanilla:multiplayer', name: '多人游戏' },
+]
+
+const VANILLA_GROUP_NAMES: Record<string, string> = Object.fromEntries(
+  VANILLA_GROUPS.map((g) => [g.id, g.name]),
+)
+
 const VANILLA_CATALOG: ReadonlyArray<{
   keyId: string
   label: string
-  category: string
+  groupId: string
   defaultValue: string
 }> = [
   // Movement
-  { keyId: 'key_key.forward', label: '前进', category: 'movement', defaultValue: 'key.keyboard.w' },
-  { keyId: 'key_key.back', label: '后退', category: 'movement', defaultValue: 'key.keyboard.s' },
-  { keyId: 'key_key.left', label: '向左移动', category: 'movement', defaultValue: 'key.keyboard.a' },
-  { keyId: 'key_key.right', label: '向右移动', category: 'movement', defaultValue: 'key.keyboard.d' },
-  { keyId: 'key_key.jump', label: '跳跃', category: 'movement', defaultValue: 'key.keyboard.space' },
-  { keyId: 'key_key.sneak', label: '潜行', category: 'movement', defaultValue: 'key.keyboard.left.shift' },
-  { keyId: 'key_key.sprint', label: '疾跑', category: 'movement', defaultValue: 'key.keyboard.left.control' },
+  { keyId: 'key_key.forward', label: '前进', groupId: 'vanilla:movement', defaultValue: 'key.keyboard.w' },
+  { keyId: 'key_key.back', label: '后退', groupId: 'vanilla:movement', defaultValue: 'key.keyboard.s' },
+  { keyId: 'key_key.left', label: '向左移动', groupId: 'vanilla:movement', defaultValue: 'key.keyboard.a' },
+  { keyId: 'key_key.right', label: '向右移动', groupId: 'vanilla:movement', defaultValue: 'key.keyboard.d' },
+  { keyId: 'key_key.jump', label: '跳跃', groupId: 'vanilla:movement', defaultValue: 'key.keyboard.space' },
+  { keyId: 'key_key.sneak', label: '潜行', groupId: 'vanilla:movement', defaultValue: 'key.keyboard.left.shift' },
+  { keyId: 'key_key.sprint', label: '疾跑', groupId: 'vanilla:movement', defaultValue: 'key.keyboard.left.control' },
   // Gameplay
-  { keyId: 'key_key.attack', label: '攻击 / 破坏', category: 'gameplay', defaultValue: 'key.mouse.left' },
-  { keyId: 'key_key.use', label: '使用物品 / 放置方块', category: 'gameplay', defaultValue: 'key.mouse.right' },
-  { keyId: 'key_key.pickItem', label: '选取方块', category: 'gameplay', defaultValue: 'key.mouse.middle' },
+  { keyId: 'key_key.attack', label: '攻击 / 破坏', groupId: 'vanilla:gameplay', defaultValue: 'key.mouse.left' },
+  { keyId: 'key_key.use', label: '使用物品 / 放置方块', groupId: 'vanilla:gameplay', defaultValue: 'key.mouse.right' },
+  { keyId: 'key_key.pickItem', label: '选取方块', groupId: 'vanilla:gameplay', defaultValue: 'key.mouse.middle' },
   // Inventory
-  { keyId: 'key_key.inventory', label: '打开 / 关闭物品栏', category: 'inventory', defaultValue: 'key.keyboard.e' },
-  { keyId: 'key_key.swapOffhand', label: '与副手交换物品', category: 'inventory', defaultValue: 'key.keyboard.f' },
-  { keyId: 'key_key.drop', label: '丢弃选中物品', category: 'inventory', defaultValue: 'key.keyboard.q' },
-  { keyId: 'key_key.hotbar.1', label: '快捷栏 1', category: 'inventory', defaultValue: 'key.keyboard.1' },
-  { keyId: 'key_key.hotbar.2', label: '快捷栏 2', category: 'inventory', defaultValue: 'key.keyboard.2' },
-  { keyId: 'key_key.hotbar.3', label: '快捷栏 3', category: 'inventory', defaultValue: 'key.keyboard.3' },
-  { keyId: 'key_key.hotbar.4', label: '快捷栏 4', category: 'inventory', defaultValue: 'key.keyboard.4' },
-  { keyId: 'key_key.hotbar.5', label: '快捷栏 5', category: 'inventory', defaultValue: 'key.keyboard.5' },
-  { keyId: 'key_key.hotbar.6', label: '快捷栏 6', category: 'inventory', defaultValue: 'key.keyboard.6' },
-  { keyId: 'key_key.hotbar.7', label: '快捷栏 7', category: 'inventory', defaultValue: 'key.keyboard.7' },
-  { keyId: 'key_key.hotbar.8', label: '快捷栏 8', category: 'inventory', defaultValue: 'key.keyboard.8' },
-  { keyId: 'key_key.hotbar.9', label: '快捷栏 9', category: 'inventory', defaultValue: 'key.keyboard.9' },
-  // Camera
-  { keyId: 'key_key.togglePerspective', label: '切换视角', category: 'camera', defaultValue: 'key.keyboard.f5' },
-  { keyId: 'key_key.smoothCamera', label: '切换电影视角', category: 'camera', defaultValue: 'key.keyboard.unknown' },
-  { keyId: 'key_key.screenshot', label: '截屏', category: 'camera', defaultValue: 'key.keyboard.f2' },
-  { keyId: 'key_key.fullscreen', label: '切换全屏', category: 'camera', defaultValue: 'key.keyboard.f11' },
-  { keyId: 'key_key.spectatorOutlines', label: '高亮玩家（旁观）', category: 'camera', defaultValue: 'key.keyboard.unknown' },
-  // UI & Creative
-  { keyId: 'key_key.advancements', label: '进度', category: 'ui', defaultValue: 'key.keyboard.l' },
-  { keyId: 'key_key.loadToolbarActivator', label: '读取快捷栏', category: 'ui', defaultValue: 'key.keyboard.x' },
-  { keyId: 'key_key.saveToolbarActivator', label: '保存快捷栏', category: 'ui', defaultValue: 'key.keyboard.c' },
+  { keyId: 'key_key.inventory', label: '打开 / 关闭物品栏', groupId: 'vanilla:inventory', defaultValue: 'key.keyboard.e' },
+  { keyId: 'key_key.swapOffhand', label: '与副手交换物品', groupId: 'vanilla:inventory', defaultValue: 'key.keyboard.f' },
+  { keyId: 'key_key.drop', label: '丢弃选中物品', groupId: 'vanilla:inventory', defaultValue: 'key.keyboard.q' },
+  { keyId: 'key_key.hotbar.1', label: '快捷栏 1', groupId: 'vanilla:inventory', defaultValue: 'key.keyboard.1' },
+  { keyId: 'key_key.hotbar.2', label: '快捷栏 2', groupId: 'vanilla:inventory', defaultValue: 'key.keyboard.2' },
+  { keyId: 'key_key.hotbar.3', label: '快捷栏 3', groupId: 'vanilla:inventory', defaultValue: 'key.keyboard.3' },
+  { keyId: 'key_key.hotbar.4', label: '快捷栏 4', groupId: 'vanilla:inventory', defaultValue: 'key.keyboard.4' },
+  { keyId: 'key_key.hotbar.5', label: '快捷栏 5', groupId: 'vanilla:inventory', defaultValue: 'key.keyboard.5' },
+  { keyId: 'key_key.hotbar.6', label: '快捷栏 6', groupId: 'vanilla:inventory', defaultValue: 'key.keyboard.6' },
+  { keyId: 'key_key.hotbar.7', label: '快捷栏 7', groupId: 'vanilla:inventory', defaultValue: 'key.keyboard.7' },
+  { keyId: 'key_key.hotbar.8', label: '快捷栏 8', groupId: 'vanilla:inventory', defaultValue: 'key.keyboard.8' },
+  { keyId: 'key_key.hotbar.9', label: '快捷栏 9', groupId: 'vanilla:inventory', defaultValue: 'key.keyboard.9' },
+  // Camera & Misc
+  { keyId: 'key_key.togglePerspective', label: '切换视角', groupId: 'vanilla:misc', defaultValue: 'key.keyboard.f5' },
+  { keyId: 'key_key.smoothCamera', label: '切换电影视角', groupId: 'vanilla:misc', defaultValue: 'key.keyboard.unknown' },
+  { keyId: 'key_key.screenshot', label: '截屏', groupId: 'vanilla:misc', defaultValue: 'key.keyboard.f2' },
+  { keyId: 'key_key.fullscreen', label: '切换全屏', groupId: 'vanilla:misc', defaultValue: 'key.keyboard.f11' },
+  { keyId: 'key_key.spectatorOutlines', label: '高亮玩家（旁观）', groupId: 'vanilla:misc', defaultValue: 'key.keyboard.unknown' },
+  { keyId: 'key_key.advancements', label: '进度', groupId: 'vanilla:misc', defaultValue: 'key.keyboard.l' },
+  { keyId: 'key_key.loadToolbarActivator', label: '读取快捷栏', groupId: 'vanilla:misc', defaultValue: 'key.keyboard.x' },
+  { keyId: 'key_key.saveToolbarActivator', label: '保存快捷栏', groupId: 'vanilla:misc', defaultValue: 'key.keyboard.c' },
   // Multiplayer
-  { keyId: 'key_key.chat', label: '打开聊天栏', category: 'multiplayer', defaultValue: 'key.keyboard.t' },
-  { keyId: 'key_key.command', label: '输入命令', category: 'multiplayer', defaultValue: 'key.keyboard.slash' },
-  { keyId: 'key_key.playerlist', label: '列出玩家', category: 'multiplayer', defaultValue: 'key.keyboard.tab' },
-  { keyId: 'key_key.socialInteractions', label: '社交界面', category: 'multiplayer', defaultValue: 'key.keyboard.p' },
-]
-
-const FILTER_TABS: ReadonlyArray<{ id: string; label: string }> = [
-  { id: 'all', label: '全部' },
-  { id: 'modified', label: '仅已改' },
-  { id: 'movement', label: '移动' },
-  { id: 'gameplay', label: '操作' },
-  { id: 'inventory', label: '物品栏' },
-  { id: 'camera', label: '视角' },
-  { id: 'ui', label: '界面' },
-  { id: 'multiplayer', label: '多人' },
-  { id: 'mod', label: 'Mod' },
+  { keyId: 'key_key.chat', label: '打开聊天栏', groupId: 'vanilla:multiplayer', defaultValue: 'key.keyboard.t' },
+  { keyId: 'key_key.command', label: '输入命令', groupId: 'vanilla:multiplayer', defaultValue: 'key.keyboard.slash' },
+  { keyId: 'key_key.playerlist', label: '列出玩家', groupId: 'vanilla:multiplayer', defaultValue: 'key.keyboard.tab' },
+  { keyId: 'key_key.socialInteractions', label: '社交界面', groupId: 'vanilla:multiplayer', defaultValue: 'key.keyboard.p' },
 ]
 
 const KB_ROWS: ReadonlyArray<ReadonlyArray<{ k: string; t: string; w?: string }>> = [
@@ -245,10 +253,12 @@ function mouseButtonToMcKey(btn: number): string {
 
 const props = defineProps<{ keybinds?: KeybindConfig }>()
 const api = window.launcher
+const zhCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
 
 const defaultConfig = (): KeybindConfig => ({
   enabled: true,
-  autoUnbindConflicts: true,
+  syncFromGame: true,
+  autoUnbindConflicts: false,
   overrides: {},
   issues: [],
   ignoredPerInstance: {},
@@ -267,29 +277,27 @@ watch(
   { deep: true },
 )
 
-const activeCategory = ref<string>('all')
+const activeTab = ref<'all' | 'conflicts' | 'modified' | 'vanilla' | 'mod'>('all')
+const selectedModGroup = ref<string>('all')
 const search = ref('')
 const selectedCap = ref<string | null>(null)
 const recordingId = ref<string | null>(null)
+const collapsedGroups = ref<Set<string>>(new Set())
 const healOpen = ref(true)
 const syncing = ref(false)
-const busy = ref(false)
+const scanningMods = ref(false)
 const bannerNotice = ref<{ text: string; undo?: KeybindConfig } | null>(null)
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 
-// Mod import dialog state
-const importDialog = ref<HTMLDialogElement | null>(null)
-const importLoading = ref(false)
-const importError = ref('')
-const scannedMods = ref<ScannedModKey[]>([])
-const importSelected = ref<Set<string>>(new Set())
+// Run auto-import once per session automatically on first open
+let autoImportedInSession = false
 
 function showFeedback(text: string, undoSnapshot?: KeybindConfig) {
   bannerNotice.value = { text, undo: undoSnapshot }
   if (noticeTimer) clearTimeout(noticeTimer)
   noticeTimer = setTimeout(() => {
     bannerNotice.value = null
-  }, 5200)
+  }, 5600)
 }
 
 function cloneConfig(): KeybindConfig {
@@ -304,12 +312,13 @@ const allEntries = computed<KeyEntryView[]>(() => {
     return {
       keyId: def.keyId,
       label: def.label,
-      category: def.category,
+      groupId: def.groupId,
+      groupName: VANILLA_GROUP_NAMES[def.groupId] || '原版',
+      isMod: false,
       source: '',
       defaultValue: def.defaultValue,
       value,
-      modified: Boolean(ov && !ov.clearedBy),
-      isMod: false,
+      modified: Boolean(ov && ov.modified !== false),
       clearedBy: ov?.clearedBy ?? null,
       aliases: ov?.aliases ?? [],
     }
@@ -318,15 +327,20 @@ const allEntries = computed<KeyEntryView[]>(() => {
   const vanillaSet = new Set(VANILLA_CATALOG.map((d) => d.keyId))
   for (const [keyId, ov] of Object.entries(overrides)) {
     if (vanillaSet.has(keyId)) continue
+    const groupName = (ov.source || '其他 Mod').trim()
+    const modKey = (ov.modId || groupName).toLowerCase()
+    const rawLabel = (ov.label || '').trim()
+    const cleanLabel = rawLabel.includes(' · ') ? rawLabel.split(' · ').slice(1).join(' · ').trim() : rawLabel
     list.push({
       keyId,
-      label: ov.label || keyId.replace(/^key_/, ''),
-      category: 'mod',
-      source: ov.source || 'Mod',
-      defaultValue: 'key.keyboard.unknown',
-      value: ov.value,
-      modified: !ov.clearedBy,
+      label: cleanLabel || groupName,
+      groupId: `mod:${modKey}`,
+      groupName,
       isMod: true,
+      source: groupName,
+      defaultValue: ov.defaultValue || 'key.keyboard.unknown',
+      value: ov.value,
+      modified: ov.modified === true,
       clearedBy: ov.clearedBy ?? null,
       aliases: ov.aliases ?? [],
     })
@@ -334,60 +348,206 @@ const allEntries = computed<KeyEntryView[]>(() => {
   return list
 })
 
+/** Exact (base + modifier) conflict index: only entries with >= 2 bindings sharing exact same key */
+const bindingsByExactValue = computed(() => {
+  const map = new Map<string, KeyEntryView[]>()
+  for (const entry of allEntries.value) {
+    if (!entry.value || entry.value === 'key.keyboard.unknown') continue
+    const list = map.get(entry.value)
+    if (list) list.push(entry)
+    else map.set(entry.value, [entry])
+  }
+  return map
+})
+
+function peersFor(entry: KeyEntryView): KeyEntryView[] {
+  if (!entry.value || entry.value === 'key.keyboard.unknown') return []
+  const all = bindingsByExactValue.value.get(entry.value)
+  if (!all || all.length <= 1) return []
+  return all.filter((item) => item.keyId !== entry.keyId)
+}
+
+function hasConflict(entry: KeyEntryView): boolean {
+  return peersFor(entry).length > 0
+}
+
+function conflictSummary(entry: KeyEntryView): string {
+  const peers = peersFor(entry)
+  if (!peers.length) return ''
+  const first = peers[0]
+  const firstTag = first.isMod ? `${first.groupName} · ${first.label}` : first.label
+  if (peers.length === 1) return `与「${firstTag}」同键`
+  return `与「${firstTag}」等 ${peers.length} 项同键`
+}
+
 const modifiedCount = computed(() => allEntries.value.filter((e) => e.modified).length)
-const clearedCount = computed(() => allEntries.value.filter((e) => Boolean(e.clearedBy)).length)
+const modKeyCount = computed(() => allEntries.value.filter((e) => e.isMod).length)
+const conflictKeyGroupCount = computed(() => {
+  let groups = 0
+  for (const list of bindingsByExactValue.value.values()) {
+    if (list.length > 1) groups += 1
+  }
+  return groups
+})
 const issues = computed<KeybindIssue[]>(() => localConfig.value.issues || [])
+
+const modGroupOptions = computed(() => {
+  const map = new Map<string, { id: string; name: string; count: number; conflicts: number }>()
+  for (const entry of allEntries.value) {
+    if (!entry.isMod) continue
+    const slot = map.get(entry.groupId) || { id: entry.groupId, name: entry.groupName, count: 0, conflicts: 0 }
+    slot.count += 1
+    if (hasConflict(entry)) slot.conflicts += 1
+    map.set(entry.groupId, slot)
+  }
+  return [...map.values()].sort((a, b) => zhCollator.compare(a.name, b.name))
+})
 
 const filteredEntries = computed(() => {
   const q = search.value.trim().toLowerCase()
-  const cat = activeCategory.value
+  const tab = activeTab.value
   const cap = selectedCap.value
+  const modFilter = selectedModGroup.value
   return allEntries.value.filter((entry) => {
-    if (cat === 'modified' && !entry.modified && !entry.clearedBy) return false
-    if (cat !== 'all' && cat !== 'modified' && entry.category !== cat) return false
+    if (tab === 'conflicts' && !hasConflict(entry)) return false
+    if (tab === 'modified' && !entry.modified) return false
+    if (tab === 'vanilla' && entry.isMod) return false
+    if (tab === 'mod' && !entry.isMod) return false
+    if (modFilter !== 'all' && entry.groupId !== modFilter) return false
     if (cap) {
       const base = (entry.value || '').split(':')[0]
       if (base !== cap) return false
     }
     if (q) {
-      const hay = `${entry.label} ${entry.keyId} ${entry.source} ${formatKey(entry.value)}`.toLowerCase()
+      const hay = `${entry.label} ${entry.groupName} ${entry.keyId} ${formatKey(entry.value)}`.toLowerCase()
       if (!hay.includes(q)) return false
     }
     return true
   })
 })
 
+const groupedSections = computed<KeyGroupView[]>(() => {
+  const map = new Map<string, KeyGroupView>()
+  for (const entry of filteredEntries.value) {
+    let grp = map.get(entry.groupId)
+    if (!grp) {
+      grp = {
+        id: entry.groupId,
+        name: entry.groupName,
+        isMod: entry.isMod,
+        entries: [],
+        modifiedCount: 0,
+        conflictCount: 0,
+      }
+      map.set(entry.groupId, grp)
+    }
+    grp.entries.push(entry)
+    if (entry.modified) grp.modifiedCount += 1
+    if (hasConflict(entry)) grp.conflictCount += 1
+  }
+
+  const vanillaOrder = new Map(VANILLA_GROUPS.map((g, i) => [g.id, i]))
+  const list = [...map.values()]
+  list.sort((a, b) => {
+    if (a.isMod !== b.isMod) return a.isMod ? 1 : -1
+    if (!a.isMod && !b.isMod) {
+      return (vanillaOrder.get(a.id) ?? 99) - (vanillaOrder.get(b.id) ?? 99)
+    }
+    return zhCollator.compare(a.name, b.name)
+  })
+  for (const grp of list) {
+    if (grp.isMod) {
+      grp.entries.sort((a, b) => zhCollator.compare(a.label, b.label))
+    }
+  }
+  return list
+})
+
+const allCollapsed = computed(
+  () => groupedSections.value.length > 0 && groupedSections.value.every((g) => collapsedGroups.value.has(g.id)),
+)
+
+function isGroupCollapsed(groupId: string): boolean {
+  // Always expand when actively searching or filtering by key cap
+  if (search.value.trim() || selectedCap.value || selectedModGroup.value !== 'all') return false
+  return collapsedGroups.value.has(groupId)
+}
+
+function toggleGroup(groupId: string) {
+  const next = new Set(collapsedGroups.value)
+  if (next.has(groupId)) next.delete(groupId)
+  else next.add(groupId)
+  collapsedGroups.value = next
+}
+
+function toggleAllGroups() {
+  if (allCollapsed.value) {
+    collapsedGroups.value = new Set()
+  } else {
+    collapsedGroups.value = new Set(groupedSections.value.map((g) => g.id))
+  }
+}
+
 function bindingsForCap(capKey: string) {
   return allEntries.value.filter((e) => (e.value || '').split(':')[0] === capKey)
 }
 
-function clearedForCap(capKey: string) {
-  return allEntries.value.filter((e) => e.clearedBy && (e.defaultValue || '').split(':')[0] === capKey)
+function capHasConflict(capKey: string): boolean {
+  const hits = bindingsForCap(capKey)
+  if (hits.length <= 1) return false
+  const seen = new Set<string>()
+  for (const h of hits) {
+    if (seen.has(h.value)) return true
+    seen.add(h.value)
+  }
+  return false
 }
 
 function shortCapLabel(hits: KeyEntryView[]) {
   if (hits.length === 0) return ''
-  if (hits.length === 1) return hits[0].label.replace(/^.*?·\s*/, '')
+  if (hits.length === 1) return hits[0].label
   return `${hits.length} 项`
 }
 
 function capTooltip(hits: KeyEntryView[]) {
   if (!hits.length) return '空闲按键'
-  return hits.map((h) => `${h.label} (${formatKey(h.value)})`).join(' / ')
+  return hits
+    .map((h) => `${h.isMod ? `[${h.groupName}] ` : ''}${h.label} (${formatKey(h.value)})`)
+    .join('\n')
 }
 
-async function toggleSetting(field: 'enabled' | 'autoUnbindConflicts', checked: boolean) {
+async function runAutoImportMods(manual = false) {
+  if (scanningMods.value) return
+  scanningMods.value = true
+  try {
+    const res = await api.call('keybindsAutoImportMods')
+    if (res?.keybinds) localConfig.value = res.keybinds
+    if (manual) {
+      showFeedback(
+        res?.total
+          ? `已扫描全部实例，共识别 ${res.total} 个 Mod 键位（新增 ${res.added ?? 0} 项，更新中文译名 ${res.refreshed ?? 0} 项）`
+          : '未在本地实例的 options.txt 中发现 Mod 键位（请先启动过一次带 Mod 的实例）',
+      )
+    }
+  } catch (err) {
+    if (manual) showFeedback(err instanceof Error ? err.message : String(err))
+  } finally {
+    scanningMods.value = false
+  }
+}
+
+async function toggleSetting(field: 'enabled' | 'syncFromGame', checked: boolean) {
   try {
     const next = await api.call('keybindsConfig', { [field]: checked })
     if (next) localConfig.value = next
     showFeedback(
       field === 'enabled'
         ? checked
-          ? '已开启启动前自动同步键位'
+          ? '已开启启动前自动同步键位到游戏'
           : '已暂停启动前自动同步键位'
         : checked
-          ? '已开启自动解绑所有冲突按键'
-          : '已关闭自动解绑冲突（仅覆盖已改项）',
+          ? '已开启游戏内改键自动回写到启动器'
+          : '已关闭游戏内改键自动回写',
     )
   } catch (err) {
     showFeedback(err instanceof Error ? err.message : String(err))
@@ -406,16 +566,36 @@ async function commitBinding(entry: KeyEntryView, newKey: string) {
       isMod: entry.isMod,
     })
     if (res?.keybinds) localConfig.value = res.keybinds
+    if (newKey === 'key.keyboard.unknown') {
+      showFeedback(`已将「${entry.label}」设为未绑定`, snapshot)
+    } else {
+      const sameKey = allEntries.value.filter((x) => x.keyId !== entry.keyId && x.value === newKey)
+      if (sameKey.length > 0) {
+        showFeedback(
+          `已将「${entry.label}」设为 ${formatKey(newKey)}（与另外 ${sameKey.length} 项同键共存，可点「仅留此项」单独保留）`,
+          snapshot,
+        )
+      } else {
+        showFeedback(`已将「${entry.label}」绑定为 ${formatKey(newKey)}`, snapshot)
+      }
+    }
+  } catch (err) {
+    showFeedback(err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function keepOnlyThis(entry: KeyEntryView) {
+  const snapshot = cloneConfig()
+  recordingId.value = null
+  try {
+    const res = await api.call('keybindsKeepOnly', { keyId: entry.keyId })
+    if (res?.keybinds) localConfig.value = res.keybinds
     const cleared = res?.cleared || []
     if (cleared.length > 0) {
       showFeedback(
-        `已将「${entry.label}」设为 ${formatKey(newKey)}，并自动解绑 ${cleared.length} 项冲突：${cleared.join('、')}`,
+        `已保留「${entry.label}」(${formatKey(entry.value)})，并解绑其余 ${cleared.length} 项：${cleared.slice(0, 4).join('、')}${cleared.length > 4 ? ' 等' : ''}`,
         snapshot,
       )
-    } else if (newKey === 'key.keyboard.unknown') {
-      showFeedback(`已将「${entry.label}」设为未绑定`, snapshot)
-    } else {
-      showFeedback(`已将「${entry.label}」绑定为 ${formatKey(newKey)}`, snapshot)
     }
   } catch (err) {
     showFeedback(err instanceof Error ? err.message : String(err))
@@ -428,12 +608,7 @@ async function resetSingle(entry: KeyEntryView) {
   try {
     const res = await api.call('keybindsSet', { keyId: entry.keyId, reset: true })
     if (res?.keybinds) localConfig.value = res.keybinds
-    showFeedback(
-      entry.isMod
-        ? `已移除 Mod 键位「${entry.label}」`
-        : `已还原「${entry.label}」为默认（${formatKey(entry.defaultValue)}）`,
-      snapshot,
-    )
+    showFeedback(`已还原「${entry.label}」为默认（${formatKey(entry.defaultValue)}）`, snapshot)
   } catch (err) {
     showFeedback(err instanceof Error ? err.message : String(err))
   }
@@ -445,7 +620,7 @@ async function resetAll() {
   try {
     const next = await api.call('keybindsResetAll')
     if (next) localConfig.value = next
-    showFeedback('已将全部全局键位还原为默认', snapshot)
+    showFeedback('已将全部改动过的键位还原为默认', snapshot)
   } catch (err) {
     showFeedback(err instanceof Error ? err.message : String(err))
   }
@@ -474,7 +649,7 @@ async function syncAllNow() {
       showFeedback(
         s.instances === 0
           ? '未检测到可同步的本地实例目录'
-          : `已同步至 ${s.instances} 个实例 · 写入 ${s.applied} 项 · 自动解绑 ${s.unboundConflicts} 项冲突` +
+          : `已同步至 ${s.instances} 个实例 · 写入 ${s.applied} 项改动` +
               (s.issuesFound ? ` · 发现 ${s.issuesFound} 项待迁移` : ''),
       )
     }
@@ -496,58 +671,11 @@ async function resolveIssue(issue: KeybindIssue, action: 'alias' | 'diff' | 'ign
   }
 }
 
-async function openImportDialog() {
-  importError.value = ''
-  importLoading.value = true
-  importSelected.value = new Set()
-  scannedMods.value = []
-  importDialog.value?.showModal()
-  try {
-    const found = await api.call('keybindsScanMods')
-    scannedMods.value = found || []
-    const existing = localConfig.value.overrides || {}
-    for (const item of scannedMods.value) {
-      if (!existing[item.keyId] && item.value !== 'key.keyboard.unknown') {
-        importSelected.value.add(item.keyId)
-      }
-    }
-  } catch (err) {
-    importError.value = err instanceof Error ? err.message : String(err)
-  } finally {
-    importLoading.value = false
-  }
-}
-
-function toggleImportItem(keyId: string) {
-  const next = new Set(importSelected.value)
-  if (next.has(keyId)) next.delete(keyId)
-  else next.add(keyId)
-  importSelected.value = next
-}
-
-async function confirmImport() {
-  const chosen = scannedMods.value.filter((item) => importSelected.value.has(item.keyId))
-  if (!chosen.length) {
-    importDialog.value?.close()
-    return
-  }
-  const snapshot = cloneConfig()
-  busy.value = true
-  try {
-    const res = await api.call('keybindsImportMods', { items: chosen })
-    if (res?.keybinds) localConfig.value = res.keybinds
-    importDialog.value?.close()
-    const cleared = res?.cleared || []
-    showFeedback(
-      `已导入 ${res?.added ?? chosen.length} 个 Mod 键位` +
-        (cleared.length ? `，其中自动解绑冲突：${cleared.join('、')}` : ''),
-      snapshot,
-    )
-  } catch (err) {
-    importError.value = err instanceof Error ? err.message : String(err)
-  } finally {
-    busy.value = false
-  }
+function inspectKeyCap(canonicalValue: string) {
+  const base = canonicalValue.split(':')[0]
+  selectedCap.value = base
+  activeTab.value = 'all'
+  selectedModGroup.value = 'all'
 }
 
 function onCapClick(capKey: string) {
@@ -608,6 +736,10 @@ onMounted(() => {
   window.addEventListener('keydown', handleKeyDown, true)
   window.addEventListener('mousedown', handleMouseDown, true)
   window.addEventListener('contextmenu', handleContextMenu, true)
+  if (!autoImportedInSession) {
+    autoImportedInSession = true
+    void runAutoImportMods(false)
+  }
 })
 
 onBeforeUnmount(() => {
@@ -626,21 +758,36 @@ onBeforeUnmount(() => {
         <div class="kb-title-line">
           <h2>全局统一键位</h2>
           <span class="kb-badge is-accent">已改 {{ modifiedCount }} 项</span>
-          <span v-if="clearedCount" class="kb-badge is-warn">冲突已解绑 {{ clearedCount }} 项</span>
-          <span class="kb-badge">1.12.2 ~ 26.1+</span>
+          <button
+            v-if="conflictKeyGroupCount"
+            type="button"
+            class="kb-badge is-warn kb-badge-btn"
+            title="点击查看所有同键多绑项"
+            @click="activeTab = 'conflicts'; selectedCap = null; selectedModGroup = 'all'"
+          >
+            同键多绑 {{ conflictKeyGroupCount }} 键
+          </button>
+          <span class="kb-badge">
+            {{ scanningMods ? '正在扫描 Mod 中文译名...' : `Mod 键位 ${modKeyCount} 项` }}
+          </span>
         </div>
         <div class="kb-head-actions">
           <button
             type="button"
             class="ghost kb-sm-btn"
-            :disabled="modifiedCount === 0 && clearedCount === 0"
+            :disabled="modifiedCount === 0"
             @click="resetAll"
           >
             还原默认
           </button>
-          <button type="button" class="secondary kb-act-btn" @click="openImportDialog">
+          <button
+            type="button"
+            class="secondary kb-act-btn"
+            :disabled="scanningMods"
+            @click="runAutoImportMods(true)"
+          >
             <PxIcon name="download" class="kb-btn-icon" />
-            <span>导入 Mod 键位</span>
+            <span>{{ scanningMods ? '扫描中...' : '重新扫描 Mod' }}</span>
           </button>
           <button type="button" class="primary kb-act-btn" :disabled="syncing" @click="syncAllNow">
             <PxIcon name="refresh" class="kb-btn-icon" />
@@ -650,14 +797,14 @@ onBeforeUnmount(() => {
       </div>
 
       <p class="summary muted small kb-head-sub">
-        仅将修改过的键位增量写入各实例 <span class="mono">options.txt</span>，未改动项保持各实例原样。
+        自动导入全部实例的 Mod 键位并读取游戏内中文译名；允许同键多绑共存，解绑与否完全由你决定。
       </p>
 
       <div class="kb-policy-grid">
         <label class="kb-policy-cell">
           <div class="kb-policy-text">
-            <b>启动前自动同步</b>
-            <span class="muted small">启动前写入并清理冲突，退出后自动复扫</span>
+            <b>启动前同步到游戏</b>
+            <span class="muted small">把在此修改过的键位增量写入实例 options.txt</span>
           </div>
           <input
             type="checkbox"
@@ -668,14 +815,14 @@ onBeforeUnmount(() => {
         </label>
         <label class="kb-policy-cell">
           <div class="kb-policy-text">
-            <b>自动解绑冲突按键</b>
-            <span class="muted small">保留全局设定，解绑同键冲突的原版及 Mod 键</span>
+            <b>游戏内改键自动回写</b>
+            <span class="muted small">退出游戏后自动把游戏内改过的键位同步回这里</span>
           </div>
           <input
             type="checkbox"
             class="pizza-switch"
-            :checked="localConfig.autoUnbindConflicts"
-            @change="toggleSetting('autoUnbindConflicts', ($event.target as HTMLInputElement).checked)"
+            :checked="localConfig.syncFromGame !== false"
+            @change="toggleSetting('syncFromGame', ($event.target as HTMLInputElement).checked)"
           />
         </label>
       </div>
@@ -712,9 +859,9 @@ onBeforeUnmount(() => {
             <span class="kb-badge">{{ issue.instanceName }}</span>
           </div>
           <div class="muted small">
-            原键 <span class="mono">{{ issue.keyId }}</span> 未找到
+            原键在实例中未找到
             <template v-if="issue.candidateKey">
-              → 疑似改名为 <b class="mono kb-ink">{{ issue.candidateKey }}</b>
+              → 发现疑似新键
               <span v-if="issue.similarity" class="kb-badge is-online">相似度 {{ issue.similarity }}%</span>
             </template>
           </div>
@@ -755,15 +902,17 @@ onBeforeUnmount(() => {
             正在录键：可直接点击下方虚拟键帽绑定，或按物理键盘 / 鼠标侧键
           </span>
           <template v-else-if="selectedCap">
-            <span class="kb-badge is-accent">已按「{{ formatKey(selectedCap) }}」筛选</span>
+            <span class="kb-badge is-accent">
+              已按「{{ formatKey(selectedCap) }}」筛选（{{ bindingsForCap(selectedCap).length }} 项）
+            </span>
             <button type="button" class="ghost kb-sm-btn" @click="selectedCap = null">显示全部</button>
           </template>
-          <span v-else class="muted small">点击任意键帽筛选绑定项；录键时也可直接点虚拟键帽</span>
+          <span v-else class="muted small">点击任意键帽查看该键上的全部绑定，多绑按键可自行决定保留哪项</span>
         </div>
         <div class="kb-legend">
-          <span><i class="kb-dot is-accent" />自定义同步</span>
-          <span><i class="kb-dot is-default" />默认占用</span>
-          <span><i class="kb-dot is-warn" />曾有冲突已解绑</span>
+          <span><i class="kb-dot is-accent" />已自定义</span>
+          <span><i class="kb-dot is-default" />已占用</span>
+          <span><i class="kb-dot is-warn" />同键多绑</span>
         </div>
       </div>
 
@@ -783,7 +932,7 @@ onBeforeUnmount(() => {
                   'has-default':
                     bindingsForCap(cap.k).length > 0 && !bindingsForCap(cap.k).some((h) => h.modified),
                   'is-selected': selectedCap === cap.k,
-                  'has-cleared': clearedForCap(cap.k).length > 0,
+                  'has-cleared': capHasConflict(cap.k),
                 },
               ]"
               :title="capTooltip(bindingsForCap(cap.k))"
@@ -807,6 +956,7 @@ onBeforeUnmount(() => {
               :class="{
                 'span-2': cap.span,
                 'has-custom': bindingsForCap(cap.k).some((h) => h.modified),
+                'has-cleared': capHasConflict(cap.k),
                 'is-selected': selectedCap === cap.k,
               }"
               :title="capTooltip(bindingsForCap(cap.k))"
@@ -820,202 +970,239 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- Filter + Search + Keybind List Card -->
+    <!-- Filter + Mod Picker + Grouped Keybind Sections -->
     <section class="card kb-list-card">
       <div class="kb-toolbar">
-        <div class="kb-filter-tabs" role="tablist" aria-label="键位分类">
+        <div class="kb-filter-tabs" role="tablist" aria-label="键位筛选">
           <button
-            v-for="tab in FILTER_TABS"
-            :key="tab.id"
             type="button"
             role="tab"
-            :aria-selected="activeCategory === tab.id"
-            :class="{ 'is-active': activeCategory === tab.id }"
-            @click="activeCategory = tab.id"
+            :aria-selected="activeTab === 'all'"
+            :class="{ 'is-active': activeTab === 'all' }"
+            @click="activeTab = 'all'"
           >
-            {{ tab.label }}
+            全部
           </button>
-        </div>
-        <div class="search-box grow kb-search-box">
-          <input
-            v-model="search"
-            type="search"
-            placeholder="搜索功能名、键位 ID、Mod 或按键..."
-            aria-label="搜索键位"
-          />
           <button
             type="button"
-            class="search-box-btn ghost"
-            aria-label="搜索键位"
-            tabindex="-1"
+            role="tab"
+            :aria-selected="activeTab === 'conflicts'"
+            :class="{ 'is-active': activeTab === 'conflicts' }"
+            @click="activeTab = 'conflicts'"
           >
-            <PxIcon name="search" />
+            同键多绑{{ conflictKeyGroupCount ? ` ${conflictKeyGroupCount}` : '' }}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'modified'"
+            :class="{ 'is-active': activeTab === 'modified' }"
+            @click="activeTab = 'modified'"
+          >
+            仅已改{{ modifiedCount ? ` ${modifiedCount}` : '' }}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'vanilla'"
+            :class="{ 'is-active': activeTab === 'vanilla' }"
+            @click="activeTab = 'vanilla'; selectedModGroup = 'all'"
+          >
+            原版
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'mod'"
+            :class="{ 'is-active': activeTab === 'mod' }"
+            @click="activeTab = 'mod'"
+          >
+            Mod
           </button>
         </div>
-      </div>
 
-      <div class="kb-entry-list">
-        <div
-          v-for="entry in filteredEntries"
-          :key="entry.keyId"
-          class="kb-entry-row"
-          :class="{
-            'is-modified': entry.modified,
-            'is-cleared': Boolean(entry.clearedBy && entry.value === 'key.keyboard.unknown'),
-          }"
-        >
-          <div class="kb-entry-info">
-            <div class="kb-title-line">
-              <span class="kb-entry-name">{{ entry.label }}</span>
-              <span v-if="entry.isMod" class="kb-badge">{{ entry.source || 'Mod' }}</span>
-              <span v-if="entry.modified" class="kb-badge is-accent">全局同步</span>
-              <span v-if="entry.aliases.length" class="kb-badge is-online">
-                含 {{ entry.aliases.length }} 个兼容别名
-              </span>
-              <span
-                v-if="entry.clearedBy && entry.value === 'key.keyboard.unknown'"
-                class="kb-badge is-warn"
-              >
-                因与「{{ entry.clearedBy }}」冲突已解绑
-              </span>
-            </div>
-            <div class="kb-entry-meta">
-              <span class="mono">{{ entry.keyId }}</span>
-              <span v-if="!entry.isMod">· 默认 {{ formatKey(entry.defaultValue) }}</span>
-            </div>
-          </div>
+        <div class="kb-toolbar-right">
+          <select
+            v-if="modGroupOptions.length && activeTab !== 'vanilla'"
+            v-model="selectedModGroup"
+            class="kb-mod-select"
+            aria-label="按 Mod 筛选"
+          >
+            <option value="all">全部 Mod（{{ modGroupOptions.length }} 个）</option>
+            <option v-for="m in modGroupOptions" :key="m.id" :value="m.id">
+              {{ m.name }}（{{ m.count }}{{ m.conflicts ? ` · 多绑 ${m.conflicts}` : '' }}）
+            </option>
+          </select>
 
-          <div class="kb-entry-ctrl">
-            <div class="kb-pill-wrap">
-              <button
-                type="button"
-                class="kb-pill"
-                :class="{
-                  'is-recording': recordingId === entry.keyId,
-                  'is-cleared': Boolean(entry.clearedBy && entry.value === 'key.keyboard.unknown'),
-                  'is-unbound': !entry.clearedBy && entry.value === 'key.keyboard.unknown',
-                  'is-modified': entry.modified && entry.value !== 'key.keyboard.unknown',
-                }"
-                :title="
-                  recordingId === entry.keyId
-                    ? '按 Esc 取消，或按键盘 / 鼠标侧键 / 点击上方虚拟键帽'
-                    : '点击开始录键（支持键盘、组合键与鼠标侧键）'
-                "
-                @click="onPillClick(entry)"
-              >
-                {{
-                  recordingId === entry.keyId
-                    ? '按下按键 / 侧键...'
-                    : entry.clearedBy && entry.value === 'key.keyboard.unknown'
-                      ? '冲突已解绑'
-                      : formatKey(entry.value)
-                }}
-              </button>
-              <button
-                v-if="recordingId !== entry.keyId && entry.value !== 'key.keyboard.unknown'"
-                type="button"
-                class="kb-pill-x"
-                aria-label="设为未绑定"
-                title="设为未绑定"
-                @click.stop="commitBinding(entry, 'key.keyboard.unknown')"
-              >
-                <PxIcon name="close" class="kb-mini-icon" />
-              </button>
-            </div>
+          <div class="search-box grow kb-search-box">
+            <input
+              v-model="search"
+              type="search"
+              placeholder="搜索功能中文名、Mod 或按键..."
+              aria-label="搜索键位"
+            />
             <button
               type="button"
-              class="ghost kb-row-reset"
-              :class="{ 'is-hidden': !entry.modified && !entry.clearedBy && !entry.isMod }"
-              :aria-label="entry.isMod ? '移除 Mod 键位' : '还原默认'"
-              :title="entry.isMod ? '从全局移除' : '还原默认'"
-              @click="resetSingle(entry)"
+              class="search-box-btn ghost"
+              aria-label="搜索键位"
+              tabindex="-1"
             >
-              <PxIcon :name="entry.isMod ? 'trash' : 'refresh'" class="kb-btn-icon" />
+              <PxIcon name="search" />
             </button>
           </div>
-        </div>
 
-        <div v-if="!filteredEntries.length" class="kb-empty muted small">
-          当前筛选下没有匹配的键位
-          <button v-if="selectedCap || search" type="button" class="ghost kb-sm-btn" @click="selectedCap = null; search = ''">
-            清除筛选
+          <button
+            v-if="groupedSections.length > 1 && !search.trim() && !selectedCap"
+            type="button"
+            class="ghost kb-sm-btn"
+            @click="toggleAllGroups"
+          >
+            {{ allCollapsed ? '展开全部' : '折叠全部' }}
           </button>
         </div>
       </div>
-    </section>
 
-    <!-- Mod Keybind Import Dialog -->
-    <dialog ref="importDialog" class="kb-import-dialog">
-      <div class="kb-dialog-head">
-        <div class="kb-dialog-brand">
-          <span class="kb-dialog-dot" />
-          <b>PIZZA · 从实例导入 Mod 键位</b>
-        </div>
-        <button
-          type="button"
-          class="ghost kb-dialog-close"
-          aria-label="关闭"
-          @click="importDialog?.close()"
+      <!-- Minecraft-style Per-Category & Per-Mod Grouped Sections -->
+      <div v-if="groupedSections.length" class="kb-groups">
+        <div
+          v-for="group in groupedSections"
+          :key="group.id"
+          class="kb-group"
+          :class="{ 'is-collapsed': isGroupCollapsed(group.id) }"
         >
-          <PxIcon name="close" class="kb-btn-icon" />
-        </button>
-      </div>
-      <div class="kb-dialog-body">
-        <div v-if="importLoading" class="kb-dialog-loading">
-          <PixelLoader />
-          <span class="muted small">正在扫描各实例的 options.txt...</span>
-        </div>
-        <p v-else-if="importError" class="small notice-error" role="alert">{{ importError }}</p>
-        <div v-else-if="!scannedMods.length" class="kb-empty muted small">
-          暂未在本地实例的 <span class="mono">options.txt</span> 中发现 Mod 键位。启动过一次带 Mod 的实例后再来扫描即可。
-        </div>
-        <template v-else>
-          <p class="muted small" style="margin: 0">
-            扫描到 {{ scannedMods.length }} 个 Mod 键位。导入后仅在包含对应键位的实例中生效，不会污染原版实例：
-          </p>
-          <div class="kb-import-list">
-            <button
-              v-for="item in scannedMods"
-              :key="item.keyId"
-              type="button"
-              class="kb-import-row"
+          <button
+            type="button"
+            class="kb-group-head"
+            :aria-expanded="!isGroupCollapsed(group.id)"
+            @click="toggleGroup(group.id)"
+          >
+            <div class="kb-title-line">
+              <span class="kb-group-title">{{ group.name }}</span>
+              <span class="kb-badge">{{ group.isMod ? 'Mod' : '原版' }}</span>
+              <span class="kb-group-count muted small">{{ group.entries.length }} 项</span>
+              <span v-if="group.modifiedCount" class="kb-badge is-accent">
+                已改 {{ group.modifiedCount }}
+              </span>
+              <span v-if="group.conflictCount" class="kb-badge is-warn">
+                同键 {{ group.conflictCount }}
+              </span>
+            </div>
+            <PxIcon
+              name="chevronDown"
+              class="kb-chev"
+              :class="{ 'is-open': !isGroupCollapsed(group.id) }"
+            />
+          </button>
+
+          <div v-if="!isGroupCollapsed(group.id)" class="kb-entry-list">
+            <div
+              v-for="entry in group.entries"
+              :key="entry.keyId"
+              class="kb-entry-row"
               :class="{
-                'is-checked': importSelected.has(item.keyId),
-                'is-already': Boolean(localConfig.overrides[item.keyId]),
+                'is-modified': entry.modified,
+                'is-conflict': hasConflict(entry),
               }"
-              :disabled="Boolean(localConfig.overrides[item.keyId])"
-              @click="toggleImportItem(item.keyId)"
             >
               <div class="kb-entry-info">
                 <div class="kb-title-line">
-                  <b>{{ item.label }}</b>
-                  <span class="kb-badge">{{ item.source }}</span>
-                  <span v-if="localConfig.overrides[item.keyId]" class="kb-badge is-online">已导入</span>
+                  <span class="kb-entry-name" :title="entry.keyId">{{ entry.label }}</span>
+                  <span v-if="entry.modified" class="kb-badge is-accent">已修改</span>
+                  <button
+                    v-if="hasConflict(entry)"
+                    type="button"
+                    class="kb-badge is-warn kb-badge-btn"
+                    title="点击查看共用此按键的全部功能"
+                    @click="inspectKeyCap(entry.value)"
+                  >
+                    {{ conflictSummary(entry) }}
+                  </button>
+                  <span v-if="entry.aliases.length" class="kb-badge is-online">
+                    含 {{ entry.aliases.length }} 个兼容别名
+                  </span>
                 </div>
-                <div class="kb-entry-meta mono">
-                  {{ item.keyId }} · {{ item.instanceName }}
+                <div
+                  v-if="entry.modified && entry.defaultValue !== entry.value"
+                  class="kb-entry-meta"
+                >
+                  <span>默认 {{ formatKey(entry.defaultValue) }}</span>
+                  <span v-if="entry.clearedBy && entry.value === 'key.keyboard.unknown'">
+                    · 为保留「{{ entry.clearedBy }}」已解绑
+                  </span>
                 </div>
               </div>
-              <span
-                class="kb-badge mono"
-                :class="{ 'is-accent': importSelected.has(item.keyId) && !localConfig.overrides[item.keyId] }"
-              >
-                {{ formatKey(item.value) }}
-              </span>
-            </button>
+
+              <div class="kb-entry-ctrl">
+                <button
+                  v-if="hasConflict(entry) && recordingId !== entry.keyId"
+                  type="button"
+                  class="ghost kb-keep-btn"
+                  :title="`保留「${entry.label}」并解绑共用 ${formatKey(entry.value)} 的其余 ${peersFor(entry).length} 项`"
+                  @click="keepOnlyThis(entry)"
+                >
+                  仅留此项
+                </button>
+                <div class="kb-pill-wrap">
+                  <button
+                    type="button"
+                    class="kb-pill"
+                    :class="{
+                      'is-recording': recordingId === entry.keyId,
+                      'is-conflict': hasConflict(entry) && recordingId !== entry.keyId,
+                      'is-unbound': entry.value === 'key.keyboard.unknown',
+                      'is-modified': entry.modified && entry.value !== 'key.keyboard.unknown' && !hasConflict(entry),
+                    }"
+                    :title="
+                      recordingId === entry.keyId
+                        ? '按 Esc 取消，或按键盘 / 鼠标侧键 / 点击上方虚拟键帽'
+                        : '点击开始录键（支持键盘、组合键与鼠标侧键；可与其他功能共用同一按键）'
+                    "
+                    @click="onPillClick(entry)"
+                  >
+                    {{
+                      recordingId === entry.keyId
+                        ? '按下按键 / 侧键...'
+                        : formatKey(entry.value)
+                    }}
+                  </button>
+                  <button
+                    v-if="recordingId !== entry.keyId && entry.value !== 'key.keyboard.unknown'"
+                    type="button"
+                    class="kb-pill-x"
+                    aria-label="设为未绑定"
+                    title="解绑此项"
+                    @click.stop="commitBinding(entry, 'key.keyboard.unknown')"
+                  >
+                    <PxIcon name="close" class="kb-mini-icon" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  class="ghost kb-row-reset"
+                  :class="{ 'is-hidden': !entry.modified && !entry.clearedBy }"
+                  aria-label="还原默认"
+                  title="还原默认"
+                  @click="resetSingle(entry)"
+                >
+                  <PxIcon name="refresh" class="kb-btn-icon" />
+                </button>
+              </div>
+            </div>
           </div>
-        </template>
+        </div>
       </div>
-      <div class="kb-dialog-foot">
+
+      <div v-else class="kb-empty muted small">
+        当前筛选下没有匹配的键位
         <button
+          v-if="selectedCap || search || selectedModGroup !== 'all' || activeTab !== 'all'"
           type="button"
-          class="primary"
-          :disabled="busy || importLoading || importSelected.size === 0"
-          @click="confirmImport"
+          class="ghost kb-sm-btn"
+          @click="selectedCap = null; search = ''; selectedModGroup = 'all'; activeTab = 'all'"
         >
-          导入已选键位（{{ importSelected.size }}）
+          清除筛选
         </button>
       </div>
-    </dialog>
+    </section>
   </div>
 </template>

@@ -10009,6 +10009,7 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   flex: 1;
 }
 .kb-mouse-cap {
+  position: relative;
   min-width: 0;
   min-height: 44px;
   padding: 6px 7px;
@@ -10052,8 +10053,31 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
 .kb-mouse-cap.is-selected .kb-cap-lbl {
   color: var(--sel-ink);
 }
+.kb-mouse-cap.has-cleared::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  background: #d97706;
+}
+[data-theme="dark"] .kb-mouse-cap.has-cleared::after {
+  background: #fbbf24;
+}
 
-/* Filter Toolbar + Canonical Unified Search Box */
+.kb-badge-btn {
+  border: 0;
+  cursor: pointer;
+  min-height: 0;
+  transition: filter var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.kb-badge-btn:hover {
+  filter: brightness(0.95);
+}
+
+/* Filter Toolbar + Mod Picker + Canonical Unified Search Box */
 .kb-toolbar {
   display: flex;
   align-items: center;
@@ -10061,14 +10085,29 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   gap: 10px;
   flex-wrap: wrap;
 }
+.kb-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 320px;
+  min-width: 240px;
+  flex-wrap: wrap;
+}
+.kb-mod-select {
+  min-height: 34px;
+  height: 34px;
+  max-width: 220px;
+  font-size: 12.5px;
+  flex: 0 1 190px;
+}
 .kb-filter-tabs {
   overflow-x: auto;
   scrollbar-width: none;
   max-width: 100%;
 }
 .kb-search-box {
-  flex: 1 1 220px;
-  min-width: 190px;
+  flex: 1 1 200px;
+  min-width: 170px;
 }
 .kb-search-box > input[type="search"] {
   min-height: 34px;
@@ -10086,30 +10125,97 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   height: 15px;
 }
 
-/* Keybind Rows */
-.kb-entry-list {
+/* Minecraft-style Per-Category & Per-Mod Grouped Sections */
+.kb-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.kb-group {
+  background: var(--surface);
+  border-radius: var(--radius-sub);
+  padding: 6px;
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.kb-group-head {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.kb-group-head:hover {
+  background: color-mix(in srgb, var(--selection) 42%, transparent);
+}
+.kb-group-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--ink);
+}
+.kb-group-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Keybind Rows inside each group */
+.kb-entry-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 .kb-entry-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 10px 14px;
-  border-radius: var(--radius-sub);
-  background: var(--surface);
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--card);
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 .kb-entry-row:hover {
-  background: color-mix(in srgb, var(--surface) 78%, var(--selection) 22%);
+  background: color-mix(in srgb, var(--card) 82%, var(--selection) 18%);
 }
 .kb-entry-row.is-modified {
-  background: color-mix(in srgb, var(--surface) 90%, var(--accent) 10%);
+  background: color-mix(in srgb, var(--card) 92%, var(--accent) 8%);
 }
-.kb-entry-row.is-cleared {
-  background: color-mix(in srgb, var(--surface) 88%, #d97706 12%);
+.kb-entry-row.is-conflict {
+  background: color-mix(in srgb, var(--card) 92%, #d97706 8%);
+}
+[data-theme="dark"] .kb-entry-row.is-conflict {
+  background: color-mix(in srgb, var(--card) 90%, #fbbf24 10%);
+}
+.kb-keep-btn {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border-radius: var(--radius-sm);
+  color: #b45309;
+  background: color-mix(in srgb, #d97706 14%, transparent);
+}
+.kb-keep-btn:hover {
+  background: color-mix(in srgb, #d97706 24%, transparent);
+  color: #92400e;
+}
+[data-theme="dark"] .kb-keep-btn {
+  color: #fbbf24;
+  background: color-mix(in srgb, #fbbf24 16%, transparent);
+}
+[data-theme="dark"] .kb-keep-btn:hover {
+  background: color-mix(in srgb, #fbbf24 26%, transparent);
+  color: #fde68a;
 }
 .kb-entry-info {
   display: flex;
@@ -10148,8 +10254,7 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   padding: 0 14px;
   border: 0;
   border-radius: var(--radius-md);
-  background: var(--card);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  background: var(--surface);
   color: var(--ink);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -10166,7 +10271,6 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
 }
 [data-theme="dark"] .kb-pill {
   background: var(--control);
-  box-shadow: none;
 }
 .kb-pill:hover {
   background: var(--selection);
@@ -10186,6 +10290,15 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   font-weight: 650;
   box-shadow: none;
 }
+.kb-pill.is-conflict {
+  background: color-mix(in srgb, #d97706 16%, transparent);
+  color: #b45309;
+  box-shadow: none;
+}
+[data-theme="dark"] .kb-pill.is-conflict {
+  background: color-mix(in srgb, #fbbf24 18%, transparent);
+  color: #fbbf24;
+}
 .kb-pill.is-cleared {
   background: color-mix(in srgb, #d97706 16%, transparent);
   color: #b45309;
@@ -10193,7 +10306,16 @@ button.ob-dir-item { font: inherit; color: inherit; text-align: left; }
   font-weight: 750;
   box-shadow: none;
 }
-[data-theme="dark"] .kb-pill.is-cleared {
+[data-theme="dark"] .kb-pill.is-conflict {
+  background: color-mix(in srgb, #d97706 16%, transparent);
+  color: #b45309;
+  box-shadow: none;
+}
+[data-theme="dark"] .kb-pill.is-conflict {
+  background: color-mix(in srgb, #fbbf24 18%, transparent);
+  color: #fbbf24;
+}
+.kb-pill.is-cleared {
   background: color-mix(in srgb, #fbbf24 18%, transparent);
   color: #fbbf24;
 }

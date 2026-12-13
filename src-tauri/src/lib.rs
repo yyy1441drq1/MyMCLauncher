@@ -1946,11 +1946,12 @@ async fn launcher_call(
                 .unwrap_or_default();
             let exit_kb_target = launch_kb_target.clone();
 
-            let (mut child, pre_kb_issues) = tokio::task::spawn_blocking(move || -> Result<(std::process::Child, Vec<keybinds::KeybindIssue>), String> {
-                // Best-effort pre-launch incremental keybind sync & conflict auto-unbind (never blocks launch)
+            let (mut child, pre_kb_issues, pre_launch_keys) = tokio::task::spawn_blocking(move || -> Result<(std::process::Child, Vec<keybinds::KeybindIssue>, HashMap<String, String>), String> {
+                // Best-effort pre-launch incremental keybind sync (never blocks launch)
                 let pre_issues = keybinds::sync_instance_options(&launch_kb_cfg, &launch_kb_target)
                     .map(|o| o.issues)
                     .unwrap_or_default();
+                let pre_keys = keybinds::read_options_key_map(&launch_game_dir);
                 let java_exe = match explicit_java {
                     Some(p) => p,
                     None => {
@@ -1981,7 +1982,7 @@ async fn launcher_call(
                     launcher_version: APP_VERSION.into(),
                     on_lan_port: Some(on_lan_port),
                 })?;
-                Ok((spawned, pre_issues))
+                Ok((spawned, pre_issues, pre_keys))
             })
             .await
             .map_err(|e| format!("启动任务异常：{e}"))??;
@@ -2034,13 +2035,25 @@ async fn launcher_call(
                 let _ = child.wait();
                 run_exit.remove(&id_exit);
                 let elapsed = now_ms().saturating_sub(started_at);
+                // Read options.txt & localize any in-game changes OUTSIDE the state lock
+                let post_exit_keys = keybinds::read_options_key_map(Path::new(&exit_kb_target.game_dir));
+                let mut kb_work = state_exit
+                    .lock()
+                    .ok()
+                    .map(|g| g.stored.keybinds.clone());
+                let mut captured_changes = 0usize;
+                if let Some(ref mut kb_cfg) = kb_work {
+                    captured_changes = keybinds::absorb_in_game_changes(
+                        kb_cfg,
+                        &exit_kb_target,
+                        &pre_launch_keys,
+                        &post_exit_keys,
+                    );
+                }
                 if let Ok(mut g) = state_exit.lock() {
                     g.play_started_at.remove(&id_exit);
-                    // Post-exit keybind re-sweep: catch newly materialized Mod defaults & update rename issues
-                    let kb_cfg = g.stored.keybinds.clone();
-                    if let Ok(out) = keybinds::sync_instance_options(&kb_cfg, &exit_kb_target) {
-                        g.stored.keybinds.issues.retain(|i| i.instance_id != id_exit);
-                        g.stored.keybinds.issues.extend(out.issues);
+                    if let Some(kb_cfg) = kb_work {
+                        g.stored.keybinds = kb_cfg;
                     }
                     if is_ext {
                         g.stored.external_settings.entry(id_exit.clone()).or_default().playtime_ms += elapsed;
@@ -2052,6 +2065,12 @@ async fn launcher_call(
                     }
                     g.sequence += 1;
                     let _ = g.save();
+                }
+                if captured_changes > 0 {
+                    let _ = app_exit.emit(
+                        "launcher:notice",
+                        json!({ "text": format!("已同步游戏内更改的 {captured_changes} 项键位到全局配置") }),
+                    );
                 }
                 if hide_on_launch {
                     if let Some(w) = app_exit.get_webview_window("main") {
@@ -4774,9 +4793,10 @@ async fn launcher_call(
                 if let Some(enabled) = data.get("enabled").and_then(|v| v.as_bool()) {
                     g.stored.keybinds.enabled = enabled;
                 }
-                if let Some(auto_unbind) = data.get("autoUnbindConflicts").and_then(|v| v.as_bool()) {
-                    g.stored.keybinds.auto_unbind_conflicts = auto_unbind;
+                if let Some(sync_from_game) = data.get("syncFromGame").and_then(|v| v.as_bool()) {
+                    g.stored.keybinds.sync_from_game = sync_from_game;
                 }
+                g.stored.keybinds.auto_unbind_conflicts = false;
                 g.sequence += 1;
                 g.save()?;
                 g.stored.keybinds.clone()
@@ -4804,7 +4824,7 @@ async fn launcher_call(
             let (kb, cleared) = {
                 let mut g = state_arc.lock().map_err(|_| "状态锁异常")?;
                 let cleared = if reset {
-                    g.stored.keybinds.overrides.remove(&key_id);
+                    keybinds::reset_single_override(&mut g.stored.keybinds, &key_id);
                     Vec::new()
                 } else {
                     keybinds::set_override(
@@ -4816,6 +4836,24 @@ async fn launcher_call(
                         is_mod,
                     )
                 };
+                g.sequence += 1;
+                g.save()?;
+                (g.stored.keybinds.clone(), cleared)
+            };
+            push_snapshot(&app, &state_arc, &running);
+            Ok(json!({ "keybinds": kb, "cleared": cleared }))
+        }
+        "keybindsKeepOnly" => {
+            let key_id = data
+                .get("keyId")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("缺少键位 ID")?
+                .to_string();
+            let (kb, cleared) = {
+                let mut g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let cleared = keybinds::keep_only_for_key(&mut g.stored.keybinds, &key_id)?;
                 g.sequence += 1;
                 g.save()?;
                 (g.stored.keybinds.clone(), cleared)
@@ -4841,7 +4879,11 @@ async fn launcher_call(
         "keybindsResetAll" => {
             let kb = {
                 let mut g = state_arc.lock().map_err(|_| "状态锁异常")?;
-                g.stored.keybinds.overrides.clear();
+                // Restore vanilla keys by removing overrides; restore Mod keys to their scanned defaults
+                let keys: Vec<String> = g.stored.keybinds.overrides.keys().cloned().collect();
+                for k in keys {
+                    keybinds::reset_single_override(&mut g.stored.keybinds, &k);
+                }
                 g.stored.keybinds.issues.clear();
                 g.sequence += 1;
                 g.save()?;
@@ -4882,6 +4924,44 @@ async fn launcher_call(
             push_snapshot(&app, &state_arc, &running);
             Ok(json!({ "keybinds": kb_done, "summary": summary }))
         }
+        "keybindsAutoImportMods" => {
+            let targets = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                g.all_instances()
+                    .into_iter()
+                    .map(|inst| keybinds::InstanceSyncTarget {
+                        id: inst.id,
+                        name: inst.name,
+                        version: inst.version,
+                        loader: inst.loader,
+                        game_dir: inst.directory,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let scanned = tokio::task::spawn_blocking(move || keybinds::scan_mod_keys(&targets))
+                .await
+                .map_err(|e| format!("扫描 Mod 键位失败：{e}"))?;
+            let total_scanned = scanned.len();
+            let (kb, added, refreshed) = {
+                let mut g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let (added, refreshed) =
+                    keybinds::import_scanned_mod_keys(&mut g.stored.keybinds, &scanned);
+                if added > 0 || refreshed > 0 {
+                    g.sequence += 1;
+                    g.save()?;
+                }
+                (g.stored.keybinds.clone(), added, refreshed)
+            };
+            if added > 0 || refreshed > 0 {
+                push_snapshot(&app, &state_arc, &running);
+            }
+            Ok(json!({
+                "keybinds": kb,
+                "added": added,
+                "refreshed": refreshed,
+                "total": total_scanned,
+            }))
+        }
         "keybindsScanMods" => {
             let targets = {
                 let g = state_arc.lock().map_err(|_| "状态锁异常")?;
@@ -4907,77 +4987,35 @@ async fn launcher_call(
                 .and_then(|v| v.as_array())
                 .cloned()
                 .unwrap_or_default();
-            let (kb, added, cleared) = {
+            let (kb, added) = {
                 let mut g = state_arc.lock().map_err(|_| "状态锁异常")?;
-                let mut added = 0usize;
-                let mut cleared = Vec::new();
+                let mut parsed: Vec<keybinds::ScannedModKey> = Vec::new();
                 for item in items {
                     let Some(key_id) = item.get("keyId").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
                         continue;
                     };
-                    if g.stored.keybinds.overrides.contains_key(key_id) {
-                        continue;
-                    }
-                    let raw_val = item
-                        .get("value")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("key.keyboard.unknown");
-                    let norm_val = keybinds::normalize_options_value(raw_val);
-                    let label = item
-                        .get("label")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let source = item
-                        .get("source")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("Mod")
-                        .to_string();
-
-                    // If autoUnbindConflicts is ON and an existing global override already holds this key,
-                    // preserve the user's global binding and import the Mod key as conflict-cleared.
-                    let mut final_val = norm_val.clone();
-                    let mut cleared_by = None;
-                    if g.stored.keybinds.auto_unbind_conflicts && !keybinds::is_unbound_value(&norm_val) {
-                        if let Some((holder_id, holder)) = g
-                            .stored
-                            .keybinds
-                            .overrides
-                            .iter()
-                            .find(|(_, ov)| keybinds::normalize_options_value(&ov.value) == norm_val)
-                        {
-                            let holder_name = if !holder.label.is_empty() {
-                                holder.label.clone()
-                            } else {
-                                keybinds::find_vanilla(holder_id)
-                                    .map(|d| d.label.to_string())
-                                    .unwrap_or_else(|| holder_id.clone())
-                            };
-                            final_val = "key.keyboard.unknown".into();
-                            cleared_by = Some(holder_name.clone());
-                            cleared.push(format!("{label}（冲突：{holder_name}）"));
-                        }
-                    }
-
-                    g.stored.keybinds.overrides.insert(
-                        key_id.to_string(),
-                        keybinds::KeybindOverride {
-                            value: final_val,
-                            label,
-                            source,
-                            aliases: Vec::new(),
-                            is_mod: true,
-                            cleared_by,
-                        },
-                    );
-                    added += 1;
+                    parsed.push(keybinds::ScannedModKey {
+                        key_id: key_id.to_string(),
+                        label: item.get("label").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        source: item.get("source").and_then(|v| v.as_str()).unwrap_or("Mod").to_string(),
+                        mod_id: item.get("modId").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        value: keybinds::normalize_options_value(
+                            item.get("value").and_then(|v| v.as_str()).unwrap_or("key.keyboard.unknown"),
+                        ),
+                        instance_id: String::new(),
+                        instance_name: String::new(),
+                    });
                 }
-                g.sequence += 1;
-                g.save()?;
-                (g.stored.keybinds.clone(), added, cleared)
+                let (added, refreshed) =
+                    keybinds::import_scanned_mod_keys(&mut g.stored.keybinds, &parsed);
+                if added > 0 || refreshed > 0 {
+                    g.sequence += 1;
+                    g.save()?;
+                }
+                (g.stored.keybinds.clone(), added)
             };
             push_snapshot(&app, &state_arc, &running);
-            Ok(json!({ "keybinds": kb, "added": added, "cleared": cleared }))
+            Ok(json!({ "keybinds": kb, "added": added, "cleared": Vec::<String>::new() }))
         }
         "keybindsResolveIssue" => {
             let issue_id = data

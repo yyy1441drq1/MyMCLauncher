@@ -2311,7 +2311,11 @@ pub fn list_instance_files(game_dir: &Path, kind: &str) -> Result<Vec<InstanceFi
     Ok(out)
 }
 
-fn lookup_local_mod_cn_title(id: &str, name: &str) -> Option<String> {
+pub(crate) fn has_cjk_text(s: &str) -> bool {
+    has_cjk(s)
+}
+
+pub(crate) fn lookup_local_mod_cn_title(id: &str, name: &str) -> Option<String> {
     if has_cjk(name) {
         return None;
     }
@@ -2610,7 +2614,14 @@ pub fn read_mod_jar_metadata(jar_path: &Path) -> Vec<Value> {
                 }
                 if let Some((k, v)) = t.split_once('=') {
                     let key = k.trim();
-                    let val = v.trim().trim_matches('"').trim_matches('\'');
+                    let raw_v = v.trim();
+                    let val = if let Some(rest) = raw_v.strip_prefix('"') {
+                        rest.split('"').next().unwrap_or("").trim()
+                    } else if let Some(rest) = raw_v.strip_prefix('\'') {
+                        rest.split('\'').next().unwrap_or("").trim()
+                    } else {
+                        raw_v.split('#').next().unwrap_or("").trim()
+                    };
                     match key {
                         "modId" if id.is_empty() => id = val.to_string(),
                         "displayName" if name.is_empty() => name = val.to_string(),

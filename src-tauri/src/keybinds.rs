@@ -1,6 +1,8 @@
+use crate::content;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::Path;
 
 fn default_true() -> bool {
@@ -10,9 +12,14 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KeybindConfig {
+    /// Sync launcher overrides into each instance's `options.txt` before launching.
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Pull in-game keybind edits back into global config after Minecraft exits.
     #[serde(default = "default_true")]
+    pub sync_from_game: bool,
+    /// Deprecated: kept for backwards deserialization only; conflict unbinding is now user-selected.
+    #[serde(default)]
     pub auto_unbind_conflicts: bool,
     #[serde(default)]
     pub overrides: BTreeMap<String, KeybindOverride>,
@@ -28,7 +35,8 @@ impl Default for KeybindConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            auto_unbind_conflicts: true,
+            sync_from_game: true,
+            auto_unbind_conflicts: false,
             overrides: BTreeMap::new(),
             issues: Vec::new(),
             ignored_per_instance: BTreeMap::new(),
@@ -43,15 +51,23 @@ pub struct KeybindOverride {
     /// Canonical LWJGL 3 value, e.g. "key.keyboard.r", "key.mouse.4",
     /// "key.keyboard.r:CONTROL", or "key.keyboard.unknown".
     pub value: String,
+    /// Original scanned default value (for Mod keys so "还原默认" restores cleanly).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub default_value: String,
+    /// True when explicitly edited by user (or pulled from in-game edit); false for untouched auto-imported Mod keys.
+    #[serde(default = "default_true")]
+    pub modified: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mod_id: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
     #[serde(default)]
     pub is_mod: bool,
-    /// When automatically unbound due to a conflict with another global keybind.
+    /// When explicitly unbound by user via "仅留此项" conflict resolution.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleared_by: Option<String>,
 }
@@ -89,6 +105,8 @@ pub struct ScannedModKey {
     pub key_id: String,
     pub label: String,
     pub source: String,
+    #[serde(default)]
+    pub mod_id: String,
     pub value: String,
     pub instance_id: String,
     pub instance_name: String,
@@ -391,49 +409,534 @@ fn key_similarity(a: &str, b: &str) -> u8 {
     score.round().clamp(0.0, 99.0) as u8
 }
 
-/// Derive a clean human label and source tag from a Mod `key_*` identifier in `options.txt`.
-pub fn infer_mod_key_meta(key_id: &str) -> (String, String) {
+fn strip_mc_fmt(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '§' {
+            let _ = chars.next();
+            continue;
+        }
+        out.push(c);
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn extract_filename_cn_prefix(file_name: &str) -> Option<String> {
+    let stem = file_name
+        .strip_suffix(".disabled")
+        .or_else(|| file_name.strip_suffix(".DISABLED"))
+        .unwrap_or(file_name);
+    let stem = stem
+        .strip_suffix(".jar")
+        .or_else(|| stem.strip_suffix(".JAR"))
+        .unwrap_or(stem);
+    if !content::has_cjk_text(stem) {
+        return None;
+    }
+    // 1. Leading [中文名] / 【中文名】 prefix (possibly after [1.21.1] tag)
+    let mut rest = stem.trim();
+    let mut bracket_cn: Option<String> = None;
+    while rest.starts_with('[') || rest.starts_with('【') {
+        let open_len = rest.chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+        let after_open = &rest[open_len..];
+        let close_pos = after_open.find(|c| c == ']' || c == '】');
+        let Some(pos) = close_pos else { break };
+        let inner = after_open[..pos].trim();
+        if content::has_cjk_text(inner) {
+            bracket_cn = Some(inner.to_string());
+        }
+        let close_len = after_open[pos..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+        rest = after_open[pos + close_len..].trim_start();
+    }
+    if bracket_cn.is_some() {
+        return bracket_cn;
+    }
+    // 2. Dash-separated Chinese prefix before English slug, e.g. "机械动力：超级管道-create_hypertube-0.6.0"
+    if let Some((left, right)) = stem.split_once('-') {
+        let l = left.trim();
+        let r = right.trim();
+        if !l.is_empty()
+            && content::has_cjk_text(l)
+            && r.chars().next().map(|c| c.is_ascii_alphabetic()).unwrap_or(false)
+        {
+            return Some(l.to_string());
+        }
+    }
+    None
+}
+
+fn humanize_identifier(raw: &str) -> String {
+    let mut words: Vec<String> = Vec::new();
+    for seg in raw.split(['.', '_', '-']).filter(|s| !s.is_empty()) {
+        let lower = seg.to_ascii_lowercase();
+        if matches!(lower.as_str(), "key" | "keys" | "keybind" | "keybinds" | "desc" | "description" | "gui") {
+            continue;
+        }
+        // Split camelCase
+        let mut buf = String::new();
+        for ch in seg.chars() {
+            if ch.is_ascii_uppercase() && !buf.is_empty() {
+                words.push(buf.clone());
+                buf.clear();
+            }
+            buf.push(ch);
+        }
+        if !buf.is_empty() {
+            words.push(buf);
+        }
+    }
+    if words.is_empty() {
+        return raw.to_string();
+    }
+    words
+        .into_iter()
+        .map(|w| {
+            let mut cs = w.chars();
+            match cs.next() {
+                Some(first) => format!("{}{}", first.to_ascii_uppercase(), cs.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn guess_mod_namespace_from_key(key_id: &str) -> String {
     let raw = key_id.strip_prefix("key_").unwrap_or(key_id);
-    let clean = raw
+    let parts: Vec<&str> = raw.split('.').filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        return "other".into();
+    }
+    let first = parts[0].to_ascii_lowercase();
+    if matches!(first.as_str(), "key" | "keys" | "keybind" | "keybinds" | "gui" | "category") && parts.len() > 1 {
+        let second = parts[1].to_ascii_lowercase();
+        if let Some((prefix, _)) = second.split_once('_') {
+            if parts.len() == 2 && prefix.len() >= 3 {
+                return prefix.to_string();
+            }
+        }
+        return second;
+    }
+    first
+}
+
+/// Derive a clean fallback human label and source tag from a Mod `key_*` identifier in `options.txt`.
+pub fn infer_mod_key_meta(key_id: &str) -> (String, String) {
+    let ns = guess_mod_namespace_from_key(key_id);
+    let source = content::lookup_local_mod_cn_title(&ns, &ns).unwrap_or_else(|| {
+        match ns.as_str() {
+            "jei" => "JEI 物品管理器".to_string(),
+            "rei" => "REI 物品管理器".to_string(),
+            "emi" => "EMI 物品管理器".to_string(),
+            "xaero" | "xaerominimap" | "xaeroworldmap" => "Xaero 小地图".to_string(),
+            "create" => "机械动力".to_string(),
+            "jade" => "Jade 玉".to_string(),
+            "tacz" => "TaCZ 永恒枪械工坊".to_string(),
+            "iris" | "oculus" => "Iris 光影".to_string(),
+            "sodium" | "embeddium" => "钠".to_string(),
+            "quark" => "夸克".to_string(),
+            "supplementaries" => "锦致装饰".to_string(),
+            "curios" => "饰品栏".to_string(),
+            "paraglider" => "滑翔伞".to_string(),
+            "modernfix" => "ModernFix".to_string(),
+            "freecam" => "灵魂出窍".to_string(),
+            "litematica" => "投影".to_string(),
+            "tweakeroo" => "Tweakeroo".to_string(),
+            "minihud" => "MiniHUD".to_string(),
+            "journeymap" => "旅行地图".to_string(),
+            "inventoryprofiles" | "inventoryprofilesnext" | "ipn" => "一键背包整理".to_string(),
+            other => humanize_identifier(other),
+        }
+    });
+    let raw = key_id.strip_prefix("key_").unwrap_or(key_id);
+    let stripped = raw
         .strip_prefix("key.")
         .or_else(|| raw.strip_prefix("gui."))
         .unwrap_or(raw);
-    let parts: Vec<&str> = clean.split(['.', '_']).filter(|s| !s.is_empty()).collect();
-    if parts.is_empty() {
-        return (raw.to_string(), "Mod".to_string());
-    }
-    let src = parts[0];
-    let source = match src.to_ascii_lowercase().as_str() {
-        "jei" => "JEI".to_string(),
-        "rei" => "REI".to_string(),
-        "emi" => "EMI".to_string(),
-        "xaero" => "Xaero".to_string(),
-        "create" => "Create".to_string(),
-        "jade" => "Jade".to_string(),
-        "tacz" => "TaCZ".to_string(),
-        "iris" => "Iris".to_string(),
-        "sodium" => "Sodium".to_string(),
-        "freecam" => "Freecam".to_string(),
-        "litematica" => "Litematica".to_string(),
-        "tweakeroo" => "Tweakeroo".to_string(),
-        "minihud" => "MiniHUD".to_string(),
-        "journeymap" => "JourneyMap".to_string(),
-        "inventoryprofiles" | "ipn" => "IPN".to_string(),
-        other => {
-            let mut chars = other.chars();
-            match chars.next() {
-                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
-                None => "Mod".to_string(),
+    let without_ns = stripped
+        .strip_prefix(&format!("{ns}."))
+        .or_else(|| stripped.strip_prefix(&format!("{ns}_")))
+        .unwrap_or(stripped);
+    let label = humanize_identifier(without_ns);
+    (label, source)
+}
+
+#[derive(Default)]
+struct InstanceLangIndex {
+    /// Translation key (without `key_` prefix) -> best localized text
+    zh_cn: HashMap<String, String>,
+    zh_tw: HashMap<String, String>,
+    en_us: HashMap<String, String>,
+    /// Translation key -> asset namespace `<ns>` inside the Mod JAR that defined it
+    key_owner_ns: HashMap<String, String>,
+    /// Asset namespace or modId (lowercase) -> preferred Chinese display name of that Mod
+    mod_cn_names: HashMap<String, String>,
+    /// Category translation keys (`key.categories.<ns>` / `category.<ns>` -> zh_cn text)
+    category_cn: HashMap<String, String>,
+}
+
+fn parse_lang_json_into(
+    raw: &str,
+    needed: &HashSet<String>,
+    ns: &str,
+    dest: &mut HashMap<String, String>,
+    owner_map: Option<&mut HashMap<String, String>>,
+    category_map: Option<&mut HashMap<String, String>>,
+    overwrite: bool,
+) {
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return;
+    };
+    let mut owner_opt = owner_map;
+    let mut cat_opt = category_map;
+    for (k, v) in map {
+        let Some(val) = v.as_str() else { continue };
+        let clean = strip_mc_fmt(val);
+        if clean.is_empty() {
+            continue;
+        }
+        if needed.contains(&k) {
+            if overwrite || !dest.contains_key(&k) {
+                dest.insert(k.clone(), clean.clone());
+            }
+            if let Some(owners) = owner_opt.as_deref_mut() {
+                if ns != "minecraft" && !ns.is_empty() && !owners.contains_key(&k) {
+                    owners.insert(k.clone(), ns.to_string());
+                }
             }
         }
-    };
-    let rest = if parts.len() > 1 {
-        parts[1..].join(" ")
-    } else {
-        clean.to_string()
-    };
-    let label = format!("{source} · {rest}");
-    (label, source)
+        if let Some(cats) = cat_opt.as_deref_mut() {
+            let kl = k.to_ascii_lowercase();
+            if kl.starts_with("key.categories.")
+                || kl.starts_with("key.category.")
+                || kl.starts_with("keys.category.")
+                || kl.starts_with("category.")
+            {
+                if overwrite || !cats.contains_key(&kl) {
+                    cats.insert(kl, clean);
+                }
+            }
+        }
+    }
+}
+
+fn parse_legacy_lang_into(
+    raw: &str,
+    needed: &HashSet<String>,
+    ns: &str,
+    dest: &mut HashMap<String, String>,
+    owner_map: Option<&mut HashMap<String, String>>,
+    category_map: Option<&mut HashMap<String, String>>,
+    overwrite: bool,
+) {
+    let mut owner_opt = owner_map;
+    let mut cat_opt = category_map;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((k, v)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let k = k.trim();
+        let clean = strip_mc_fmt(v.trim());
+        if clean.is_empty() {
+            continue;
+        }
+        if needed.contains(k) {
+            if overwrite || !dest.contains_key(k) {
+                dest.insert(k.to_string(), clean.clone());
+            }
+            if let Some(owners) = owner_opt.as_deref_mut() {
+                if ns != "minecraft" && !ns.is_empty() && !owners.contains_key(k) {
+                    owners.insert(k.to_string(), ns.to_string());
+                }
+            }
+        }
+        if let Some(cats) = cat_opt.as_deref_mut() {
+            let kl = k.to_ascii_lowercase();
+            if kl.starts_with("key.categories.")
+                || kl.starts_with("key.category.")
+                || kl.starts_with("keys.category.")
+                || kl.starts_with("category.")
+            {
+                if overwrite || !cats.contains_key(&kl) {
+                    cats.insert(kl, clean);
+                }
+            }
+        }
+    }
+}
+
+fn scan_zip_lang_entries(
+    archive: &mut zip::ZipArchive<File>,
+    needed: &HashSet<String>,
+    idx: &mut InstanceLangIndex,
+    is_resourcepack: bool,
+    jar_mod_display: Option<&str>,
+) {
+    // Collect matching entry indices first to avoid borrow conflicts
+    let mut targets: Vec<(usize, String, u8, bool)> = Vec::new(); // (zip_idx, ns, tier: 0=zh_cn 1=zh_tw 2=en_us, is_json)
+    let mut jar_namespaces: HashSet<String> = HashSet::new();
+
+    for i in 0..archive.len() {
+        let Ok(entry) = archive.by_index_raw(i) else {
+            continue;
+        };
+        let name = entry.name();
+        if !name.starts_with("assets/") {
+            continue;
+        }
+        let rest = &name["assets/".len()..];
+        let Some((ns, after_ns)) = rest.split_once('/') else {
+            continue;
+        };
+        if ns.is_empty() {
+            continue;
+        }
+        let lower_after = after_ns.to_ascii_lowercase();
+        let Some(fname) = lower_after.strip_prefix("lang/") else {
+            continue;
+        };
+        if fname.contains('/') {
+            continue;
+        }
+        let (tier, is_json) = match fname {
+            "zh_cn.json" => (0u8, true),
+            "zh_cn.lang" => (0u8, false),
+            "zh_tw.json" | "zh_hk.json" => (1u8, true),
+            "zh_tw.lang" | "zh_hk.lang" => (1u8, false),
+            "en_us.json" => (2u8, true),
+            "en_us.lang" => (2u8, false),
+            _ => continue,
+        };
+        if !is_resourcepack && ns != "minecraft" {
+            jar_namespaces.insert(ns.to_ascii_lowercase());
+        }
+        targets.push((i, ns.to_ascii_lowercase(), tier, is_json));
+    }
+
+    if let Some(mod_name) = jar_mod_display {
+        for ns in jar_namespaces {
+            let prefer = content::has_cjk_text(mod_name);
+            let should_insert = idx
+                .mod_cn_names
+                .get(&ns)
+                .map(|prev| prefer && !content::has_cjk_text(prev))
+                .unwrap_or(true);
+            if should_insert {
+                idx.mod_cn_names.insert(ns, mod_name.to_string());
+            }
+        }
+    }
+
+    for (zip_i, ns, tier, is_json) in targets {
+        let Ok(mut entry) = archive.by_index(zip_i) else {
+            continue;
+        };
+        if entry.size() > 8 * 1024 * 1024 {
+            continue;
+        }
+        let mut raw = String::new();
+        if entry.read_to_string(&mut raw).is_err() {
+            continue;
+        }
+        let raw_clean = raw.trim_start_matches('\u{feff}');
+        match tier {
+            0 => {
+                let owner = if is_resourcepack { None } else { Some(&mut idx.key_owner_ns) };
+                if is_json {
+                    parse_lang_json_into(raw_clean, needed, &ns, &mut idx.zh_cn, owner, Some(&mut idx.category_cn), is_resourcepack);
+                } else {
+                    parse_legacy_lang_into(raw_clean, needed, &ns, &mut idx.zh_cn, owner, Some(&mut idx.category_cn), is_resourcepack);
+                }
+            }
+            1 => {
+                let owner = if is_resourcepack { None } else { Some(&mut idx.key_owner_ns) };
+                if is_json {
+                    parse_lang_json_into(raw_clean, needed, &ns, &mut idx.zh_tw, owner, None, is_resourcepack);
+                } else {
+                    parse_legacy_lang_into(raw_clean, needed, &ns, &mut idx.zh_tw, owner, None, is_resourcepack);
+                }
+            }
+            _ => {
+                let owner = if is_resourcepack { None } else { Some(&mut idx.key_owner_ns) };
+                if is_json {
+                    parse_lang_json_into(raw_clean, needed, &ns, &mut idx.en_us, owner, None, false);
+                } else {
+                    parse_legacy_lang_into(raw_clean, needed, &ns, &mut idx.en_us, owner, None, false);
+                }
+            }
+        }
+    }
+}
+
+fn build_instance_lang_index(game_dir: &Path, needed_tkeys: &HashSet<String>) -> InstanceLangIndex {
+    let mut idx = InstanceLangIndex::default();
+    if needed_tkeys.is_empty() {
+        return idx;
+    }
+
+    // 1. Scan enabled Mod JARs in `<game_dir>/mods` (single open per JAR; only parse metadata if JAR has lang files)
+    let mods_dir = game_dir.join("mods");
+    if let Ok(entries) = fs::read_dir(&mods_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let fname = entry.file_name().to_string_lossy().to_string();
+            let lower = fname.to_ascii_lowercase();
+            if !lower.ends_with(".jar") {
+                continue;
+            }
+            let Ok(f) = File::open(&path) else {
+                continue;
+            };
+            let Ok(mut archive) = zip::ZipArchive::new(f) else {
+                continue;
+            };
+            let has_lang = (0..archive.len()).any(|i| {
+                archive
+                    .by_index_raw(i)
+                    .ok()
+                    .map(|e| {
+                        let n = e.name();
+                        n.starts_with("assets/") && n.contains("/lang/")
+                    })
+                    .unwrap_or(false)
+            });
+            if !has_lang {
+                continue;
+            }
+            let file_cn = extract_filename_cn_prefix(&fname);
+            let mut primary_display = file_cn.clone();
+            if primary_display.is_none() {
+                let metas = content::read_mod_jar_metadata(&path);
+                for m in &metas {
+                    let mid = m.get("id").and_then(|v| v.as_str()).unwrap_or("").trim().to_ascii_lowercase();
+                    let title = m.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    let cn_title = m.get("cnTitle").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    let best_name = (!cn_title.is_empty())
+                        .then(|| cn_title.to_string())
+                        .or_else(|| (!title.is_empty()).then(|| strip_mc_fmt(title)));
+                    if primary_display.is_none() {
+                        primary_display = best_name.clone();
+                    }
+                    if !mid.is_empty() {
+                        if let Some(bn) = best_name {
+                            let prefer = content::has_cjk_text(&bn);
+                            let replace = idx
+                                .mod_cn_names
+                                .get(&mid)
+                                .map(|prev| prefer && !content::has_cjk_text(prev))
+                                .unwrap_or(true);
+                            if replace {
+                                idx.mod_cn_names.insert(mid, bn);
+                            }
+                        }
+                    }
+                }
+            }
+            scan_zip_lang_entries(
+                &mut archive,
+                needed_tkeys,
+                &mut idx,
+                false,
+                primary_display.as_deref(),
+            );
+        }
+    }
+
+    // 2. Scan resource packs (e.g. Modpack Chinese localization packs!) with higher zh_cn priority
+    let rp_dir = game_dir.join("resourcepacks");
+    if let Ok(entries) = fs::read_dir(&rp_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if !lower.ends_with(".zip") {
+                    continue;
+                }
+                if let Ok(f) = File::open(&path) {
+                    if let Ok(mut archive) = zip::ZipArchive::new(f) {
+                        scan_zip_lang_entries(&mut archive, needed_tkeys, &mut idx, true, None);
+                    }
+                }
+            } else if path.is_dir() {
+                let assets = path.join("assets");
+                if let Ok(ns_dirs) = fs::read_dir(&assets) {
+                    for ns_ent in ns_dirs.flatten() {
+                        if !ns_ent.path().is_dir() {
+                            continue;
+                        }
+                        let ns = ns_ent.file_name().to_string_lossy().to_ascii_lowercase();
+                        let zh_file = ns_ent.path().join("lang").join("zh_cn.json");
+                        if let Ok(raw) = fs::read_to_string(&zh_file) {
+                            parse_lang_json_into(
+                                raw.trim_start_matches('\u{feff}'),
+                                needed_tkeys,
+                                &ns,
+                                &mut idx.zh_cn,
+                                None,
+                                Some(&mut idx.category_cn),
+                                true,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    idx
+}
+
+fn resolve_localized_mod_key(key_id: &str, idx: &InstanceLangIndex) -> (String, String, String) {
+    let tkey = key_id.strip_prefix("key_").unwrap_or(key_id);
+    let (fallback_label, fallback_source) = infer_mod_key_meta(key_id);
+
+    // 1. Best label: zh_cn > zh_tw > en_us > clean fallback (NEVER raw key_id)
+    let label = idx
+        .zh_cn
+        .get(tkey)
+        .or_else(|| idx.zh_tw.get(tkey))
+        .or_else(|| idx.en_us.get(tkey))
+        .cloned()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback_label);
+
+    // 2. Determine owning Mod namespace (prefer actual JAR that defined this translation key)
+    let ns = idx
+        .key_owner_ns
+        .get(tkey)
+        .cloned()
+        .unwrap_or_else(|| guess_mod_namespace_from_key(key_id));
+
+    // 3. Best Chinese Mod group name:
+    //    JAR/filename Chinese name > MC百科 dict > zh_cn category name > fallback_source
+    let mod_name = idx
+        .mod_cn_names
+        .get(&ns)
+        .filter(|s| content::has_cjk_text(s))
+        .cloned()
+        .or_else(|| content::lookup_local_mod_cn_title(&ns, &ns))
+        .or_else(|| {
+            [
+                format!("key.categories.{ns}"),
+                format!("key.category.{ns}"),
+                format!("keys.category.{ns}"),
+                format!("category.{ns}"),
+            ]
+            .into_iter()
+            .find_map(|ck| idx.category_cn.get(&ck).cloned())
+        })
+        .or_else(|| idx.mod_cn_names.get(&ns).cloned())
+        .unwrap_or(fallback_source);
+
+    (label, mod_name, ns)
 }
 
 #[derive(Debug, Clone)]
@@ -507,7 +1010,8 @@ pub fn sync_instance_options(
     let mut claimed_values: HashSet<String> = HashSet::new();
 
     for (key_id, ov) in &config.overrides {
-        if ignored_set.contains(key_id.as_str()) {
+        // Only sync entries explicitly modified by user (untouched auto-imported Mod keys stay untouched)
+        if !ov.modified || ignored_set.contains(key_id.as_str()) {
             continue;
         }
         let norm_val = normalize_options_value(&ov.value);
@@ -598,42 +1102,8 @@ pub fn sync_instance_options(
         }
     }
 
-    // Auto-unbind all conflicting vanilla & Mod keys in options.txt
-    if config.auto_unbind_conflicts && !claimed_values.is_empty() {
-        let unbound_str = format_for_options("key.keyboard.unknown", legacy_lwjgl2);
-        for (idx, line) in lines.iter_mut().enumerate() {
-            let Some((k, v)) = line.split_once(':') else {
-                continue;
-            };
-            if !k.starts_with("key_") || protected_keys.contains(k) {
-                continue;
-            }
-            let norm_existing = normalize_options_value(v);
-            if is_unbound_value(&norm_existing) {
-                continue;
-            }
-            // Exact match (base + modifier), so Ctrl+R won't break plain R
-            if claimed_values.contains(&norm_existing) {
-                *line = format!("{k}:{unbound_str}");
-                dirty = true;
-                outcome.unbound_conflicts += 1;
-                let _ = idx;
-            }
-        }
-
-        // Pre-clear conflicting vanilla defaults that aren't yet present in options.txt (fresh instance)
-        for def in VANILLA_KEYS {
-            if protected_keys.contains(def.key_id) || key_index.contains_key(def.key_id) {
-                continue;
-            }
-            if !is_unbound_value(def.default_value) && claimed_values.contains(def.default_value) {
-                key_index.insert(def.key_id.to_string(), lines.len());
-                lines.push(format!("{}:{unbound_str}", def.key_id));
-                dirty = true;
-                outcome.unbound_conflicts += 1;
-            }
-        }
-    }
+    // Conflict unbinding is now user-selected (never blindly unbind other keys during sync)
+    let _ = (&protected_keys, &claimed_values);
 
     if dirty {
         let mut content = lines.join("\n");
@@ -690,7 +1160,142 @@ pub fn sync_all_instances(
     summary
 }
 
-/// Scan `options.txt` across all instances and collect Mod-provided `key_*` entries for import.
+/// Read all `key_*` lines from an instance's `options.txt` into a normalized map.
+pub fn read_options_key_map(game_dir: &Path) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let options_path = game_dir.join("options.txt");
+    let Ok(raw) = fs::read_to_string(&options_path) else {
+        return map;
+    };
+    for line in raw.lines() {
+        if let Some((k, v)) = line.split_once(':') {
+            if k.starts_with("key_") {
+                map.insert(k.to_string(), normalize_options_value(v));
+            }
+        }
+    }
+    map
+}
+
+/// After Minecraft exits, capture any keybind edits the player made in-game (`post_exit != pre_launch`)
+/// and absorb newly-materialized Mod keybinds with localized Chinese names.
+pub fn absorb_in_game_changes(
+    config: &mut KeybindConfig,
+    target: &InstanceSyncTarget,
+    pre_launch: &HashMap<String, String>,
+    post_exit: &HashMap<String, String>,
+) -> usize {
+    if !config.sync_from_game || post_exit.is_empty() {
+        return 0;
+    }
+
+    // Collect any Mod keys we may need to localize
+    let mut need_tkeys: HashSet<String> = HashSet::new();
+    for k in post_exit.keys() {
+        if !is_vanilla_key(k) {
+            let needs_label = config
+                .overrides
+                .get(k)
+                .map(|ov| ov.label.is_empty() || !content::has_cjk_text(&ov.label))
+                .unwrap_or(true);
+            if needs_label {
+                if let Some(tk) = k.strip_prefix("key_") {
+                    need_tkeys.insert(tk.to_string());
+                }
+            }
+        }
+    }
+    let lang = if !need_tkeys.is_empty() {
+        build_instance_lang_index(Path::new(&target.game_dir), &need_tkeys)
+    } else {
+        InstanceLangIndex::default()
+    };
+
+    let mut changed_count = 0usize;
+    for (key_id, post_val) in post_exit {
+        let pre_val = pre_launch.get(key_id);
+        let player_edited = match pre_val {
+            Some(pv) => pv != post_val,
+            None => false,
+        };
+
+        if let Some(def) = find_vanilla(key_id) {
+            if player_edited {
+                if post_val == def.default_value {
+                    config.overrides.remove(key_id);
+                } else {
+                    config.overrides.insert(
+                        key_id.clone(),
+                        KeybindOverride {
+                            value: post_val.clone(),
+                            default_value: def.default_value.to_string(),
+                            modified: true,
+                            label: def.label.to_string(),
+                            source: String::new(),
+                            mod_id: String::new(),
+                            aliases: Vec::new(),
+                            is_mod: false,
+                            cleared_by: None,
+                        },
+                    );
+                }
+                changed_count += 1;
+            }
+            continue;
+        }
+
+        // Mod key
+        if player_edited {
+            let (label, source, mod_id) = resolve_localized_mod_key(key_id, &lang);
+            let entry = config.overrides.entry(key_id.clone()).or_insert_with(|| KeybindOverride {
+                value: post_val.clone(),
+                default_value: pre_val.cloned().unwrap_or_else(|| post_val.clone()),
+                modified: true,
+                label: label.clone(),
+                source: source.clone(),
+                mod_id: mod_id.clone(),
+                aliases: Vec::new(),
+                is_mod: true,
+                cleared_by: None,
+            });
+            entry.value = post_val.clone();
+            entry.modified = true;
+            entry.cleared_by = None;
+            if entry.label.is_empty() || (!content::has_cjk_text(&entry.label) && content::has_cjk_text(&label)) {
+                entry.label = label;
+            }
+            if entry.source.is_empty() || (!content::has_cjk_text(&entry.source) && content::has_cjk_text(&source)) {
+                entry.source = source;
+            }
+            if entry.mod_id.is_empty() {
+                entry.mod_id = mod_id;
+            }
+            changed_count += 1;
+        } else if !config.overrides.contains_key(key_id) {
+            // Newly materialized Mod keybind from launching the game: import cleanly as untouched
+            let (label, source, mod_id) = resolve_localized_mod_key(key_id, &lang);
+            config.overrides.insert(
+                key_id.clone(),
+                KeybindOverride {
+                    value: post_val.clone(),
+                    default_value: post_val.clone(),
+                    modified: false,
+                    label,
+                    source,
+                    mod_id,
+                    aliases: Vec::new(),
+                    is_mod: true,
+                    cleared_by: None,
+                },
+            );
+        }
+    }
+
+    changed_count
+}
+
+/// Scan `options.txt`, Mod JARs, and ResourcePacks across all instances to collect
+/// all Mod `key_*` entries with authentic Chinese labels and Chinese Mod group names.
 pub fn scan_mod_keys(targets: &[InstanceSyncTarget]) -> Vec<ScannedModKey> {
     let mut found: BTreeMap<String, ScannedModKey> = BTreeMap::new();
     let mut seen_dirs: HashSet<String> = HashSet::new();
@@ -700,10 +1305,14 @@ pub fn scan_mod_keys(targets: &[InstanceSyncTarget]) -> Vec<ScannedModKey> {
         if dir_key.is_empty() || !seen_dirs.insert(dir_key) {
             continue;
         }
-        let options_path = Path::new(&target.game_dir).join("options.txt");
+        let game_dir = Path::new(&target.game_dir);
+        let options_path = game_dir.join("options.txt");
         let Ok(raw) = fs::read_to_string(&options_path) else {
             continue;
         };
+
+        let mut mod_lines: Vec<(String, String)> = Vec::new();
+        let mut needed_tkeys: HashSet<String> = HashSet::new();
         for line in raw.lines() {
             let Some((k, v)) = line.split_once(':') else {
                 continue;
@@ -711,17 +1320,38 @@ pub fn scan_mod_keys(targets: &[InstanceSyncTarget]) -> Vec<ScannedModKey> {
             if !k.starts_with("key_") || is_vanilla_key(k) {
                 continue;
             }
-            if found.contains_key(k) {
+            let tkey = k.strip_prefix("key_").unwrap_or(k);
+            needed_tkeys.insert(tkey.to_string());
+            mod_lines.push((k.to_string(), normalize_options_value(v)));
+        }
+        if mod_lines.is_empty() {
+            continue;
+        }
+
+        let lang_idx = build_instance_lang_index(game_dir, &needed_tkeys);
+
+        for (key_id, value) in mod_lines {
+            let (label, source, mod_id) = resolve_localized_mod_key(&key_id, &lang_idx);
+            if let Some(existing) = found.get_mut(&key_id) {
+                // Upgrade earlier non-CJK entry if this instance has Chinese translations
+                if !content::has_cjk_text(&existing.label) && content::has_cjk_text(&label) {
+                    existing.label = label;
+                }
+                if !content::has_cjk_text(&existing.source) && content::has_cjk_text(&source) {
+                    existing.source = source;
+                }
+                if existing.mod_id.is_empty() && !mod_id.is_empty() {
+                    existing.mod_id = mod_id;
+                }
                 continue;
             }
-            let (label, source) = infer_mod_key_meta(k);
-            let value = normalize_options_value(v);
             found.insert(
-                k.to_string(),
+                key_id.clone(),
                 ScannedModKey {
-                    key_id: k.to_string(),
+                    key_id,
                     label,
                     source,
+                    mod_id,
                     value,
                     instance_id: target.id.clone(),
                     instance_name: target.name.clone(),
@@ -733,9 +1363,74 @@ pub fn scan_mod_keys(targets: &[InstanceSyncTarget]) -> Vec<ScannedModKey> {
     found.into_values().collect()
 }
 
-/// Apply a single keybind change inside `config.overrides`, automatically unbinding any
-/// conflicting overrides (and conflicting vanilla defaults by inserting explicit `unknown` overrides)
-/// when `auto_unbind_conflicts` is enabled. Returns display names of any auto-unbound entries.
+/// Auto-import all scanned Mod keybinds into `config.overrides` without auto-unbinding anything,
+/// and upgrade Chinese labels/Mod group names on previously imported entries.
+pub fn import_scanned_mod_keys(
+    config: &mut KeybindConfig,
+    scanned: &[ScannedModKey],
+) -> (usize, usize) {
+    let mut added = 0usize;
+    let mut refreshed = 0usize;
+
+    for item in scanned {
+        if is_vanilla_key(&item.key_id) {
+            continue;
+        }
+        if let Some(existing) = config.overrides.get_mut(&item.key_id) {
+            let mut touched = false;
+            if existing.label.is_empty()
+                || existing.label.contains(" · ")
+                || (!content::has_cjk_text(&existing.label) && content::has_cjk_text(&item.label))
+            {
+                if existing.label != item.label && !item.label.is_empty() {
+                    existing.label = item.label.clone();
+                    touched = true;
+                }
+            }
+            if existing.source.is_empty()
+                || (!content::has_cjk_text(&existing.source) && content::has_cjk_text(&item.source))
+            {
+                if existing.source != item.source && !item.source.is_empty() {
+                    existing.source = item.source.clone();
+                    touched = true;
+                }
+            }
+            if existing.mod_id.is_empty() && !item.mod_id.is_empty() {
+                existing.mod_id = item.mod_id.clone();
+                touched = true;
+            }
+            if existing.default_value.is_empty() {
+                existing.default_value = item.value.clone();
+                touched = true;
+            }
+            if touched {
+                refreshed += 1;
+            }
+            continue;
+        }
+
+        config.overrides.insert(
+            item.key_id.clone(),
+            KeybindOverride {
+                value: item.value.clone(),
+                default_value: item.value.clone(),
+                modified: false,
+                label: item.label.clone(),
+                source: item.source.clone(),
+                mod_id: item.mod_id.clone(),
+                aliases: Vec::new(),
+                is_mod: true,
+                cleared_by: None,
+            },
+        );
+        added += 1;
+    }
+
+    (added, refreshed)
+}
+
+/// Apply a single keybind change inside `config.overrides`.
+/// Preserves multi-binding on the same key (never auto-unbinds other entries).
 pub fn set_override(
     config: &mut KeybindConfig,
     key_id: &str,
@@ -757,20 +1452,16 @@ pub fn set_override(
         }
     }
 
-    let existing_aliases = config
-        .overrides
-        .get(key_id)
-        .map(|o| o.aliases.clone())
-        .unwrap_or_default();
-    let existing_label = config
-        .overrides
-        .get(key_id)
-        .map(|o| o.label.clone())
-        .unwrap_or_default();
-    let existing_source = config
-        .overrides
-        .get(key_id)
-        .map(|o| o.source.clone())
+    let existing = config.overrides.get(key_id).cloned();
+    let existing_aliases = existing.as_ref().map(|o| o.aliases.clone()).unwrap_or_default();
+    let existing_label = existing.as_ref().map(|o| o.label.clone()).unwrap_or_default();
+    let existing_source = existing.as_ref().map(|o| o.source.clone()).unwrap_or_default();
+    let existing_mod_id = existing.as_ref().map(|o| o.mod_id.clone()).unwrap_or_default();
+    let existing_default = existing
+        .as_ref()
+        .map(|o| o.default_value.clone())
+        .filter(|s| !s.is_empty())
+        .or_else(|| vanilla_def.map(|d| d.default_value.to_string()))
         .unwrap_or_default();
 
     let resolved_label = label
@@ -784,66 +1475,127 @@ pub fn set_override(
         .map(String::from)
         .or_else(|| (!existing_source.is_empty()).then_some(existing_source))
         .unwrap_or_else(|| if is_mod { infer_mod_key_meta(key_id).1 } else { String::new() });
+    let resolved_mod_id = if !existing_mod_id.is_empty() {
+        existing_mod_id
+    } else if is_mod {
+        guess_mod_namespace_from_key(key_id)
+    } else {
+        String::new()
+    };
+
+    let modified = if is_mod && !existing_default.is_empty() {
+        norm != normalize_options_value(&existing_default)
+    } else {
+        true
+    };
 
     config.overrides.insert(
         key_id.to_string(),
         KeybindOverride {
-            value: norm.clone(),
-            label: resolved_label.clone(),
+            value: norm,
+            default_value: existing_default,
+            modified,
+            label: resolved_label,
             source: resolved_source,
+            mod_id: resolved_mod_id,
             aliases: existing_aliases,
             is_mod,
             cleared_by: None,
         },
     );
 
-    let mut cleared_names = Vec::new();
-    if config.auto_unbind_conflicts && !is_unbound_value(&norm) {
-        // 1. Unbind any OTHER existing override holding the exact same (key + modifier)
-        let conflicting_ids: Vec<String> = config
-            .overrides
-            .iter()
-            .filter(|(k, v)| k.as_str() != key_id && normalize_options_value(&v.value) == norm)
-            .map(|(k, _)| k.clone())
-            .collect();
-        for cid in conflicting_ids {
-            if let Some(entry) = config.overrides.get_mut(&cid) {
-                let cname = if !entry.label.is_empty() {
-                    entry.label.clone()
-                } else {
-                    find_vanilla(&cid)
-                        .map(|d| d.label.to_string())
-                        .unwrap_or_else(|| cid.clone())
-                };
-                entry.value = "key.keyboard.unknown".into();
-                entry.cleared_by = Some(resolved_label.clone());
-                cleared_names.push(cname);
-            }
-        }
+    Vec::new()
+}
 
-        // 2. Unbind any untouched vanilla key whose default collides with `norm`
-        for def in VANILLA_KEYS {
-            if def.key_id == key_id || config.overrides.contains_key(def.key_id) {
-                continue;
-            }
-            if def.default_value == norm {
-                config.overrides.insert(
-                    def.key_id.to_string(),
-                    KeybindOverride {
-                        value: "key.keyboard.unknown".into(),
-                        label: def.label.to_string(),
-                        source: String::new(),
-                        aliases: Vec::new(),
-                        is_mod: false,
-                        cleared_by: Some(resolved_label.clone()),
-                    },
-                );
-                cleared_names.push(def.label.to_string());
-            }
+/// Reset a single keybind back to its default (vanilla default or scanned Mod default).
+pub fn reset_single_override(config: &mut KeybindConfig, key_id: &str) {
+    if is_vanilla_key(key_id) {
+        config.overrides.remove(key_id);
+        return;
+    }
+    if let Some(entry) = config.overrides.get_mut(key_id) {
+        if !entry.default_value.is_empty() {
+            entry.value = entry.default_value.clone();
+            entry.modified = false;
+            entry.cleared_by = None;
+            return;
+        }
+    }
+    config.overrides.remove(key_id);
+}
+
+/// User-initiated conflict resolution: keep `keep_key_id` bound to its key,
+/// and explicitly unbind every OTHER vanilla or Mod entry sharing that exact (key + modifier).
+pub fn keep_only_for_key(config: &mut KeybindConfig, keep_key_id: &str) -> Result<Vec<String>, String> {
+    let (target_val, target_label) = if let Some(ov) = config.overrides.get(keep_key_id) {
+        let lbl = if !ov.label.is_empty() {
+            ov.label.clone()
+        } else {
+            find_vanilla(keep_key_id)
+                .map(|d| d.label.to_string())
+                .unwrap_or_else(|| infer_mod_key_meta(keep_key_id).0)
+        };
+        (normalize_options_value(&ov.value), lbl)
+    } else if let Some(def) = find_vanilla(keep_key_id) {
+        (normalize_options_value(def.default_value), def.label.to_string())
+    } else {
+        return Err("未找到要保留的键位".into());
+    };
+
+    if is_unbound_value(&target_val) {
+        return Ok(Vec::new());
+    }
+
+    let mut cleared_names = Vec::new();
+
+    // 1. Unbind any OTHER entry in `config.overrides` holding the exact same (key + modifier)
+    let conflicting_ids: Vec<String> = config
+        .overrides
+        .iter()
+        .filter(|(k, v)| k.as_str() != keep_key_id && normalize_options_value(&v.value) == target_val)
+        .map(|(k, _)| k.clone())
+        .collect();
+    for cid in conflicting_ids {
+        if let Some(entry) = config.overrides.get_mut(&cid) {
+            let cname = if !entry.label.is_empty() {
+                entry.label.clone()
+            } else {
+                find_vanilla(&cid)
+                    .map(|d| d.label.to_string())
+                    .unwrap_or_else(|| cid.clone())
+            };
+            entry.value = "key.keyboard.unknown".into();
+            entry.modified = true;
+            entry.cleared_by = Some(target_label.clone());
+            cleared_names.push(cname);
         }
     }
 
-    cleared_names
+    // 2. Unbind any untouched vanilla key whose default equals `target_val`
+    for def in VANILLA_KEYS {
+        if def.key_id == keep_key_id || config.overrides.contains_key(def.key_id) {
+            continue;
+        }
+        if def.default_value == target_val {
+            config.overrides.insert(
+                def.key_id.to_string(),
+                KeybindOverride {
+                    value: "key.keyboard.unknown".into(),
+                    default_value: def.default_value.to_string(),
+                    modified: true,
+                    label: def.label.to_string(),
+                    source: String::new(),
+                    mod_id: String::new(),
+                    aliases: Vec::new(),
+                    is_mod: false,
+                    cleared_by: Some(target_label.clone()),
+                },
+            );
+            cleared_names.push(def.label.to_string());
+        }
+    }
+
+    Ok(cleared_names)
 }
 
 /// Resolve a renamed / missing Mod keybind issue with one of 4 user actions:
@@ -904,9 +1656,10 @@ pub fn resolve_issue(config: &mut KeybindConfig, issue_id: &str, action: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     #[test]
-    fn incremental_sync_and_modifier_safe_conflict_unbind() {
+    fn incremental_sync_preserves_multi_bind_and_supports_user_keep_only() {
         let tmp = std::env::temp_dir().join(format!("pizza-kb-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
         let opt = tmp.join("options.txt");
@@ -916,9 +1669,6 @@ mod tests {
         )
         .unwrap();
 
-        let mut cfg = KeybindConfig::default();
-        set_override(&mut cfg, "key_key.sprint", "key.keyboard.r", None, None, false);
-
         let target = InstanceSyncTarget {
             id: "inst-1".into(),
             name: "1.21.4 Fabric".into(),
@@ -927,24 +1677,114 @@ mod tests {
             game_dir: tmp.to_string_lossy().to_string(),
         };
 
+        let mut cfg = KeybindConfig::default();
+        // Auto-import all mod keys (untouched)
+        let scanned = scan_mod_keys(&[target.clone()]);
+        let (added, _) = import_scanned_mod_keys(&mut cfg, &scanned);
+        assert_eq!(added, 2);
+
+        // Binding Sprint to R does NOT auto-unbind JEI R (multi-bind preserved!)
+        let cleared = set_override(&mut cfg, "key_key.sprint", "key.keyboard.r", None, None, false);
+        assert!(cleared.is_empty());
+
         let out = sync_instance_options(&cfg, &target).unwrap();
         assert_eq!(out.applied, 1);
-        assert_eq!(out.unbound_conflicts, 1);
-
         let text = fs::read_to_string(&opt).unwrap();
-        assert!(text.contains("renderDistance:12"));
-        assert!(text.contains("key_key.forward:key.keyboard.w"));
         assert!(text.contains("key_key.sprint:key.keyboard.r"));
-        // JEI plain R was automatically unbound
-        assert!(text.contains("key_key.jei.showRecipe:key.keyboard.unknown"));
-        // IPN Ctrl+R must NOT be unbound because modifier differs
-        assert!(text.contains("key_key.ipn.sort:key.keyboard.r:CONTROL"));
+        assert!(text.contains("key_key.jei.showRecipe:key.keyboard.r"));
+
+        // User explicitly clicks "仅留此项" on Sprint -> unbinds JEI plain R, keeps IPN Ctrl+R!
+        let unbound = keep_only_for_key(&mut cfg, "key_key.sprint").unwrap();
+        assert_eq!(unbound.len(), 1);
+        let out2 = sync_instance_options(&cfg, &target).unwrap();
+        assert_eq!(out2.applied, 2);
+        let text2 = fs::read_to_string(&opt).unwrap();
+        assert!(text2.contains("key_key.sprint:key.keyboard.r"));
+        assert!(text2.contains("key_key.jei.showRecipe:key.keyboard.unknown"));
+        assert!(text2.contains("key_key.ipn.sort:key.keyboard.r:CONTROL"));
 
         let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
-    fn legacy_1_12_2_lwjgl2_numeric_sync_and_conflict_clear() {
+    fn scans_jar_zh_cn_translations_and_groups_by_chinese_mod_name() {
+        let tmp = std::env::temp_dir().join(format!("pizza-kb-zh-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(tmp.join("mods")).unwrap();
+        fs::write(
+            tmp.join("options.txt"),
+            "key_key.touhou_little_maid.maid_gui:key.keyboard.m\nkey_iris.keybind.reload:key.keyboard.r\n",
+        )
+        .unwrap();
+
+        // Create fake Mod JAR with [车万女仆] prefix + assets/touhou_little_maid/lang/zh_cn.json
+        {
+            let f = File::create(tmp.join("mods").join("[车万女仆] touhoulittlemaid-1.5.3.jar")).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("META-INF/neoforge.mods.toml", opts).unwrap();
+            zw.write_all(b"[[mods]]\nmodId=\"touhou_little_maid\"\ndisplayName=\"Touhou Little Maid\"\n")
+                .unwrap();
+            zw.start_file("assets/touhou_little_maid/lang/zh_cn.json", opts)
+                .unwrap();
+            zw.write_all(r#"{"key.touhou_little_maid.maid_gui":"打开女仆界面"}"#.as_bytes())
+                .unwrap();
+            zw.finish().unwrap();
+        }
+
+        let target = InstanceSyncTarget {
+            id: "inst-zh".into(),
+            name: "中文整合包".into(),
+            version: "1.21.1".into(),
+            loader: "neoforge".into(),
+            game_dir: tmp.to_string_lossy().to_string(),
+        };
+
+        let scanned = scan_mod_keys(&[target]);
+        let maid = scanned
+            .iter()
+            .find(|k| k.key_id == "key_key.touhou_little_maid.maid_gui")
+            .unwrap();
+        assert_eq!(maid.label, "打开女仆界面");
+        assert_eq!(maid.source, "车万女仆");
+        assert_eq!(maid.mod_id, "touhou_little_maid");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn absorbs_in_game_keybind_changes_on_exit() {
+        let tmp = std::env::temp_dir().join(format!("pizza-kb-2way-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let target = InstanceSyncTarget {
+            id: "inst-2way".into(),
+            name: "测试实例".into(),
+            version: "1.21.1".into(),
+            loader: "fabric".into(),
+            game_dir: tmp.to_string_lossy().to_string(),
+        };
+
+        let mut pre = HashMap::new();
+        pre.insert("key_key.sprint".into(), "key.keyboard.left.control".into());
+        pre.insert("key_key.jei.showRecipe".into(), "key.keyboard.r".into());
+
+        let mut post = pre.clone();
+        // Player changed Sprint to V and JEI Show Recipe to G inside Minecraft
+        post.insert("key_key.sprint".into(), "key.keyboard.v".into());
+        post.insert("key_key.jei.showRecipe".into(), "key.keyboard.g".into());
+
+        let mut cfg = KeybindConfig::default();
+        let changed = absorb_in_game_changes(&mut cfg, &target, &pre, &post);
+        assert_eq!(changed, 2);
+        assert_eq!(cfg.overrides["key_key.sprint"].value, "key.keyboard.v");
+        assert!(cfg.overrides["key_key.sprint"].modified);
+        assert_eq!(cfg.overrides["key_key.jei.showRecipe"].value, "key.keyboard.g");
+        assert!(cfg.overrides["key_key.jei.showRecipe"].modified);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn legacy_1_12_2_lwjgl2_numeric_sync_and_explicit_unbind() {
         assert!(uses_lwjgl2("1.12.2"));
         assert!(uses_lwjgl2("1.8.9"));
         assert!(!uses_lwjgl2("1.13"));
@@ -957,9 +1797,6 @@ mod tests {
         // 19 = R, 29 = LControl in LWJGL 2
         fs::write(&opt, "key_key.sprint:29\nkey_key.mod.reload:19\n").unwrap();
 
-        let mut cfg = KeybindConfig::default();
-        set_override(&mut cfg, "key_key.sprint", "key.keyboard.r", None, None, false);
-
         let target = InstanceSyncTarget {
             id: "inst-112".into(),
             name: "1.12.2 Forge".into(),
@@ -968,9 +1805,14 @@ mod tests {
             game_dir: tmp.to_string_lossy().to_string(),
         };
 
+        let mut cfg = KeybindConfig::default();
+        let scanned = scan_mod_keys(&[target.clone()]);
+        import_scanned_mod_keys(&mut cfg, &scanned);
+        set_override(&mut cfg, "key_key.sprint", "key.keyboard.r", None, None, false);
+        keep_only_for_key(&mut cfg, "key_key.sprint").unwrap();
+
         let out = sync_instance_options(&cfg, &target).unwrap();
-        assert_eq!(out.applied, 1);
-        assert_eq!(out.unbound_conflicts, 1);
+        assert_eq!(out.applied, 2);
         let text = fs::read_to_string(&opt).unwrap();
         assert!(text.contains("key_key.sprint:19"));
         assert!(text.contains("key_key.mod.reload:0"));
