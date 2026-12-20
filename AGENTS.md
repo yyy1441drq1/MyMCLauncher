@@ -11,9 +11,9 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
 ## 一、设计语言总纲：Clean Flat Pixel（扁平几何微像素）
 
 - **视觉定位**：极致利落的扁平几何 + 微像素硬朗秩序感（Porcelain 浅瓷白 / Obsidian 曜石黑），强调色高对比点缀，**克制留白、层次分明、拒绝廉价渐变与浮夸特效**。
-- **零描边、零分割线铁律（Zero Strokes & Zero Dividers）**：
-  - **禁止使用任何装饰性边框描边（`border: 1px solid ...`）与分割线（`border-top / border-bottom / border-left`）**。
-  - 界面层次完全依靠 **表面色阶差（Tonal Layering）+ 柔和环境投影（`--shadow`）+ 留白间距（`gap`）** 建立：
+- **零描边、零分割线、零装饰线条铁律（Zero Strokes, Zero Dividers & Zero Decorative Bars）**：
+  - **严禁使用任何装饰性边框描边（`border: 1px solid ...`）、环形光垫/假描边（`box-shadow: 0 0 0 Npx ...`）、分割线（`border-top / border-bottom / border-left`）以及任何横线、竖线或底部指示条（如在选项、头像、版本号前/下/侧附加横条、竖标、下划线或指示点）**。
+  - 界面层次与选中/悬浮反馈完全依靠 **表面色阶差（Tonal Layering）+ 柔和环境投影（`--shadow`）+ 留白间距（`gap`）** 建立：
     1. `--bg`：页面最底层画布
     2. `--card`：主内容卡片 / 弹窗（无描边，仅靠 `--card-specular` + `--shadow` 自然浮起）
     3. `--surface` / `--control`：卡片内嵌子块、输入框、次按钮、分段槽底、底部入口条、标签底（无描边，靠浅灰/深曜石色阶与 `--card` 清晰分层）
@@ -148,6 +148,10 @@ description: PIZZA 启动器前端设计系统规范（视觉 Token、层级、�
 5. **减少动态效果与节能降级（强制）**：
    - 所有位移动画、循环 shimmer、脉冲呼吸点必须尊重 `@media (prefers-reduced-motion: reduce)`（关闭位移与循环闪烁，仅保留静态或轻淡入状态）。
    - 背景画布类动效（如点阵背景）在窗口失焦或开启减少动效时必须自动暂停，避免空转占用 GPU。
+6. **防图标抽搐与防缩放抖动铁律（Anti-Twitch & Anti-Jitter Law — 严禁复发）**：
+   - **禁止悬停位移逃离命中区**：任何按钮、图标或卡片禁止在 `:hover` 时把自身点击命中区域平移离开鼠标指针（例如直接给可点击容器加 `translateY(-2px)` / `translateX(±4px)` 导致指针落在边缘时反复触发 hover/leave 抽搐）；如确需悬浮位移，必须由静止外层承接 `:hover`，仅移动内部 `pointer-events: none` 的视觉子层。
+   - **像素头像（`.skin-face`）与像素图标防抽搐铁律**：Minecraft 皮肤头部为 `8×8` 像素且通过 `width: 800%` 裁剪渲染，**头像容器宽高必须严格取 `8` 的整数倍（`32 / 40 / 48 / 64px`，严禁 `34 / 38 / 44px` 等半像素倍数）**；**严禁**对 `.skin-face` 或其祖先容器施加 `:hover` `scale()` 缩放动画，也**严禁**对包含 `.skin-face` 的底栏使用 `left: 50%; transform: translateX(-50%)` 亚像素居中（窗口宽高为奇数时必然产生 `0.5px` 偏移导致头像像素抽搐），必须使用 `inset-inline: 0; margin-inline: auto; width: fit-content;` 锁定整数像素坐标。
+   - **禁止窗口放大/缩小/最大化时触发顶栏与图标高频重绘**：Rust `WindowEvent::Resized` 仅在 `is_maximized()` 真实变化时才推送状态快照；前端对顶栏按钮（更新胶囊、壁纸入口、下载胶囊、窗口三键）必须做严格脏检查，状态未变严禁重复 `paint()` 重建节点；窗口最大化/还原按钮（`.window-control`）图标尺寸锁定整数像素，禁止在尺寸切换时播放多余位移动画。
 
 ---
 

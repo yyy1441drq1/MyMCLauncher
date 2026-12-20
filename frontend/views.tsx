@@ -2995,6 +2995,24 @@ function viewSettingsContent(page: string) {
       [
         [
           field(
+            '大屏壁纸模式',
+            'bigScreen',
+            check('bigScreen'),
+            '开启后主页以全屏动态壁纸呈现，支持同步 Steam Wallpaper 与本地视频/图片。',
+          ),
+          field(
+            '游戏时暂停动态壁纸',
+            'wallpaperPauseOnGame',
+            <input
+              type="checkbox"
+              id="wallpaperPauseOnGame"
+              data-setting="wallpaperPauseOnGame"
+              checked={s.wallpaperPauseOnGame !== false}
+              disabled={!s.bigScreen}
+            />,
+            '启动游戏后自动暂停后台动态视频壁纸渲染，释放显卡与 CPU 资源。',
+          ),
+          field(
             '导航栏位置',
             'navPosition',
             select(

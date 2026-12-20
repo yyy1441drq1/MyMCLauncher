@@ -3,6 +3,20 @@
    Preserves all original page transitions, spring physics, and skin animations
    ========================================================================== */
 
+:root {
+  --window-radius: 8px;
+}
+:root[data-window-maximized] {
+  --window-radius: 0px;
+}
+html {
+  background: transparent;
+}
+body {
+  border-radius: var(--window-radius);
+  overflow: hidden;
+}
+
 .app-footer { z-index: 5; }
 .glass-filters { position: absolute; width: 0; height: 0; pointer-events: none; }
 
@@ -10609,6 +10623,1920 @@ dialog.kb-import-dialog::backdrop {
   .kb-pill-x,
   .kb-chev,
   .kb-heal-card {
+    transition: none;
+  }
+}
+
+/* ==========================================================================
+   BIG-SCREEN DYNAMIC WALLPAPER MODE
+   Clean Flat Pixel Aesthetic · Frosted Slim Header · Zero Dimming on Blur
+   ========================================================================== */
+:root {
+  --bs-hdr-bg: rgba(255, 255, 255, 0.70);
+  --bs-hdr-hover: rgba(255, 255, 255, 0.84);
+  --bs-hdr-shadow: 0 2px 12px -2px rgba(15, 23, 42, 0.14), 0 1px 2px rgba(15, 23, 42, 0.06);
+  --bs-dock-bg: rgba(255, 255, 255, 0.80);
+  --bs-inner-pod: rgba(15, 23, 42, 0.055);
+  --bs-pill-bg: rgba(255, 255, 255, 0.88);
+  --bs-pill-hover: rgba(255, 255, 255, 0.96);
+  --bs-pill-shadow: 0 4px 16px -4px rgba(15, 23, 42, 0.16), 0 1px 3px rgba(15, 23, 42, 0.08);
+  --bs-dock-shadow: 0 10px 34px -8px rgba(15, 23, 42, 0.24), 0 2px 8px rgba(15, 23, 42, 0.08);
+  --bs-card-shadow: 0 10px 28px -8px rgba(15, 23, 42, 0.22), 0 2px 6px rgba(15, 23, 42, 0.08);
+  --bs-sel-card-bg: color-mix(in srgb, var(--accent) 14%, var(--card));
+  --bs-sel-shadow: 0 10px 28px -8px color-mix(in srgb, var(--accent) 42%, rgba(15, 23, 42, 0.18));
+  --bs-nav-ind-bg: #ffffff;
+  --bs-nav-ind-ink: var(--ink);
+  --bs-nav-ind-shadow: 0 3px 12px -2px rgba(15, 23, 42, 0.14), 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+[data-theme="dark"] {
+  --bs-hdr-bg: rgba(16, 18, 26, 0.62);
+  --bs-hdr-hover: rgba(28, 30, 42, 0.78);
+  --bs-hdr-shadow: 0 4px 16px -2px rgba(0, 0, 0, 0.42), 0 1px 3px rgba(0, 0, 0, 0.28);
+  --bs-dock-bg: rgba(16, 18, 26, 0.74);
+  --bs-inner-pod: transparent;
+  --bs-pill-bg: rgba(20, 22, 32, 0.84);
+  --bs-pill-hover: rgba(30, 32, 46, 0.94);
+  --bs-pill-shadow: 0 6px 20px -4px rgba(0, 0, 0, 0.48), 0 1px 4px rgba(0, 0, 0, 0.32);
+  --bs-dock-shadow: 0 14px 40px -8px rgba(0, 0, 0, 0.62), 0 2px 8px rgba(0, 0, 0, 0.36);
+  --bs-card-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.54), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --bs-sel-card-bg: color-mix(in srgb, var(--accent) 20%, var(--card));
+  --bs-sel-shadow: 0 12px 32px -8px color-mix(in srgb, var(--accent) 44%, rgba(0, 0, 0, 0.54));
+  --bs-nav-ind-bg: rgba(255, 255, 255, 0.16);
+  --bs-nav-ind-ink: var(--ink);
+  --bs-nav-ind-shadow: 0 4px 14px -2px rgba(0, 0, 0, 0.42);
+}
+
+/* Shell Overrides When Big-Screen Mode Is Active */
+:root[data-big-screen="true"] .atmosphere,
+:root[data-big-screen="true"] .app-footer,
+:root[data-big-screen="true"] #header-nav-slot {
+  display: none !important;
+}
+:root[data-big-screen="true"] .app-header {
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 52px;
+  padding: 0 14px 0 18px;
+  background: transparent;
+  overflow: visible;
+}
+:root[data-big-screen="true"] .app-header::before {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+:root[data-big-screen="true"] .app-header .header-brand-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+:root[data-big-screen="true"] .app-header .brand {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 11px 0 7px;
+  gap: 7px;
+  font-size: 13px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bs-hdr-bg);
+  backdrop-filter: blur(16px) saturate(1.35);
+  -webkit-backdrop-filter: blur(16px) saturate(1.35);
+  box-shadow: var(--bs-hdr-shadow);
+  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) ease;
+}
+:root[data-big-screen="true"] .app-header .brand-matrix {
+  width: 20px;
+  height: 20px;
+}
+:root[data-big-screen="true"] .app-header .brand:hover {
+  background: var(--bs-hdr-hover);
+}
+:root[data-big-screen="true"] .header-update-pill {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bs-hdr-bg);
+  backdrop-filter: blur(16px) saturate(1.35);
+  -webkit-backdrop-filter: blur(16px) saturate(1.35);
+  box-shadow: var(--bs-hdr-shadow);
+}
+:root[data-big-screen="true"][data-theme="dark"] .header-update-pill:hover,
+:root[data-big-screen="true"][data-theme="dark"] .header-update-pill.is-open {
+  background: var(--bs-hdr-hover);
+}
+:root[data-big-screen="true"] .app-header .header-tools {
+  display: flex;
+  align-items: center;
+  margin-inline-start: auto;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+:root[data-big-screen="true"] #header-actions {
+  order: -1;
+  display: flex;
+  align-items: center;
+}
+
+/* Header Download Pill in Big-Screen — Preserves Exact Original Hover Ink-Invert in Light Mode & Frosted Surface in Dark Mode */
+:root[data-big-screen="true"] .header-download-pill {
+  background: transparent;
+}
+:root[data-big-screen="true"] .header-download-pill button.header-dl-ring-btn,
+:root[data-big-screen="true"] .header-download-pill.has-label button.header-dl-ring-btn,
+:root[data-big-screen="true"] .header-download-pill.has-download button.header-dl-ring-btn {
+  height: 32px;
+  min-height: 32px;
+  min-width: 32px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bs-hdr-bg);
+  color: var(--ink);
+  backdrop-filter: blur(16px) saturate(1.35);
+  -webkit-backdrop-filter: blur(16px) saturate(1.35);
+  box-shadow: var(--bs-hdr-shadow);
+}
+:root[data-big-screen="true"]:not([data-theme="dark"]) .header-download-pill button.header-dl-ring-btn:hover,
+:root[data-big-screen="true"]:not([data-theme="dark"]) .header-download-pill button.header-dl-ring-btn[aria-expanded="true"],
+:root[data-big-screen="true"]:not([data-theme="dark"]) .header-download-pill.is-expanded button.header-dl-ring-btn {
+  background: #111827;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(17, 24, 39, 0.24);
+}
+:root[data-big-screen="true"]:not([data-theme="dark"]) .header-download-pill button.header-dl-ring-btn:is(:hover, [aria-expanded="true"]) .header-dl-pct,
+:root[data-big-screen="true"]:not([data-theme="dark"]) .header-download-pill.is-expanded button.header-dl-ring-btn .header-dl-pct {
+  color: #f3f4f6;
+}
+:root[data-big-screen="true"]:not([data-theme="dark"]) .header-download-pill button.header-dl-ring-btn:is(:hover, [aria-expanded="true"]) svg.header-dl-glyph:not(.is-done):not(.is-attention),
+:root[data-big-screen="true"]:not([data-theme="dark"]) .header-download-pill.is-expanded button.header-dl-ring-btn svg.header-dl-glyph:not(.is-done):not(.is-attention) {
+  color: #ffffff;
+}
+:root[data-big-screen="true"][data-theme="dark"] .header-download-pill button.header-dl-ring-btn:hover,
+:root[data-big-screen="true"][data-theme="dark"] .header-download-pill button.header-dl-ring-btn[aria-expanded="true"],
+:root[data-big-screen="true"][data-theme="dark"] .header-download-pill.is-expanded button.header-dl-ring-btn {
+  background: var(--bs-hdr-hover);
+  color: var(--ink);
+  box-shadow: var(--bs-hdr-shadow);
+}
+:root[data-big-screen="true"] .header-download-pill .header-dl-ring-wrap {
+  width: 32px;
+  height: 32px;
+}
+
+/* Compact Frosted Window Controls Pill (Eliminates 138px Flush-Right Bar) */
+:root[data-big-screen="true"] .app-header #window-controls {
+  position: static;
+  inset: auto;
+  inline-size: auto;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 2px 3px;
+  margin: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bs-hdr-bg);
+  backdrop-filter: blur(16px) saturate(1.35);
+  -webkit-backdrop-filter: blur(16px) saturate(1.35);
+  box-shadow: var(--bs-hdr-shadow);
+  overflow: visible;
+}
+:root[data-big-screen="true"] .app-header #window-controls[hidden] {
+  display: none;
+}
+:root[data-big-screen="true"] .app-header #window-controls .window-control {
+  inline-size: 28px;
+  block-size: 28px;
+  height: 28px;
+  width: 28px;
+  border-radius: var(--radius-pill);
+}
+:root[data-big-screen="true"] .app-header #window-controls .window-control svg {
+  width: 14px;
+  height: 14px;
+}
+:root[data-big-screen="true"] .notice-stack {
+  z-index: 65;
+}
+
+/* Top-Right Wallpaper Trigger Pill (Exact 32px Height Matching All Header Pills) */
+button.bs-header-wp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 11px;
+  border: 0;
+  outline: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bs-hdr-bg);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  backdrop-filter: blur(16px) saturate(1.35);
+  -webkit-backdrop-filter: blur(16px) saturate(1.35);
+  box-shadow: var(--bs-hdr-shadow);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+button.bs-header-wp-btn::after {
+  display: none;
+}
+button.bs-header-wp-btn .px-icon {
+  width: 14px;
+  height: 14px;
+}
+:root:not([data-theme="dark"]) button.bs-header-wp-btn:hover {
+  background: #111827;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(17, 24, 39, 0.24);
+}
+:root[data-theme="dark"] button.bs-header-wp-btn:hover {
+  background: var(--bs-hdr-hover);
+  color: var(--ink);
+}
+button.bs-header-wp-btn.is-open,
+:root:not([data-theme="dark"]) button.bs-header-wp-btn.is-open:hover,
+:root[data-theme="dark"] button.bs-header-wp-btn.is-open:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: var(--bs-sel-shadow);
+}
+
+/* Hide normal #page on Big-Screen Home; Present Subpages as Floating Modal Card Over Blur Veil */
+:root[data-big-screen="true"]:not([data-bs-modal="true"]) #page {
+  display: none !important;
+}
+:root[data-big-screen="true"][data-bs-modal="true"] #page {
+  position: fixed;
+  inset: 60px 28px 92px;
+  z-index: 34;
+  width: auto;
+  max-width: 1080px;
+  height: auto;
+  margin: 0 auto;
+  padding: 22px 28px 30px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--bg);
+  box-shadow: var(--card-specular), 0 26px 68px -12px rgba(0, 0, 0, 0.34);
+  overflow-y: auto;
+  overflow-x: hidden;
+  animation: bsModalIn 240ms var(--spring) both;
+}
+@keyframes bsModalIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Big-Screen Root & Fullscreen Wallpaper Stage */
+#big-screen-root {
+  display: contents;
+}
+.bs-root {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  border-radius: var(--window-radius);
+  overflow: hidden;
+  pointer-events: none;
+}
+.bs-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  isolation: isolate;
+  border-radius: var(--window-radius);
+  overflow: hidden;
+  background: #0c0f18;
+  pointer-events: none;
+}
+.bs-media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+  user-select: none;
+  pointer-events: none;
+  transform-origin: center center;
+}
+.bs-media-cur {
+  z-index: 1;
+  opacity: 0;
+  transition: opacity 220ms var(--ease-out);
+  will-change: opacity;
+}
+.bs-media-cur.is-ready {
+  opacity: 1;
+}
+.bs-media-freeze {
+  z-index: 2;
+  opacity: 0;
+  visibility: hidden;
+  transition: none;
+  will-change: opacity;
+}
+.bs-media-freeze.is-active {
+  opacity: 1;
+  visibility: visible;
+  transition: none;
+}
+.bs-media-freeze.is-active.is-fading-out {
+  opacity: 0;
+  transition: opacity 240ms var(--ease-out);
+}
+.bs-media-img {
+  transform: none;
+}
+.bs-media-canvas {
+  will-change: auto;
+}
+.bs-media-canvas.is-pixel-art {
+  image-rendering: pixelated;
+}
+.bs-shader-canvas,
+.bs-ambient-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+/* Transparent WebView2 stage ONLY when native Wallpaper Engine Scene/Web HWND is active behind PIZZA */
+:root[data-big-screen="true"][data-we-native="true"],
+:root[data-big-screen="true"][data-we-native="true"] body,
+:root[data-big-screen="true"][data-we-native="true"] #big-screen-root,
+:root[data-big-screen="true"][data-we-native="true"] .bs-root,
+:root[data-big-screen="true"][data-we-native="true"] .bs-stage {
+  background: transparent !important;
+  border: 0 !important;
+  outline: 0 !important;
+}
+/* Pre-Baked GPU Gaussian Blur Canvas for Native Scene/Web wallpapers — 0ms Frame-0 instant, ZERO darkening */
+.bs-we-blur-snap {
+  z-index: 3;
+  transform: translateZ(0);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 75ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 75ms;
+  will-change: opacity;
+}
+.bs-we-blur-snap.is-active {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 75ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 0s;
+}
+.bs-we-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+.bs-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.14) 0%,
+    transparent 15%,
+    transparent 78%,
+    rgba(0, 0, 0, 0.22) 100%
+  );
+  transition: opacity 180ms var(--ease-out);
+}
+.bs-root.is-wp-open .bs-scrim,
+:root[data-big-screen="true"][data-we-native="true"] .bs-scrim {
+  opacity: 0;
+}
+
+/* Full-Screen Background Blur Veil — PURE BLUR, ZERO DARKENING, Frame-0 Instant */
+.bs-blur-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: transparent;
+  backdrop-filter: blur(20px) saturate(1.1);
+  -webkit-backdrop-filter: blur(20px) saturate(1.1);
+  transform: translateZ(0);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 75ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity;
+}
+.bs-blur-veil.is-active {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* Native WE Scene/Web already blurs on .bs-we-blur-snap — skip redundant 2nd GPU backdrop pass! */
+:root[data-big-screen="true"][data-we-native="true"] .bs-blur-veil {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Shared Borderless Action Buttons — AGENTS.md §2 & §4 (--radius-md 8px, ZERO White Specular Top Edge) */
+.bs-root button.bs-cta-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  outline: 0;
+  border-radius: var(--radius-md);
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  font-size: 12.5px;
+  font-weight: 700;
+  box-shadow: 0 6px 18px -4px rgba(15, 23, 42, 0.28);
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) ease, box-shadow var(--dur-fast) var(--ease-out);
+}
+.bs-root button.bs-cta-pill::after {
+  display: none;
+}
+.bs-root button.bs-cta-pill .px-icon {
+  width: 14px;
+  height: 14px;
+}
+.bs-root button.bs-cta-pill:hover:not(:disabled) {
+  background: var(--cta-hover);
+  box-shadow: 0 8px 22px -4px rgba(15, 23, 42, 0.34);
+}
+.bs-root button.bs-cta-pill:active:not(:disabled) {
+  filter: brightness(0.95);
+}
+.bs-root button.bs-cta-pill:disabled {
+  opacity: 0.56;
+  cursor: default;
+}
+.bs-root button.bs-cta-pill-sm {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+}
+
+.bs-root button.bs-soft-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 13px;
+  border: 0;
+  outline: 0;
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 700;
+  box-shadow: var(--bs-pill-shadow);
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.bs-root button.bs-soft-pill::after {
+  display: none;
+}
+.bs-root button.bs-soft-pill .px-icon {
+  width: 14px;
+  height: 14px;
+}
+.bs-root button.bs-soft-pill:hover:not(:disabled) {
+  background: var(--surface);
+  color: var(--ink);
+}
+:root:not([data-theme="dark"]) .bs-root button.bs-soft-pill:hover:not(:disabled):not(.is-active) {
+  background: var(--light-hover-bg);
+}
+.bs-root button.bs-soft-pill.is-active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: var(--bs-sel-shadow);
+}
+
+/* ==========================================================================
+   Bottom Dock Assembly (Scheme D1 · Single Cohesive Frosted Capsule)
+   Integer-pixel centered (ZERO sub-pixel translateX(-50%) twitch)
+   40×40 (8×5) pure circular avatar + Nav + Tonal Launch Pod (Accent CTA)
+   ========================================================================== */
+.bs-dock-cluster {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 22px;
+  margin-inline: auto;
+  width: fit-content;
+  z-index: 42;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+/* Single Unified Frosted Capsule Dock (Height 52px, Padding 6px -> 40px Concentric Ends) */
+.bs-dock-pill {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 52px;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bs-dock-bg);
+  backdrop-filter: blur(20px) saturate(1.35);
+  -webkit-backdrop-filter: blur(20px) saturate(1.35);
+  box-shadow: var(--bs-dock-shadow);
+  overflow: visible;
+  pointer-events: auto;
+}
+
+/* Shared Volume-Preserving Porcelain Gel Pill flying across Nav Tabs & Version Trigger */
+.bs-dock-indicator {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 0;
+  width: 0;
+  z-index: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bs-nav-ind-bg);
+  box-shadow: var(--bs-nav-ind-shadow);
+  pointer-events: none;
+  transform-origin: center center;
+  will-change: transform, opacity;
+  opacity: 1;
+}
+.bs-dock-indicator.ready {
+  transition: opacity 150ms ease;
+}
+.bs-dock-indicator.is-hidden {
+  opacity: 0;
+}
+
+/* Inline 40×40 (8×5 Exact Pixel Multiple) Pure Borderless Circular Avatar — Steady Icon, ZERO Border, ZERO Twitch */
+.bs-root button.bs-avatar-orb {
+  position: relative;
+  z-index: 1;
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  cursor: pointer;
+  pointer-events: auto;
+  flex: none;
+}
+.bs-root button.bs-avatar-orb::before,
+.bs-root button.bs-avatar-orb::after {
+  display: none;
+}
+.bs-root button.bs-avatar-orb:focus,
+.bs-root button.bs-avatar-orb:focus-visible,
+.bs-root button.bs-avatar-orb:active,
+.bs-root button.bs-avatar-orb:hover,
+.bs-root button.bs-avatar-orb.is-open {
+  outline: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  filter: none;
+}
+.bs-avatar-visual {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  clip-path: circle(50%);
+  overflow: hidden;
+  display: block;
+  pointer-events: none;
+  transform-origin: center center;
+  will-change: transform;
+}
+.bs-root .bs-orb-face {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  outline: 0;
+  border-radius: 50%;
+  clip-path: circle(50%);
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+  display: block;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+.bs-root .bs-orb-face .skin-art,
+.bs-root .bs-acc-face .skin-art {
+  border-radius: 50%;
+  clip-path: circle(50%);
+  background: transparent;
+}
+.bs-orb-plus {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--ink);
+  background: var(--control);
+}
+
+/* Bare Navigation Tabs sharing the dock's Volume-Preserving Gel Pill */
+.bs-dock-nav {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 0;
+  background: transparent;
+}
+.bs-root button.bs-dock-tab {
+  position: relative;
+  z-index: 1;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 13px;
+  border: 0;
+  outline: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: color 150ms var(--ease-out), transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.bs-root button.bs-dock-tab::after {
+  display: none;
+}
+.bs-root button.bs-dock-tab:is(:hover, :focus-visible):not([aria-current="page"]) {
+  color: var(--ink);
+  background: transparent;
+  outline: 0;
+}
+.bs-root button.bs-dock-tab:active {
+  transform: scale(0.92);
+}
+.bs-root button.bs-dock-tab[aria-current="page"] {
+  color: var(--bs-nav-ind-ink);
+  font-weight: 800;
+  background: transparent;
+}
+
+/* Flat Cohesive Launch Group (ZERO Middle Box — Direct Siblings in Dock) */
+.bs-launch-pod {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0;
+  margin-inline-start: 2px;
+  border-radius: 0;
+  background: transparent;
+  flex: none;
+}
+
+/* Bare Version Trigger sharing the Dock's Soft Porcelain Gel Pill (FIXED width so dock NEVER shifts) */
+.bs-root button.bs-ver-trigger {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  width: 120px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 12px 0 9px;
+  border: 0;
+  outline: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  flex: none;
+  transition: color 150ms var(--ease-out);
+}
+.bs-root button.bs-ver-trigger::after {
+  display: none;
+}
+.bs-ver-mini-art {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  pointer-events: none;
+  transform-origin: center center;
+  will-change: transform;
+}
+.bs-root button.bs-ver-trigger img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  border-radius: var(--radius-icon);
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.bs-root button.bs-ver-trigger.is-block img {
+  width: 24px;
+  height: 24px;
+  border-radius: 0;
+}
+.bs-ver-mini-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  line-height: 1.15;
+  width: 68px;
+  min-width: 0;
+  flex: none;
+  pointer-events: none;
+}
+.bs-ver-mini-text strong {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 150ms var(--ease-out);
+}
+.bs-ver-mini-text span {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 150ms var(--ease-out), opacity 150ms var(--ease-out);
+}
+.bs-root button.bs-ver-trigger:is(:hover, :focus-visible):not(.is-open) {
+  background: transparent;
+  outline: 0;
+}
+.bs-root button.bs-ver-trigger:active {
+  filter: none;
+}
+.bs-root button.bs-ver-trigger:is(:hover, :focus-visible):not(.is-open) .bs-ver-mini-text span {
+  color: var(--ink);
+}
+.bs-root button.bs-ver-trigger.is-open {
+  background: transparent;
+}
+.bs-root button.bs-ver-trigger.is-open .bs-ver-mini-text strong {
+  color: var(--bs-nav-ind-ink);
+}
+.bs-root button.bs-ver-trigger.is-open .bs-ver-mini-text span {
+  color: var(--bs-nav-ind-ink);
+  opacity: 0.74;
+}
+
+/* Accent Launch CTA (Concentric 40px Pill · FIXED width so dock NEVER shifts) */
+.bs-root button.bs-launch-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 112px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  outline: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  box-shadow: none;
+  cursor: pointer;
+  pointer-events: auto;
+  flex: none;
+  transition: filter var(--dur-fast) ease, background-color var(--dur-fast) ease, transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.bs-root button.bs-launch-btn::after {
+  display: none;
+}
+.bs-root button.bs-launch-btn .bs-launch-play {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+  stroke: none;
+  flex: none;
+}
+.bs-root button.bs-launch-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.bs-root button.bs-launch-btn:active:not(:disabled) {
+  transform: scale(0.93);
+  filter: brightness(0.95);
+}
+.bs-root button.bs-launch-btn.is-running {
+  background: var(--error);
+  color: #ffffff;
+  box-shadow: none;
+}
+.bs-root button.bs-launch-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+/* ==========================================================================
+   Overlay 1: Frameless Modular Floating Account Bubbles (Bottom-Left)
+   Staggered individual spring pop-up from avatar · NO container slab · NO scrollbar
+   ========================================================================== */
+.bs-acc-cluster {
+  position: fixed;
+  left: max(28px, calc(50% - 260px));
+  bottom: 90px;
+  z-index: 32;
+  width: 316px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: none;
+}
+.bs-acc-cluster.is-open {
+  pointer-events: auto;
+}
+.bs-acc-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  opacity: 0;
+  transform: translate3d(0, 14px, 0) scale(0.93);
+  transform-origin: left bottom;
+  will-change: transform, opacity;
+  transition:
+    opacity var(--dur-base) var(--ease-out),
+    transform var(--dur-panel) var(--spring);
+  transition-delay: 0ms;
+}
+.bs-acc-cluster.is-open .bs-acc-actions {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition-delay: 64ms;
+}
+.bs-acc-status-pill,
+.bs-acc-offline-pill,
+.bs-acc-empty {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0) scale(0.94);
+  transform-origin: left bottom;
+  transition:
+    opacity var(--dur-base) var(--ease-out),
+    transform var(--dur-panel) var(--spring);
+}
+.bs-acc-cluster.is-open .bs-acc-status-pill,
+.bs-acc-cluster.is-open .bs-acc-offline-pill,
+.bs-acc-cluster.is-open .bs-acc-empty {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition-delay: 36ms;
+}
+.bs-acc-status-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: var(--bs-card-shadow);
+}
+.bs-acc-status-pill.is-error {
+  color: var(--error);
+}
+.bs-acc-status-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.35;
+}
+.bs-root button.bs-inline-ghost {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--control);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  flex: none;
+  cursor: pointer;
+}
+.bs-root button.bs-inline-ghost::after {
+  display: none;
+}
+.bs-acc-offline-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px 5px 12px;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--bs-card-shadow);
+}
+.bs-acc-offline-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  border: 0 !important;
+  outline: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 0;
+}
+.bs-acc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(46vh, 340px);
+  overflow-y: auto;
+  margin: -10px -22px -18px;
+  padding: 12px 22px 24px;
+  scrollbar-width: none;
+}
+.bs-acc-list::-webkit-scrollbar {
+  display: none;
+}
+.bs-acc-empty {
+  padding: 12px 16px;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  color: var(--muted);
+  font-size: 13px;
+  box-shadow: var(--bs-card-shadow);
+}
+.bs-root button.bs-acc-bubble {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 12px 8px 10px;
+  border: 0;
+  outline: 0;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  color: var(--ink);
+  text-align: left;
+  box-shadow: var(--bs-card-shadow);
+  cursor: pointer;
+  opacity: 0;
+  transform: translate3d(0, 18px, 0) scale(0.90);
+  transform-origin: left bottom;
+  will-change: transform, opacity;
+  transition:
+    opacity var(--dur-base) var(--ease-out),
+    transform 280ms var(--spring),
+    background-color 160ms ease,
+    box-shadow 180ms var(--ease-out);
+  transition-delay: 0ms;
+}
+.bs-root button.bs-acc-bubble::after {
+  display: none;
+}
+.bs-acc-cluster.is-open button.bs-acc-bubble {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition-delay: calc(min(var(--bs-idx, 0), 6) * 28ms);
+}
+.bs-acc-cluster.is-open button.bs-acc-bubble:hover {
+  transition-delay: 0ms;
+  background: var(--surface);
+}
+.bs-root button.bs-acc-bubble.is-active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: var(--bs-sel-shadow);
+}
+.bs-acc-cluster.is-open button.bs-acc-bubble.is-active:hover {
+  background: var(--accent);
+  filter: brightness(1.04);
+}
+.bs-root .bs-acc-face {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  outline: 0;
+  border-radius: 50%;
+  clip-path: circle(50%);
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+  flex: none;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+.bs-acc-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+  gap: 1px;
+}
+.bs-acc-name {
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bs-acc-type {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.bs-acc-bubble.is-active .bs-acc-type {
+  color: color-mix(in srgb, var(--accent-ink) 78%, transparent);
+}
+.bs-acc-check {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-badge);
+  background: color-mix(in srgb, var(--accent-ink) 14%, transparent);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+/* ==========================================================================
+   Overlay 2: 60fps Horizontal Switch-Cartridge Version Ribbon
+   Staggered individual spring pop-up · Solid --accent active card · Drag + Click safe
+   ========================================================================== */
+.bs-ver-ribbon {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 90px;
+  z-index: 32;
+  pointer-events: none;
+}
+.bs-ver-ribbon.is-open {
+  pointer-events: auto;
+}
+.bs-ver-track {
+  display: flex;
+  align-items: stretch;
+  gap: 14px;
+  padding: 18px max(32px, calc(50vw - 440px)) 16px;
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: none;
+  cursor: grab;
+  user-select: none;
+}
+.bs-ver-track:active {
+  cursor: grabbing;
+}
+.bs-ver-track::-webkit-scrollbar {
+  display: none;
+}
+.bs-ver-card {
+  position: relative;
+  flex: 0 0 198px;
+  min-height: 152px;
+  padding: 14px;
+  border: 0;
+  outline: 0;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--bs-card-shadow);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  opacity: 0;
+  transform: translate3d(0, 22px, 0) scale(0.90);
+  transform-origin: center bottom;
+  will-change: transform, opacity;
+  transition:
+    opacity var(--dur-base) var(--ease-out),
+    transform 280ms var(--spring),
+    background-color 160ms ease,
+    box-shadow 180ms var(--ease-out);
+  transition-delay: 0ms;
+}
+.bs-ver-card::after {
+  display: none;
+}
+.bs-ver-ribbon.is-open .bs-ver-card {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition-delay: calc(min(var(--bs-idx, 0), 6) * 26ms);
+}
+.bs-ver-ribbon.is-open .bs-ver-card:hover {
+  transition-delay: 0ms;
+  background: var(--surface);
+  box-shadow: 0 14px 32px -8px rgba(15, 23, 42, 0.24);
+}
+:root:not([data-theme="dark"]) .bs-ver-ribbon.is-open .bs-ver-card:hover {
+  background: var(--light-hover-bg);
+}
+.bs-ver-card.is-active {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--bs-card-shadow);
+}
+.bs-ver-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bs-ver-art {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  display: grid;
+  place-items: center;
+  overflow: visible;
+  flex: none;
+}
+.bs-ver-art img {
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+  border-radius: var(--radius-icon);
+  image-rendering: pixelated;
+  display: block;
+}
+.bs-ver-art.is-block img {
+  width: 44px;
+  height: 44px;
+  border-radius: 0;
+}
+.bs-ver-active-tag {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-badge);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+}
+.bs-ver-running-tag {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-badge);
+  background: color-mix(in srgb, var(--online) 18%, transparent);
+  color: var(--online);
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+}
+.bs-ver-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.bs-ver-name {
+  font-size: 14.5px;
+  font-weight: 800;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bs-ver-meta {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bs-ver-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bs-ver-java {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dim);
+}
+.bs-root button.bs-ver-manage {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 0;
+  outline: 0;
+  border-radius: var(--radius-sm);
+  background: var(--control);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.bs-root button.bs-ver-manage::after {
+  display: none;
+}
+.bs-root button.bs-ver-manage:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.bs-root button.bs-ver-add-card {
+  border-radius: var(--radius-card);
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 6px;
+  background: var(--bs-dock-bg);
+}
+.bs-ver-add-plus {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-pill);
+  background: var(--control);
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+}
+.bs-ver-add-plus .px-icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* ==========================================================================
+   Overlay 3: Frameless Right-Edge Staggered Wallpaper Stream
+   ZERO background darkening · Sleek draggable scrollbar for 30+ wallpapers
+   ========================================================================== */
+.bs-wp-rail {
+  position: fixed;
+  top: 64px;
+  right: 16px;
+  bottom: 92px;
+  z-index: 33;
+  width: 294px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  background: transparent;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms var(--ease-out);
+}
+.bs-wp-rail.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+.bs-wp-actions {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-right: 10px;
+  transform: translate3d(28px, 0, 0);
+  transition: transform 240ms var(--spring);
+}
+.bs-wp-rail.is-open .bs-wp-actions {
+  transform: translate3d(0, 0, 0);
+}
+.bs-wp-stream {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  margin: 0 -8px -18px -20px;
+  padding: 4px 14px 18px 20px;
+  background: transparent;
+}
+.bs-wp-stream::-webkit-scrollbar {
+  width: 7px;
+}
+.bs-wp-stream::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.bs-wp-stream::-webkit-scrollbar-track {
+  background: transparent;
+}
+.bs-wp-stream::-webkit-scrollbar-thumb {
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.42);
+}
+.bs-wp-stream::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.68);
+}
+:root:not([data-theme="dark"]) .bs-wp-stream::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.28);
+}
+:root:not([data-theme="dark"]) .bs-wp-stream::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.50);
+}
+.bs-wp-empty {
+  padding: 16px;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--bs-card-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bs-wp-empty p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.bs-root .bs-wp-card {
+  position: relative;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  outline: 0;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 2px 10px -2px rgba(15, 23, 42, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  text-align: left;
+  flex: none;
+  opacity: 0;
+  transform: translate3d(56px, 0, 0);
+  will-change: transform, opacity;
+  transition:
+    opacity 220ms var(--ease-out),
+    transform 260ms var(--spring),
+    background-color 90ms ease,
+    box-shadow 110ms var(--ease-out);
+}
+.bs-wp-rail.is-open .bs-wp-card {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition-delay:
+    calc(min(var(--bs-idx, 0), 8) * 28ms),
+    calc(min(var(--bs-idx, 0), 8) * 28ms),
+    0ms,
+    0ms;
+}
+.bs-wp-rail.is-open .bs-wp-card:not(.is-expanded):hover {
+  background: var(--surface);
+  box-shadow: 0 4px 14px -2px rgba(15, 23, 42, 0.16);
+}
+:root:not([data-theme="dark"]) .bs-wp-rail.is-open .bs-wp-card:not(.is-expanded):hover {
+  background: var(--light-hover-bg);
+}
+.bs-root .bs-wp-card.is-expanded,
+.bs-wp-rail.is-open .bs-wp-card.is-expanded:hover,
+:root:not([data-theme="dark"]) .bs-wp-rail.is-open .bs-wp-card.is-expanded:hover {
+  background: var(--card);
+  box-shadow: 0 4px 16px -4px rgba(15, 23, 42, 0.16);
+}
+.bs-root button.bs-wp-card-head,
+.bs-root button.bs-wp-card-head:hover {
+  background: transparent;
+}
+.bs-root button.bs-wp-card-head {
+  position: relative;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  text-align: left;
+  cursor: pointer;
+}
+.bs-root button.bs-wp-card-head::after {
+  display: none;
+}
+
+/* Smoothly Expanded Adjustment Drawer Inside Active Wallpaper Card (ZERO divider lines / borders) */
+.bs-wp-drawer {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 280ms var(--spring),
+    opacity 200ms var(--ease-out),
+    margin-top 240ms var(--ease-out);
+  margin-top: 0;
+}
+.bs-wp-drawer.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin-top: 8px;
+}
+.bs-wp-drawer-inner {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 2px;
+}
+.bs-wp-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+  background: var(--control);
+}
+.bs-wp-group-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+.bs-root button.bs-wp-group-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 22px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.bs-root button.bs-wp-group-toggle::after {
+  display: none;
+}
+.bs-wp-toggle-hint {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  flex: none;
+  margin-left: 8px;
+}
+.bs-wp-prop-heading {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink);
+  padding-top: 4px;
+  opacity: 0.88;
+}
+.bs-wp-ctrl {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.bs-wp-ctrl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+}
+.bs-wp-ctrl-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.bs-wp-ctrl-val {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+/* Unified Pill Toggle Switch (ZERO border/ring) */
+.bs-root button.bs-wp-switch {
+  position: relative;
+  width: 34px;
+  height: 19px;
+  min-height: 19px;
+  padding: 2px;
+  border: 0;
+  outline: 0;
+  border-radius: var(--radius-pill);
+  background: rgba(128, 136, 154, 0.34);
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  cursor: pointer;
+  transition: background-color 180ms var(--ease-out);
+}
+.bs-root button.bs-wp-switch::after {
+  display: none;
+}
+.bs-root button.bs-wp-switch.is-on {
+  background: var(--accent);
+}
+.bs-wp-switch-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.24);
+  transform: translateX(0);
+  transition: transform 220ms var(--spring);
+}
+.bs-root button.bs-wp-switch.is-on .bs-wp-switch-thumb {
+  transform: translateX(15px);
+}
+
+/* Clean Borderless Range Slider (beats global glass.css input[type="range"] specificity) */
+.bs-root input[type="range"].bs-wp-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  margin: 4px 0 3px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+    to right,
+    var(--accent) 0%,
+    var(--accent) var(--range-pct, 0%),
+    rgba(128, 136, 154, 0.28) var(--range-pct, 0%),
+    rgba(128, 136, 154, 0.28) 100%
+  );
+  cursor: pointer;
+}
+.bs-root input[type="range"].bs-wp-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.34);
+  cursor: pointer;
+  transition: transform 140ms var(--spring);
+}
+:root[data-theme="dark"] .bs-root input[type="range"].bs-wp-range::-webkit-slider-thumb {
+  background: #ffffff;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.52);
+}
+.bs-root input[type="range"].bs-wp-range::-webkit-slider-thumb:hover {
+  transform: scale(1.16);
+}
+
+/* 4-Way Alignment Segmented Capsule */
+.bs-wp-seg {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--card);
+}
+.bs-root button.bs-wp-seg-btn {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 4px;
+  border: 0;
+  outline: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.bs-root button.bs-wp-seg-btn::after {
+  display: none;
+}
+.bs-root button.bs-wp-seg-btn:hover:not(.is-active) {
+  color: var(--ink);
+}
+.bs-root button.bs-wp-seg-btn.is-active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* Select, Text Input, Color Pill & File Picker (beat global input/select height & border) */
+.bs-root select.bs-wp-select,
+.bs-root input[type="text"].bs-wp-text-input {
+  width: 100%;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 9px;
+  border: 0;
+  outline: 0;
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  box-shadow: none;
+}
+.bs-root input[type="text"].bs-wp-text-input:focus,
+.bs-root select.bs-wp-select:focus-visible {
+  background: var(--card);
+  background-size: 0 0;
+  padding-inline-start: 9px;
+  box-shadow: none;
+}
+.bs-wp-color-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  cursor: pointer;
+  flex: none;
+}
+.bs-wp-color-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.12);
+}
+.bs-wp-color-hex {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.bs-wp-color-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.bs-wp-file-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.bs-root button.bs-wp-mini-btn {
+  height: 22px;
+  min-height: 22px;
+  padding: 0 8px;
+  border: 0;
+  outline: 0;
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.bs-root button.bs-wp-mini-btn::after {
+  display: none;
+}
+.bs-root button.bs-wp-mini-btn.is-muted {
+  color: var(--muted);
+}
+.bs-wp-file-name {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bs-wp-drawer-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+.bs-root button.bs-wp-reset-btn {
+  width: 100%;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  outline: 0;
+  border-radius: var(--radius-sm);
+  background: var(--control);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.bs-root button.bs-wp-reset-btn::after {
+  display: none;
+}
+.bs-root button.bs-wp-reset-btn:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--surface);
+}
+.bs-root button.bs-wp-reset-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.bs-wp-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: #141824;
+}
+.bs-wp-thumb img,
+.bs-wp-thumb video,
+.bs-wp-shader-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.bs-wp-shader-thumb.is-shader-aurora {
+  background:
+    radial-gradient(ellipse 75% 45% at 54% 32%, rgba(34, 232, 166, 0.72), transparent 62%),
+    radial-gradient(ellipse 65% 42% at 28% 42%, rgba(86, 128, 255, 0.58), transparent 64%),
+    radial-gradient(ellipse 50% 34% at 72% 24%, rgba(164, 90, 245, 0.56), transparent 60%),
+    linear-gradient(180deg, #070d1e 0%, #0d1d34 62%, #07111e 100%);
+}
+.bs-wp-shader-thumb.is-shader-silk {
+  background:
+    radial-gradient(ellipse 80% 60% at 74% 38%, rgba(232, 102, 164, 0.78), transparent 62%),
+    radial-gradient(ellipse 72% 58% at 26% 62%, rgba(44, 152, 212, 0.72), transparent 64%),
+    radial-gradient(ellipse 46% 36% at 62% 54%, rgba(250, 174, 114, 0.52), transparent 60%),
+    linear-gradient(135deg, #0e1326 0%, #1c2246 54%, #11152b 100%);
+}
+.bs-wp-shader-thumb.is-shader-clouds {
+  background:
+    radial-gradient(circle at 64% 46%, rgba(255, 224, 164, 0.92), rgba(252, 158, 112, 0.48) 28%, transparent 56%),
+    linear-gradient(180deg, #1d2854 0%, #8e5684 44%, #f49c6e 76%, #242344 100%);
+}
+.bs-wp-kind {
+  position: absolute;
+  left: 7px;
+  bottom: 7px;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: var(--radius-badge);
+  background: rgba(12, 14, 22, 0.78);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+}
+.bs-wp-active-badge {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: var(--radius-badge);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 10.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+}
+.bs-wp-del {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  background: rgba(12, 14, 22, 0.72);
+  color: #ffffff;
+  font-size: 14px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transition: opacity 140ms ease, background-color 140ms ease;
+}
+.bs-wp-card:hover .bs-wp-del {
+  opacity: 1;
+}
+.bs-wp-del:hover {
+  background: var(--error);
+}
+.bs-wp-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 3px 1px;
+}
+.bs-wp-title {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bs-media-img,
+  .bs-fallback-glow,
+  .bs-root button.bs-avatar-orb.is-pop .bs-avatar-visual,
+  .bs-root button.bs-ver-trigger.is-pop .bs-ver-mini-art {
+    animation: none;
+  }
+  .bs-blur-veil,
+  .bs-acc-cluster,
+  .bs-acc-bubble,
+  .bs-ver-ribbon,
+  .bs-ver-card,
+  .bs-wp-rail,
+  .bs-wp-card,
+  .bs-wp-actions,
+  .bs-avatar-orb,
+  .bs-avatar-visual,
+  .bs-avatar-scrim,
+  .bs-ver-trigger,
+  .bs-ver-mini-art,
+  .bs-launch-btn {
     transition: none;
   }
 }

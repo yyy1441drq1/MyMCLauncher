@@ -23,6 +23,7 @@ const dirs = [
   'loaders',
   'game-blocks',
   'skin-sites',
+  'wallpapers',
 ]
 
 for (const rel of files) {

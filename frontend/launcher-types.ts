@@ -140,6 +140,63 @@ export interface LaunchSettings {
   launchPriority: string
   jvm: string
   gameArgs: string
+  bigScreen?: boolean
+  wallpaperPauseOnGame?: boolean
+}
+
+export interface WallpaperPropertyOption {
+  label: string
+  value: string
+}
+
+export interface WallpaperPropertyDef {
+  key: string
+  propType:
+    | 'slider'
+    | 'bool'
+    | 'combo'
+    | 'color'
+    | 'textinput'
+    | 'file'
+    | 'scenetexture'
+    | 'text'
+    | 'group'
+    | string
+  text: string
+  value: unknown
+  order: number
+  min?: number | null
+  max?: number | null
+  step?: number | null
+  precision?: number | null
+  fraction?: boolean
+  condition?: string
+  options?: WallpaperPropertyOption[]
+}
+
+export type WallpaperSettingsMap = Record<string, unknown>
+
+export interface WallpaperItem {
+  id: string
+  title: string
+  source: 'we' | 'local' | string
+  kind: 'video' | 'image' | 'web' | 'scene' | string
+  filePath: string
+  previewPath: string
+  mediaUrl: string
+  previewUrl: string
+  workshopId: string
+  supportsAudioProcessing?: boolean
+  properties?: WallpaperPropertyDef[]
+}
+
+export interface WallpaperLibrary {
+  items: WallpaperItem[]
+  steamDetected: boolean
+  weDetected: boolean
+  currentWeId: string | null
+  selectedId: string
+  settings?: Record<string, WallpaperSettingsMap>
 }
 
 export type Account = SkinAccount & { clientId?: string }
@@ -565,6 +622,16 @@ interface LauncherResults {
   keybindsScanMods: ScannedModKey[]
   keybindsImportMods: { keybinds: KeybindConfig; added: number; cleared: string[] }
   keybindsResolveIssue: { keybinds: KeybindConfig; message: string }
+  wallpapersList: WallpaperLibrary
+  wallpaperSelect: { selectedId: string }
+  wallpaperSyncWe: { library: WallpaperLibrary; message: string }
+  wallpaperImportLocal: { library: WallpaperLibrary; message: string } | null
+  wallpaperDeleteLocal: WallpaperLibrary
+  wallpaperUpdateSettings: { id: string; values: WallpaperSettingsMap }
+  wallpaperPickPropertyFile: { path: string } | null
+  weStageOpen: { active: boolean }
+  weStageSnapshot: { dataUrl: string | null }
+  weStageClose: { active: boolean }
 }
 
 export type LauncherCall = <K extends string>(

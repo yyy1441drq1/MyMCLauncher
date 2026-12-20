@@ -7,6 +7,7 @@ import { brandLogo } from './icons'
     <canvas id="dot-matrix-canvas" class="dot-matrix-canvas"></canvas>
     <i></i><i></i><i></i>
   </div>
+  <div id="big-screen-root"></div>
   <header class="app-header">
     <div class="header-brand-group">
       <button class="brand" type="button" data-route="home">

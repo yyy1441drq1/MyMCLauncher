@@ -1,4 +1,4 @@
-import { createApp, Fragment, h, render as vueRender } from 'vue'
+import { createApp, Fragment, h, reactive, render as vueRender } from 'vue'
 import type { VNodeChild } from 'vue'
 import { supportedWaapiEasing } from 'motion-v'
 import type {
@@ -33,6 +33,7 @@ import HeaderUpdate from './HeaderUpdate.vue'
 import PackInstallation from './PackInstallation.vue'
 import SkinPage from './SkinPage.vue'
 import PublicServers from './PublicServers.vue'
+import BigScreenMode, { type BigScreenOverlay, type BigScreenStore } from './BigScreenMode.vue'
 import { bytes, taskActive } from './tasks'
 import { setInstancePress } from './instance-motion'
 import { bindHeroGlass, bindNavigationGlass } from './glass'
@@ -104,7 +105,9 @@ const navigation = document.querySelector<HTMLElement>('#nav')!
 const headerNavSlot = document.querySelector<HTMLElement>('#header-nav-slot')!
 const appFooter = document.querySelector<HTMLElement>('.app-footer')!
 const headerDownloads = document.querySelector<HTMLElement>('#header-downloads')!
+const headerActions = document.querySelector<HTMLElement>('#header-actions')!
 const headerUpdate = document.querySelector<HTMLElement>('#header-update')!
+const bigScreenRoot = document.querySelector<HTMLElement>('#big-screen-root')!
 const modal = document.querySelector<HTMLDialogElement>('#dialog')!
 const accountPanel = document.querySelector<HTMLElement>('#account-panel')!
 const packDrop = document.querySelector<HTMLElement>('#pack-drop')!
@@ -436,7 +439,11 @@ function dismissPackUpdates(items: Instance[]) {
   renderPackUpdateNotice()
 }
 
+let lastUpdateRenderKey = ''
 function renderAppUpdateNotice() {
+  const key = JSON.stringify(state?.updateInfo ?? null)
+  if (key === lastUpdateRenderKey) return
+  lastUpdateRenderKey = key
   paint(headerUpdate, <HeaderUpdate info={state?.updateInfo} />)
 }
 
@@ -486,9 +493,269 @@ function updateDownloads() {
 }
 
 function renderAccountTrigger() {
-  const header = document.querySelector<HTMLElement>('#header-actions')
-  if (header) header.replaceChildren()
+  renderBigScreenHeaderAction()
 }
+
+const bsStore = reactive<BigScreenStore>({
+  enabled: false,
+  route: 'home',
+  accounts: [],
+  accountId: null,
+  login: null,
+  instances: [],
+  selectedId: null,
+  launching: false,
+  pauseOnGame: true,
+  library: {
+    items: [],
+    steamDetected: false,
+    weDetected: false,
+    currentWeId: null,
+    selectedId: '',
+    settings: {},
+  },
+  overlay: '',
+  artworkMap: {},
+  busyWallpaper: false,
+  globalAccent: 'papaya',
+  isDark: false,
+})
+let bsWallpapersLoaded = false
+const bsArtworkLoading = new Set<string>()
+
+async function loadBigScreenWallpapers(force = false) {
+  if (bsWallpapersLoaded && !force) return
+  bsWallpapersLoaded = true
+  try {
+    bsStore.library = await apiCall('wallpapersList')
+    applyEffectiveAccent()
+  } catch {
+    bsWallpapersLoaded = false
+  }
+}
+
+function ensureBigScreenArtwork(id: string) {
+  if (!id || id in bsStore.artworkMap || bsArtworkLoading.has(id)) return
+  bsArtworkLoading.add(id)
+  void apiCall('instanceArtwork', { id })
+    .then((src) => {
+      if (src) bsStore.artworkMap[id] = src
+    })
+    .catch(() => {})
+    .finally(() => {
+      bsArtworkLoading.delete(id)
+    })
+}
+
+let lastBsHeaderKey = ''
+function renderBigScreenHeaderAction() {
+  const open = bsStore.overlay === 'wallpapers'
+  const key = bsStore.enabled ? (open ? 'on:open' : 'on:closed') : 'off'
+  if (key === lastBsHeaderKey) return
+  lastBsHeaderKey = key
+  if (!bsStore.enabled) {
+    vueRender(null, headerActions)
+    return
+  }
+  paint(
+    headerActions,
+    <button
+      type="button"
+      class={'bs-header-wp-btn' + (open ? ' is-open' : '')}
+      aria-pressed={open}
+      aria-label="选择或同步壁纸"
+      title="切换壁纸"
+      onClick={() => {
+        if (ui.route !== 'home') go('home')
+        bsStore.overlay = bsStore.overlay === 'wallpapers' ? '' : 'wallpapers'
+        renderBigScreenHeaderAction()
+        if (bsStore.overlay === 'wallpapers') void loadBigScreenWallpapers(true)
+      }}
+    >
+      <PxIcon name="resourcepack" />
+      <span>壁纸</span>
+    </button>,
+  )
+}
+
+function syncBigScreenState() {
+  if (!state) return
+  const enabled = Boolean(state.settings.bigScreen)
+  const wasEnabled = bsStore.enabled
+  bsStore.enabled = enabled
+  bsStore.route = ui.route
+  bsStore.accounts = state.accounts
+  bsStore.accountId = state.account
+  bsStore.login = state.login ?? null
+  bsStore.instances = state.instances
+  bsStore.selectedId = visibleSelectedId()
+  bsStore.launching = state.launching
+  bsStore.pauseOnGame = state.settings.wallpaperPauseOnGame !== false
+  if (!enabled) {
+    bsStore.overlay = ''
+    document.documentElement.dataset.weNative = 'false'
+    if (wasEnabled) {
+      void apiCall('weStageClose', { hideOnly: false }).catch(() => {})
+    }
+  }
+  document.documentElement.dataset.bigScreen = enabled ? 'true' : 'false'
+  document.documentElement.dataset.bsModal = enabled && ui.route !== 'home' ? 'true' : 'false'
+  if (enabled && (!wasEnabled || !bsWallpapersLoaded)) {
+    void loadBigScreenWallpapers()
+  }
+  renderBigScreenHeaderAction()
+}
+
+createApp(BigScreenMode, {
+  store: bsStore,
+  handlers: {
+    go: (route: string) => go(route),
+    setOverlay: (next: BigScreenOverlay) => {
+      bsStore.overlay = next
+      renderBigScreenHeaderAction()
+    },
+    selectAccount: (id: string) => {
+      void Promise.resolve(actions['use-account']({ id })).catch(fail)
+    },
+    signInMicrosoft: () => {
+      void Promise.resolve(actions['sign-in-microsoft']({})).catch(fail)
+    },
+    cancelMicrosoft: (id?: string) => {
+      void Promise.resolve(actions['cancel-microsoft']({ id: id || '' })).catch(fail)
+    },
+    addOffline: async (name: string) => {
+      try {
+        await apiCall('addOffline', { name })
+        notify(`已创建离线账号：${name}`)
+      } catch (error) {
+        fail(error)
+        throw error
+      }
+    },
+    selectInstance: (id: string) => {
+      bsStore.selectedId = id
+      void Promise.resolve(actions['select']({ id })).catch(fail)
+    },
+    manageInstance: (id: string) => {
+      void Promise.resolve(actions['open-instance']({ id, section: 'overview' })).catch(fail)
+    },
+    launch: () => {
+      void Promise.resolve(actions['launch']({})).catch(fail)
+    },
+    stopGame: (id: string) => {
+      void Promise.resolve(actions['stop-game']({ id })).catch(fail)
+    },
+    selectWallpaper: (id: string) => {
+      if (bsStore.library.selectedId === id) return
+      bsStore.library.selectedId = id
+      applyEffectiveAccent()
+      void apiCall('wallpaperSelect', { id }).catch(fail)
+    },
+    syncWe: async () => {
+      if (bsStore.busyWallpaper) return
+      bsStore.busyWallpaper = true
+      try {
+        const res = await apiCall('wallpaperSyncWe')
+        bsStore.library = res.library
+        applyEffectiveAccent()
+        notify(res.message)
+      } catch (error) {
+        fail(error)
+      } finally {
+        bsStore.busyWallpaper = false
+      }
+    },
+    importLocal: async () => {
+      if (bsStore.busyWallpaper) return
+      bsStore.busyWallpaper = true
+      try {
+        const res = await apiCall('wallpaperImportLocal')
+        if (res) {
+          bsStore.library = res.library
+          applyEffectiveAccent()
+          notify(res.message)
+        }
+      } catch (error) {
+        fail(error)
+      } finally {
+        bsStore.busyWallpaper = false
+      }
+    },
+    deleteLocal: async (id: string) => {
+      try {
+        bsStore.library = await apiCall('wallpaperDeleteLocal', { id })
+        applyEffectiveAccent()
+        notify('已移除本地壁纸')
+      } catch (error) {
+        fail(error)
+      }
+    },
+    ensureArtwork: (id: string) => ensureBigScreenArtwork(id),
+    openWeStage: async (
+      projectPath: string,
+      wallpaperId?: string,
+      properties?: Record<string, unknown>,
+    ) => {
+      try {
+        const res = await apiCall('weStageOpen', { projectPath, wallpaperId, properties })
+        return Boolean(res?.active)
+      } catch (error) {
+        fail(error)
+        return false
+      }
+    },
+    snapshotWeStage: async (maxWidth?: number) => {
+      try {
+        const res = await apiCall('weStageSnapshot', maxWidth ? { maxWidth } : undefined)
+        return res?.dataUrl || null
+      } catch {
+        return null
+      }
+    },
+    closeWeStage: async (hideOnly = false) => {
+      await apiCall('weStageClose', { hideOnly }).catch(() => {})
+    },
+    updateWallpaperSettings: async (
+      id: string,
+      values: Record<string, unknown>,
+      opts?: { applyNative?: boolean; weProperties?: Record<string, unknown>; reset?: boolean },
+    ) => {
+      if (!bsStore.library.settings) bsStore.library.settings = {}
+      if (opts?.reset) {
+        delete bsStore.library.settings[id]
+      } else {
+        const merged = { ...(bsStore.library.settings[id] || {}) }
+        for (const [k, v] of Object.entries(values)) {
+          if (v === null || v === undefined) delete merged[k]
+          else merged[k] = v
+        }
+        bsStore.library.settings[id] = merged
+      }
+      applyEffectiveAccent()
+      try {
+        await apiCall('wallpaperUpdateSettings', {
+          id,
+          values,
+          reset: Boolean(opts?.reset),
+          applyNative: Boolean(opts?.applyNative),
+          weProperties: opts?.weProperties,
+        })
+      } catch (error) {
+        fail(error)
+      }
+    },
+    pickWallpaperPropertyFile: async (title?: string) => {
+      try {
+        const res = await apiCall('wallpaperPickPropertyFile', { title })
+        return res?.path || null
+      } catch (error) {
+        fail(error)
+        return null
+      }
+    },
+    syncThemeAccent: () => applyEffectiveAccent(),
+  },
+}).mount(bigScreenRoot)
 
 function renderWindowControls(maximized: boolean | null) {
   const controls = document.getElementById('window-controls')!
@@ -496,6 +763,7 @@ function renderWindowControls(maximized: boolean | null) {
   controls.hidden = !visible
   document.documentElement.toggleAttribute('data-window-controls', visible)
   controls.toggleAttribute('data-maximized', maximized === true)
+  document.documentElement.toggleAttribute('data-window-maximized', maximized === true)
   const toggle = controls.querySelector<HTMLButtonElement>('[data-command="toggle-maximize"]')!
   const label = maximized ? '还原窗口' : '最大化'
   toggle.setAttribute('aria-label', label)
@@ -591,19 +859,39 @@ function syncNavPosition(position: 'top' | 'bottom') {
   }
 }
 
+function applyEffectiveAccent() {
+  if (!state) return
+  const s = state.settings
+  const resolvedTheme =
+    s.theme === 'system' ? (motionTheme.matches ? 'dark' : 'light') : s.theme
+  const isDark = resolvedTheme === 'dark'
+  bsStore.globalAccent = s.accent
+  bsStore.isDark = isDark
+  let effective = s.accent
+  if (s.bigScreen) {
+    const activeId = bsStore.library.selectedId || 'builtin:pixel-obsidian'
+    const wpAccent = activeId ? bsStore.library.settings?.[activeId]?.themeAccent : undefined
+    if (typeof wpAccent === 'string' && /^#[0-9a-f]{6}$/i.test(wpAccent.trim())) {
+      effective = wpAccent.trim().toLowerCase()
+    }
+  }
+  document.documentElement.dataset.accent = /^#[0-9a-f]{6}$/i.test(effective) ? 'custom' : effective
+  applyCustomAccent(effective, isDark)
+}
+
 function applyTheme() {
   const s = state.settings
   const resolvedTheme =
     s.theme === 'system' ? (motionTheme.matches ? 'dark' : 'light') : s.theme
   document.documentElement.dataset.theme = resolvedTheme
-  document.documentElement.dataset.accent = /^#[0-9a-f]{6}$/i.test(s.accent) ? 'custom' : s.accent
   document.documentElement.dataset.background = s.background
   syncNavPosition(s.navPosition === 'bottom' ? 'bottom' : 'top')
-  applyCustomAccent(s.accent, resolvedTheme === 'dark')
+  applyEffectiveAccent()
   const atmosphere = document.querySelector<HTMLElement>('.atmosphere')!
   atmosphere.style.backgroundImage =
     s.background === 'image' && backgroundValue ? `url("${backgroundValue}")` : ''
-  dotMatrix?.configure(s.bgMotion || 'drs', s.background === 'glass')
+  dotMatrix?.configure(s.bgMotion || 'drs', !s.bigScreen && s.background === 'glass')
+  syncBigScreenState()
 }
 
 function rememberFocus(root: HTMLElement) {
@@ -1325,7 +1613,13 @@ let newsReturnScroll = 0
 
 function go(route: string) {
   if (ui.route === route) {
-    if (route === 'home') page.scrollTo({ top: 0, behavior: reducedMotion.matches ? 'instant' : 'smooth' })
+    if (route === 'home') {
+      if (bsStore.overlay) {
+        bsStore.overlay = ''
+        renderBigScreenHeaderAction()
+      }
+      page.scrollTo({ top: 0, behavior: reducedMotion.matches ? 'instant' : 'smooth' })
+    }
     return
   }
   const fromRoute = ui.route
@@ -1355,6 +1649,10 @@ function go(route: string) {
     ui.pickerScroll = page.querySelector('.version-picker')?.scrollTop || 0
   }
   ui.route = route
+  if (bsStore.enabled && route !== 'home') {
+    bsStore.overlay = ''
+  }
+  syncBigScreenState()
   if (
     route.startsWith('download-') &&
     Object.hasOwn(resourceNames, route.slice(9)) &&
@@ -3664,6 +3962,19 @@ document.addEventListener('input', (event) => {
 })
 
 document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && bsStore.enabled && !modal.open) {
+    if (bsStore.overlay) {
+      event.preventDefault()
+      bsStore.overlay = ''
+      renderBigScreenHeaderAction()
+      return
+    }
+    if (ui.route !== 'home') {
+      event.preventDefault()
+      go('home')
+      return
+    }
+  }
   if (
     event.key === 'Enter' &&
     !event.isComposing &&
@@ -3807,6 +4118,7 @@ function applySnapshot(next: LauncherState) {
     (previous?.login?.id !== next.login.id || previous.login.status !== 'done')
   if (signedIn) ui.addingAccount = false
   if (accountsChanged) renderAccountTrigger()
+  syncBigScreenState()
   if (!previous || JSON.stringify(nextPage) !== JSON.stringify(oldPage) || (updateChanged && ui.route === 'settings-about')) {
     applyTheme()
     if (!previous) renderNavigation()

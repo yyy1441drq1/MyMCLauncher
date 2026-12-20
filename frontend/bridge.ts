@@ -76,14 +76,80 @@ export function installTauriBridge() {
     )
   }
 
-  document.addEventListener('mousedown', (event) => {
-    if (event.button !== 0 || event.detail > 1) return
-    const target = event.target instanceof Element ? event.target : null
-    if (!target?.closest('.app-header') || isInteractiveTarget(target)) return
-    void tauri.window?.getCurrentWindow().startDragging()
+  // 8-direction edge/corner resize hit-testing for our pure borderless WS_POPUP window
+  const RESIZE_EDGE_PX = 7
+  const isWindowMaximized = () =>
+    Boolean(document.getElementById('window-controls')?.hasAttribute('data-maximized'))
+  const detectResizeEdge = (x: number, y: number): { dir: string; cursor: string } | null => {
+    if (isWindowMaximized()) return null
+    const w = window.innerWidth
+    const h = window.innerHeight
+    const onL = x <= RESIZE_EDGE_PX
+    const onR = x >= w - RESIZE_EDGE_PX
+    const onT = y <= RESIZE_EDGE_PX
+    const onB = y >= h - RESIZE_EDGE_PX
+    if (onT && onL) return { dir: 'nw', cursor: 'nwse-resize' }
+    if (onT && onR) return { dir: 'ne', cursor: 'nesw-resize' }
+    if (onB && onL) return { dir: 'sw', cursor: 'nesw-resize' }
+    if (onB && onR) return { dir: 'se', cursor: 'nwse-resize' }
+    if (onL) return { dir: 'w', cursor: 'ew-resize' }
+    if (onR) return { dir: 'e', cursor: 'ew-resize' }
+    if (onT) return { dir: 'n', cursor: 'ns-resize' }
+    if (onB) return { dir: 's', cursor: 'ns-resize' }
+    return null
+  }
+
+  let activeResizeCursor = ''
+  const setResizeCursor = (cursor: string) => {
+    if (activeResizeCursor === cursor) return
+    activeResizeCursor = cursor
+    document.documentElement.style.cursor = cursor
+  }
+
+  document.addEventListener(
+    'mousemove',
+    (event) => {
+      if (event.buttons !== 0) return
+      const hit = detectResizeEdge(event.clientX, event.clientY)
+      setResizeCursor(hit ? hit.cursor : '')
+    },
+    { passive: true },
+  )
+
+  document.addEventListener('mouseleave', () => {
+    setResizeCursor('')
   })
 
+  // Capture phase so 6px window-edge resizing works everywhere (even over modals or wallpaper rail)
+  document.addEventListener(
+    'mousedown',
+    (event) => {
+      if (event.button !== 0 || event.detail > 1) return
+      const hit = detectResizeEdge(event.clientX, event.clientY)
+      if (hit) {
+        event.preventDefault()
+        event.stopPropagation()
+        void tauri.core.invoke('launcher_call', {
+          action: 'windowStartResize',
+          payload: { direction: hit.dir },
+        }).catch(() => {})
+        return
+      }
+      const target = event.target instanceof Element ? event.target : null
+      if (!target?.closest('.app-header') || isInteractiveTarget(target)) return
+      event.preventDefault()
+      void tauri.core.invoke('launcher_call', {
+        action: 'windowStartDrag',
+        payload: null,
+      }).catch(() => {
+        void tauri.window?.getCurrentWindow().startDragging()
+      })
+    },
+    true,
+  )
+
   document.addEventListener('dblclick', (event) => {
+    if (detectResizeEdge(event.clientX, event.clientY)) return
     const target = event.target instanceof Element ? event.target : null
     if (!target?.closest('.app-header') || isInteractiveTarget(target)) return
     void tauri.window?.getCurrentWindow().toggleMaximize()

@@ -16,6 +16,7 @@ mod servers;
 mod skins;
 mod toolbox;
 mod updater;
+mod wallpaper;
 
 use accounts::{Account, LoginStatusView, DEFAULT_MICROSOFT_CLIENT_ID};
 use base64::Engine;
@@ -47,6 +48,10 @@ pub struct LaunchSettings {
     pub bg_motion: String,
     #[serde(default = "default_nav_position")]
     pub nav_position: String,
+    #[serde(default)]
+    pub big_screen: bool,
+    #[serde(default = "default_true")]
+    pub wallpaper_pause_on_game: bool,
     #[serde(default)]
     pub onboarding_done: bool,
     #[serde(default)]
@@ -117,6 +122,8 @@ impl Default for LaunchSettings {
             background: default_background(),
             bg_motion: default_bg_motion(),
             nav_position: default_nav_position(),
+            big_screen: false,
+            wallpaper_pause_on_game: true,
             onboarding_done: false,
             game_dir_hints_dismissed: false,
             game_dirs: Vec::new(),
@@ -231,6 +238,12 @@ struct StoredState {
     skin_library: Vec<skins::SkinItem>,
     #[serde(default)]
     background_file: String,
+    #[serde(default)]
+    big_screen_wallpaper_id: String,
+    #[serde(default)]
+    big_screen_local_wallpapers: Vec<wallpaper::LocalWallpaperEntry>,
+    #[serde(default)]
+    big_screen_wallpaper_settings: HashMap<String, serde_json::Map<String, Value>>,
     #[serde(default)]
     keybinds: keybinds::KeybindConfig,
 }
@@ -830,6 +843,8 @@ fn apply_setting(settings: &mut LaunchSettings, key: &str, value: &Value) -> Res
                 return Err("无效的导航栏位置".into());
             }
         }
+        "bigScreen" => settings.big_screen = value.as_bool().unwrap_or(false),
+        "wallpaperPauseOnGame" => settings.wallpaper_pause_on_game = value.as_bool().unwrap_or(true),
         "onboardingDone" => settings.onboarding_done = value.as_bool().unwrap_or(false),
         "source" => {
             let v = as_str();
@@ -1038,6 +1053,32 @@ async fn launcher_call(
             if let Some(w) = win.as_ref() {
                 let _ = w.show();
                 let _ = w.set_focus();
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "windowStartResize" => {
+            let dir = data
+                .get("direction")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if !dir.is_empty() {
+                if let Some(w) = win.as_ref() {
+                    if let Ok(hwnd) = w.hwnd() {
+                        let we_stage =
+                            Arc::clone(app.state::<Arc<wallpaper::WeStageController>>().inner());
+                        wallpaper::start_window_resize(hwnd.0 as isize, dir, we_stage);
+                    }
+                }
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "windowStartDrag" => {
+            if let Some(w) = win.as_ref() {
+                if let Ok(hwnd) = w.hwnd() {
+                    let we_stage =
+                        Arc::clone(app.state::<Arc<wallpaper::WeStageController>>().inner());
+                    wallpaper::start_window_drag(hwnd.0 as isize, we_stage);
+                }
             }
             Ok(json!({ "ok": true }))
         }
@@ -5038,6 +5079,302 @@ async fn launcher_call(
             push_snapshot(&app, &state_arc, &running);
             Ok(json!({ "keybinds": kb, "message": message }))
         }
+        "wallpapersList" => {
+            let (local_entries, selected_id, saved_settings) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                (
+                    g.stored.big_screen_local_wallpapers.clone(),
+                    g.stored.big_screen_wallpaper_id.clone(),
+                    g.stored.big_screen_wallpaper_settings.clone(),
+                )
+            };
+            let lib = tokio::task::spawn_blocking(move || {
+                wallpaper::scan_wallpapers(&local_entries, &selected_id, &saved_settings)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            serde_json::to_value(lib).map_err(|e| e.to_string())
+        }
+        "wallpaperSelect" => {
+            let id = data
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            {
+                let mut g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                if g.stored.big_screen_wallpaper_id != id {
+                    g.stored.big_screen_wallpaper_id = id.clone();
+                    g.sequence += 1;
+                    g.save()?;
+                }
+            }
+            Ok(json!({ "selectedId": id }))
+        }
+        "wallpaperSyncWe" => {
+            let (local_entries, current_selected, saved_settings) = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                (
+                    g.stored.big_screen_local_wallpapers.clone(),
+                    g.stored.big_screen_wallpaper_id.clone(),
+                    g.stored.big_screen_wallpaper_settings.clone(),
+                )
+            };
+            // Rescan Steam Wallpaper workshop items WITHOUT overwriting the user's current wallpaper!
+            let lib = tokio::task::spawn_blocking(move || {
+                wallpaper::scan_wallpapers(&local_entries, &current_selected, &saved_settings)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            let we_count = lib.items.iter().filter(|i| i.source == "we").count();
+            let msg = if !lib.steam_detected {
+                "未检测到本机 Steam 路径，可先导入本地视频或图片作为动态壁纸".to_string()
+            } else if !lib.we_detected && we_count == 0 {
+                "未检测到 Steam Wallpaper（Wallpaper Engine）订阅壁纸，可先导入本地视频或图片".to_string()
+            } else if we_count > 0 {
+                format!("已同步 {we_count} 个 Wallpaper 动态壁纸，当前壁纸保持不变")
+            } else {
+                "未发现 Wallpaper 订阅壁纸，可导入本地 MP4 / WebM 视频".to_string()
+            };
+            Ok(json!({ "library": lib, "message": msg }))
+        }
+        "wallpaperUpdateSettings" => {
+            let id = data
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or("缺少壁纸 ID")?
+                .to_string();
+            let reset = data.get("reset").and_then(|v| v.as_bool()).unwrap_or(false);
+            let apply_native = data
+                .get("applyNative")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let incoming = data
+                .get("values")
+                .and_then(|v| v.as_object())
+                .cloned()
+                .unwrap_or_default();
+            let we_props = data
+                .get("weProperties")
+                .and_then(|v| v.as_object())
+                .cloned();
+
+            let saved_entry = {
+                let mut g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                if reset {
+                    g.stored.big_screen_wallpaper_settings.remove(&id);
+                } else {
+                    let entry = g
+                        .stored
+                        .big_screen_wallpaper_settings
+                        .entry(id.clone())
+                        .or_default();
+                    for (k, v) in incoming {
+                        if v.is_null() {
+                            entry.remove(&k);
+                        } else {
+                            entry.insert(k, v);
+                        }
+                    }
+                }
+                g.save()?;
+                g.stored
+                    .big_screen_wallpaper_settings
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+
+            if apply_native {
+                let props_to_send = we_props.unwrap_or_else(|| saved_entry.clone());
+                if !props_to_send.is_empty() {
+                    let we_stage =
+                        Arc::clone(app.state::<Arc<wallpaper::WeStageController>>().inner());
+                    tokio::task::spawn_blocking(move || {
+                        let _ = we_stage.apply_properties(&props_to_send);
+                    })
+                    .await
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+            Ok(json!({ "id": id, "values": saved_entry }))
+        }
+        "wallpaperPickPropertyFile" => {
+            let title = data
+                .get("title")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("选择 Wallpaper 自定义图片或文件")
+                .to_string();
+            let picked = rfd::FileDialog::new()
+                .set_title(&title)
+                .add_filter(
+                    "图片与媒体",
+                    &["png", "jpg", "jpeg", "webp", "gif", "bmp", "mp4", "webm"],
+                )
+                .add_filter("所有文件", &["*"])
+                .pick_file();
+            let Some(file_path) = picked else {
+                return Ok(Value::Null);
+            };
+            Ok(json!({ "path": file_path.to_string_lossy().to_string() }))
+        }
+        "weStageOpen" => {
+            let project_path = data
+                .get("projectPath")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let wallpaper_id = data
+                .get("wallpaperId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let initial_props = data
+                .get("properties")
+                .and_then(|v| v.as_object())
+                .cloned()
+                .or_else(|| {
+                    if wallpaper_id.is_empty() {
+                        return None;
+                    }
+                    state_arc.lock().ok().and_then(|g| {
+                        g.stored
+                            .big_screen_wallpaper_settings
+                            .get(&wallpaper_id)
+                            .cloned()
+                    })
+                });
+            let pizza_hwnd = app
+                .get_webview_window("main")
+                .and_then(|w| w.hwnd().ok())
+                .map(|h| h.0 as isize)
+                .unwrap_or(0);
+            if pizza_hwnd == 0 {
+                return Err("主窗口尚未就绪".into());
+            }
+            let we_stage = Arc::clone(app.state::<Arc<wallpaper::WeStageController>>().inner());
+            let active = tokio::task::spawn_blocking(move || {
+                we_stage.open_scene(pizza_hwnd, &project_path, initial_props.as_ref())
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+            Ok(json!({ "active": active }))
+        }
+        "weStageSnapshot" => {
+            let max_width = data
+                .get("maxWidth")
+                .and_then(|v| v.as_i64())
+                .map(|n| n as i32)
+                .unwrap_or(960);
+            let we_stage = Arc::clone(app.state::<Arc<wallpaper::WeStageController>>().inner());
+            let data_url =
+                tokio::task::spawn_blocking(move || we_stage.capture_snapshot_data_url(max_width))
+                    .await
+                    .map_err(|e| e.to_string())?;
+            Ok(json!({ "dataUrl": data_url }))
+        }
+        "weStageClose" => {
+            let hide_only = data
+                .get("hideOnly")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let we_stage = Arc::clone(app.state::<Arc<wallpaper::WeStageController>>().inner());
+            if hide_only {
+                let pizza_hwnd = app
+                    .get_webview_window("main")
+                    .and_then(|w| w.hwnd().ok())
+                    .map(|h| h.0 as isize)
+                    .unwrap_or(0);
+                we_stage.set_visible(pizza_hwnd, false);
+            } else {
+                tokio::task::spawn_blocking(move || {
+                    we_stage.close();
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+            Ok(json!({ "active": false }))
+        }
+        "wallpaperImportLocal" => {
+            let picked = rfd::FileDialog::new()
+                .set_title("选择动态壁纸视频或图片")
+                .add_filter(
+                    "视频与图片",
+                    &["mp4", "webm", "m4v", "png", "jpg", "jpeg", "webp", "gif"],
+                )
+                .pick_file();
+            let Some(file_path) = picked else {
+                return Ok(Value::Null);
+            };
+            let title = file_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("本地壁纸")
+                .to_string();
+            let kind = wallpaper::classify_local_kind(&file_path).to_string();
+            let path_str = file_path.to_string_lossy().to_string();
+            let id = format!("local:{}", uuid::Uuid::new_v4().simple());
+            let (local_entries, selected_id, saved_settings) = {
+                let mut g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                g.stored
+                    .big_screen_local_wallpapers
+                    .retain(|e| !e.path.eq_ignore_ascii_case(&path_str));
+                g.stored.big_screen_local_wallpapers.insert(
+                    0,
+                    wallpaper::LocalWallpaperEntry {
+                        id: id.clone(),
+                        title: title.clone(),
+                        path: path_str,
+                        kind,
+                    },
+                );
+                g.stored.big_screen_wallpaper_id = id.clone();
+                g.sequence += 1;
+                g.save()?;
+                (
+                    g.stored.big_screen_local_wallpapers.clone(),
+                    id,
+                    g.stored.big_screen_wallpaper_settings.clone(),
+                )
+            };
+            push_snapshot(&app, &state_arc, &running);
+            let lib = tokio::task::spawn_blocking(move || {
+                wallpaper::scan_wallpapers(&local_entries, &selected_id, &saved_settings)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(json!({ "library": lib, "message": format!("已导入并应用壁纸：{title}") }))
+        }
+        "wallpaperDeleteLocal" => {
+            let id = data
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or("缺少壁纸 ID")?
+                .to_string();
+            let (local_entries, selected_id, saved_settings) = {
+                let mut g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                g.stored.big_screen_local_wallpapers.retain(|e| e.id != id);
+                g.stored.big_screen_wallpaper_settings.remove(&id);
+                if g.stored.big_screen_wallpaper_id == id {
+                    g.stored.big_screen_wallpaper_id.clear();
+                }
+                g.sequence += 1;
+                g.save()?;
+                (
+                    g.stored.big_screen_local_wallpapers.clone(),
+                    g.stored.big_screen_wallpaper_id.clone(),
+                    g.stored.big_screen_wallpaper_settings.clone(),
+                )
+            };
+            push_snapshot(&app, &state_arc, &running);
+            let lib = tokio::task::spawn_blocking(move || {
+                wallpaper::scan_wallpapers(&local_entries, &selected_id, &saved_settings)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            serde_json::to_value(lib).map_err(|e| e.to_string())
+        }
         _ => Err(format!("未知操作：{action}")),
     }
 }
@@ -5060,11 +5397,44 @@ pub fn run() {
         .unwrap_or_else(|_| resolve_data_root());
     let sakura_mgr = sakura::SakuraManager::new(sakura_data_root);
 
+    let state_media = Arc::clone(&app_state);
+    let last_maximized = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
     tauri::Builder::default()
+        .register_uri_scheme_protocol("pizza-media", move |_ctx, request| {
+            let allowed: HashSet<String> = state_media
+                .lock()
+                .ok()
+                .map(|g| {
+                    g.stored
+                        .big_screen_local_wallpapers
+                        .iter()
+                        .map(|e| e.path.replace('\\', "/").to_ascii_lowercase())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let range = request
+                .headers()
+                .get("range")
+                .and_then(|v| v.to_str().ok());
+            let (status, headers, body) =
+                wallpaper::serve_media_request(request.uri().path(), range, &allowed);
+            let mut builder = tauri::http::Response::builder().status(status);
+            for (k, v) in headers {
+                builder = builder.header(k, v);
+            }
+            builder.body(body).unwrap_or_else(|_| {
+                tauri::http::Response::builder()
+                    .status(500)
+                    .body(Vec::new())
+                    .unwrap()
+            })
+        })
         .manage(Arc::clone(&app_state))
         .manage(Arc::clone(&running))
         .manage(pack_update::PackReviewBroker::default())
         .manage(sakura_mgr)
+        .manage(Arc::new(wallpaper::WeStageController::new()))
         .setup(move |app| {
             let app_change = app.handle().clone();
             let st_change = Arc::clone(&state_setup);
@@ -5119,6 +5489,13 @@ pub fn run() {
             app.manage(app_updater.clone());
 
             // Failsafe: ensure main window always becomes visible even if frontend reveal stalls
+            // Remove Windows 11's weird 1px DWM border on transparent main window right at startup
+            if let Some(w) = app.get_webview_window("main") {
+                if let Ok(hwnd) = w.hwnd() {
+                    wallpaper::configure_main_window_chrome(hwnd.0 as isize);
+                }
+            }
+
             let app_reveal = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(650)).await;
@@ -5235,22 +5612,57 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![launcher_call])
-        .on_window_event(|window, event| {
-            if let WindowEvent::Destroyed = event {
-                if let Some(sk) = window.app_handle().try_state::<sakura::SakuraManager>() {
-                    sk.stop_sync();
-                }
-            } else if let WindowEvent::Resized(_) = event {
-                let app = window.app_handle();
-                if let (Some(st), Some(rn)) = (
-                    app.try_state::<Arc<Mutex<AppState>>>(),
-                    app.try_state::<Arc<RunningGames>>(),
-                ) {
-                    if let Ok(mut guard) = st.lock() {
-                        guard.sequence += 1;
+        .on_window_event(move |window, event| {
+            let sync_we = |force_hide: bool| {
+                if let Some(we) = window.app_handle().try_state::<Arc<wallpaper::WeStageController>>() {
+                    if let Ok(hwnd) = window.hwnd() {
+                        we.sync_to_parent(hwnd.0 as isize, force_hide);
                     }
-                    push_snapshot(app, &st, &rn);
                 }
+            };
+            match event {
+                WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
+                    if let Some(we) = window.app_handle().try_state::<Arc<wallpaper::WeStageController>>() {
+                        we.close();
+                    }
+                    if matches!(event, WindowEvent::Destroyed) {
+                        if let Some(sk) = window.app_handle().try_state::<sakura::SakuraManager>() {
+                            sk.stop_sync();
+                        }
+                    }
+                }
+                WindowEvent::Moved(_) => {
+                    if let Some(we) = window.app_handle().try_state::<Arc<wallpaper::WeStageController>>() {
+                        if let Ok(hwnd) = window.hwnd() {
+                            we.sync_moved(hwnd.0 as isize);
+                        }
+                    }
+                }
+                WindowEvent::Focused(true) => {
+                    sync_we(false);
+                }
+                WindowEvent::Resized(_) => {
+                    let is_min = window.is_minimized().unwrap_or(false);
+                    sync_we(is_min);
+                    let is_max = window.is_maximized().unwrap_or(false);
+                    let prev = last_maximized.swap(is_max, std::sync::atomic::Ordering::Relaxed);
+                    if is_max != prev {
+                        if let Ok(hwnd) = window.hwnd() {
+                            wallpaper::sync_main_window_corners(hwnd.0 as isize, is_max);
+                        }
+                        let app = window.app_handle();
+                        if let (Some(st), Some(rn)) = (
+                            app.try_state::<Arc<Mutex<AppState>>>(),
+                            app.try_state::<Arc<RunningGames>>(),
+                        ) {
+                            if let Ok(mut guard) = st.lock() {
+                                guard.sequence += 1;
+                            }
+                            push_snapshot(app, &st, &rn);
+                        }
+                    }
+                }
+                _ => {}
             }
         })
         .run(tauri::generate_context!())
