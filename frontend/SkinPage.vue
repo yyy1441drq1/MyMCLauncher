@@ -492,7 +492,16 @@ watch([tab, previewOpen], updateIdleMotion, { flush: 'post' })
 watch([feedback, failure], ([success, error]) => {
   if (!previewOpen.value && (error || success)) props.notify(error || success, !!error)
 })
-watch(() => props.account?.id, () => { if (!busy.value) void showCurrent() })
+watch(() => props.account?.id, async () => {
+  if (busy.value) return
+  if (
+    props.account?.type === 'microsoft' &&
+    (!applied.value || !library.value.some((item) => item.id === applied.value?.id))
+  ) {
+    try { await reloadLibrary() } catch {}
+  }
+  if (visible && !busy.value) void showCurrent()
+})
 watch(() => props.account?.localSkin?.id, async (skinId) => {
   if (!skinId || library.value.some((item) => item.id === skinId)) return
   try {

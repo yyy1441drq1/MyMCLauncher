@@ -55,6 +55,8 @@ pub struct LaunchSettings {
     #[serde(default)]
     pub onboarding_done: bool,
     #[serde(default)]
+    pub last_seen_version: String,
+    #[serde(default)]
     pub game_dir_hints_dismissed: bool,
     #[serde(default)]
     pub game_dirs: Vec<RegisteredGameDir>,
@@ -125,6 +127,7 @@ impl Default for LaunchSettings {
             big_screen: false,
             wallpaper_pause_on_game: true,
             onboarding_done: false,
+            last_seen_version: String::new(),
             game_dir_hints_dismissed: false,
             game_dirs: Vec::new(),
             home_title: String::new(),
@@ -246,6 +249,8 @@ struct StoredState {
     big_screen_wallpaper_settings: HashMap<String, serde_json::Map<String, Value>>,
     #[serde(default)]
     keybinds: keybinds::KeybindConfig,
+    #[serde(default)]
+    daily_playtime: HashMap<String, u64>,
 }
 
 struct ActiveLogin {
@@ -513,6 +518,7 @@ impl AppState {
             "account": self.stored.account,
             "settings": self.stored.settings,
             "keybinds": self.stored.keybinds,
+            "dailyPlaytime": self.stored.daily_playtime,
             "jobs": jobs_list,
             "paused": paused,
             "sequence": self.sequence,
@@ -846,6 +852,7 @@ fn apply_setting(settings: &mut LaunchSettings, key: &str, value: &Value) -> Res
         "bigScreen" => settings.big_screen = value.as_bool().unwrap_or(false),
         "wallpaperPauseOnGame" => settings.wallpaper_pause_on_game = value.as_bool().unwrap_or(true),
         "onboardingDone" => settings.onboarding_done = value.as_bool().unwrap_or(false),
+        "lastSeenVersion" => settings.last_seen_version = as_str().chars().take(32).collect(),
         "source" => {
             let v = as_str();
             if matches!(v.as_str(), "official" | "mirror") {
@@ -952,6 +959,116 @@ fn read_background_data_url(path_str: &str) -> String {
     format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
+fn account_needs_microsoft_skin_sync(
+    acc: &accounts::Account,
+    skin_library: &[skins::SkinItem],
+    data_root: &Path,
+) -> Option<(String, String, String)> {
+    if acc.account_type != "microsoft" {
+        return None;
+    }
+    let skin_url = acc.skin.as_deref()?.trim();
+    if skin_url.is_empty() {
+        return None;
+    }
+    if let Some(local_id) = acc
+        .local_skin
+        .as_ref()
+        .and_then(|s| s.get("id"))
+        .and_then(|v| v.as_str())
+    {
+        if skin_library.iter().any(|e| e.id == local_id)
+            && skins::read_local_skin(data_root, local_id).is_ok()
+        {
+            return None;
+        }
+    }
+    let model = acc
+        .skin_model
+        .as_deref()
+        .unwrap_or("classic")
+        .to_string();
+    Some((skin_url.to_string(), acc.name.clone(), model))
+}
+
+fn attach_synced_microsoft_skin(
+    stored: &mut StoredState,
+    account_id: &str,
+    item: &skins::SkinItem,
+) -> bool {
+    let mut changed = false;
+    if !stored.skin_library.iter().any(|e| e.id == item.id) {
+        stored.skin_library.insert(0, item.clone());
+        changed = true;
+    }
+    if let Some(a) = stored.accounts.iter_mut().find(|a| a.id == account_id) {
+        let has_valid_local = a
+            .local_skin
+            .as_ref()
+            .and_then(|s| s.get("id"))
+            .and_then(|v| v.as_str())
+            .map(|sid| stored.skin_library.iter().any(|e| e.id == sid))
+            .unwrap_or(false);
+        if !has_valid_local {
+            a.local_skin = Some(json!({ "id": item.id, "model": item.model }));
+            a.skin_model = Some(item.model.clone());
+            changed = true;
+        }
+    }
+    changed
+}
+
+async fn sync_microsoft_account_skin(
+    app: &AppHandle,
+    state_arc: &Arc<Mutex<AppState>>,
+    running: &Arc<RunningGames>,
+    account_id: &str,
+) -> bool {
+    let pending = {
+        let Ok(g) = state_arc.lock() else {
+            return false;
+        };
+        let Some(acc) = g.stored.accounts.iter().find(|a| a.id == account_id) else {
+            return false;
+        };
+        account_needs_microsoft_skin_sync(acc, &g.stored.skin_library, &g.data_root)
+            .map(|(url, name, model)| (url, name, model, g.data_root.clone()))
+    };
+    let Some((skin_url, name, model, data_root)) = pending else {
+        return false;
+    };
+
+    let req = json!({
+        "source": "microsoft",
+        "url": skin_url,
+        "name": name,
+        "model": model,
+    });
+    let Ok((bytes, _height, _name_hint, normalized_model)) = skins::fetch_remote_skin(&req).await else {
+        return false;
+    };
+    let Ok(item) = skins::save_skin_bytes(&data_root, &bytes, &name, &normalized_model, "microsoft")
+    else {
+        return false;
+    };
+
+    let changed = {
+        let Ok(mut g) = state_arc.lock() else {
+            return false;
+        };
+        let updated = attach_synced_microsoft_skin(&mut g.stored, account_id, &item);
+        if updated {
+            g.sequence += 1;
+            let _ = g.save();
+        }
+        updated
+    };
+    if changed {
+        push_snapshot(app, state_arc, running);
+    }
+    changed
+}
+
 fn push_snapshot(app: &AppHandle, state_arc: &Arc<Mutex<AppState>>, running: &Arc<RunningGames>) -> Value {
     let is_max = app
         .get_webview_window("main")
@@ -1040,9 +1157,11 @@ async fn launcher_call(
             {
                 let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
                 let kept_onboarding = guard.stored.settings.onboarding_done;
+                let kept_seen_ver = guard.stored.settings.last_seen_version.clone();
                 let kept_dirs = guard.stored.settings.game_dirs.clone();
                 guard.stored.settings = LaunchSettings::default();
                 guard.stored.settings.onboarding_done = kept_onboarding;
+                guard.stored.settings.last_seen_version = kept_seen_ver;
                 guard.stored.settings.game_dirs = kept_dirs;
                 guard.sequence += 1;
                 guard.save()?;
@@ -1590,16 +1709,33 @@ async fn launcher_call(
         }
         "selectAccount" => {
             let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少账号 ID")?;
-            {
+            let needs_skin_sync = {
                 let mut guard = state_arc.lock().map_err(|_| "状态锁异常")?;
-                if !guard.stored.accounts.iter().any(|a| a.id == id) {
+                let Some(acc) = guard.stored.accounts.iter().find(|a| a.id == id).cloned() else {
                     return Err("账号不存在".into());
-                }
+                };
+                let needs = account_needs_microsoft_skin_sync(
+                    &acc,
+                    &guard.stored.skin_library,
+                    &guard.data_root,
+                )
+                .is_some();
                 guard.stored.account = Some(id.to_string());
                 guard.sequence += 1;
                 guard.save()?;
+                needs
+            };
+            let snap = push_snapshot(&app, &state_arc, &running);
+            if needs_skin_sync {
+                let app_bg = app.clone();
+                let state_bg = Arc::clone(&state_arc);
+                let run_bg = Arc::clone(&running);
+                let acc_id = id.to_string();
+                tokio::spawn(async move {
+                    let _ = sync_microsoft_account_skin(&app_bg, &state_bg, &run_bg, &acc_id).await;
+                });
             }
-            Ok(push_snapshot(&app, &state_arc, &running))
+            Ok(snap)
         }
         "deleteAccount" => {
             let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少账号 ID")?;
@@ -1684,13 +1820,16 @@ async fn launcher_call(
                 )
                 .await;
 
+                let mut logged_in_id: Option<String> = None;
                 if let Ok(mut g) = state_bg.lock() {
                     match result {
                         Ok(acc) => {
+                            let acc_id = acc.id.clone();
                             g.stored.accounts.retain(|a| a.id != acc.id);
-                            g.stored.account = Some(acc.id.clone());
+                            g.stored.account = Some(acc_id.clone());
                             g.stored.accounts.push(acc);
                             let _ = g.save();
+                            logged_in_id = Some(acc_id);
                             g.active_login = Some(ActiveLogin {
                                 view: LoginStatusView {
                                     id: lid,
@@ -1720,6 +1859,9 @@ async fn launcher_call(
                     g.sequence += 1;
                 }
                 push_snapshot(&app_bg, &state_bg, &run_bg);
+                if let Some(acc_id) = logged_in_id {
+                    let _ = sync_microsoft_account_skin(&app_bg, &state_bg, &run_bg, &acc_id).await;
+                }
             });
 
             if let Ok(mut g) = state_arc.lock() {
@@ -2103,6 +2245,16 @@ async fn launcher_call(
                         }
                     } else if let Some(row) = g.stored.instances.iter_mut().find(|i| i.id == id_exit) {
                         row.playtime_ms += elapsed;
+                    }
+                    if elapsed > 0 {
+                        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+                        *g.stored.daily_playtime.entry(today).or_insert(0) += elapsed;
+                        if g.stored.daily_playtime.len() > 60 {
+                            let cutoff = (chrono::Local::now() - chrono::Duration::days(60))
+                                .format("%Y-%m-%d")
+                                .to_string();
+                            g.stored.daily_playtime.retain(|k, _| k.as_str() >= cutoff.as_str());
+                        }
                     }
                     g.sequence += 1;
                     let _ = g.save();
@@ -2757,6 +2909,21 @@ async fn launcher_call(
                 .map(|g| g.stored.settings.source == "mirror")
                 .unwrap_or(false);
             content::project_versions(&data, prefer_mirror).await
+        }
+        "projectDetail" => {
+            let prefer_mirror = state_arc
+                .lock()
+                .map(|g| g.stored.settings.source == "mirror")
+                .unwrap_or(false);
+            content::project_detail(&data, prefer_mirror).await
+        }
+        "openExternalUrl" => {
+            let raw = data.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if !(raw.starts_with("https://") || raw.starts_with("http://")) || raw.len() > 800 {
+                return Err("链接格式无效".into());
+            }
+            open::that(raw).map_err(|e| e.to_string())?;
+            Ok(json!({ "ok": true }))
         }
         "projectDependencies" => {
             let prefer_mirror = state_arc
@@ -4262,6 +4429,42 @@ async fn launcher_call(
 
         // ==================== M4: SKIN STUDIO, NEWS & TOOLBOX ====================
         "skinList" => {
+            let pending_ids: Vec<String> = {
+                let g = state_arc.lock().map_err(|_| "状态锁异常")?;
+                let active_id = g.stored.account.as_deref();
+                let mut ids = Vec::new();
+                if let Some(aid) = active_id {
+                    if let Some(acc) = g.stored.accounts.iter().find(|a| a.id == aid) {
+                        if account_needs_microsoft_skin_sync(
+                            acc,
+                            &g.stored.skin_library,
+                            &g.data_root,
+                        )
+                        .is_some()
+                        {
+                            ids.push(acc.id.clone());
+                        }
+                    }
+                }
+                for acc in &g.stored.accounts {
+                    if Some(acc.id.as_str()) == active_id {
+                        continue;
+                    }
+                    if account_needs_microsoft_skin_sync(
+                        acc,
+                        &g.stored.skin_library,
+                        &g.data_root,
+                    )
+                    .is_some()
+                    {
+                        ids.push(acc.id.clone());
+                    }
+                }
+                ids
+            };
+            for acc_id in pending_ids {
+                let _ = sync_microsoft_account_skin(&app, &state_arc, &running, &acc_id).await;
+            }
             let list = state_arc
                 .lock()
                 .map(|g| g.stored.skin_library.clone())
@@ -4564,6 +4767,15 @@ async fn launcher_call(
                 .map_err(|_| "状态锁异常")?;
             let text = news::fetch_patch_notes(&data_root, id).await?;
             Ok(Value::String(text))
+        }
+        "newsPatchNotesHtml" => {
+            let id = data.get("id").and_then(|v| v.as_str()).ok_or("缺少版本 ID")?;
+            let data_root = state_arc
+                .lock()
+                .map(|g| g.data_root.clone())
+                .map_err(|_| "状态锁异常")?;
+            let html = news::fetch_patch_notes_html(&data_root, id).await?;
+            Ok(Value::String(html))
         }
         "openNewsArticle" => {
             let raw = data.get("url").and_then(|v| v.as_str()).unwrap_or("");
@@ -5837,5 +6049,58 @@ mod migration_tests {
         apply_setting(&mut s, "threads", &json!("32")).unwrap();
         assert_eq!(s.threads, 32);
         assert!(apply_setting(&mut s, "windowWidth", &json!("50")).is_err());
+    }
+
+    #[test]
+    fn microsoft_account_skin_sync_adds_once_and_links_local_skin() {
+        let tmp = std::env::temp_dir().join(format!("pizza-ms-skin-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+
+        let mut png = Vec::new();
+        png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&64u32.to_be_bytes());
+        png.extend_from_slice(&64u32.to_be_bytes());
+        png.extend_from_slice(&[8, 6, 0, 0, 0]);
+        png.extend_from_slice(&[0u8; 4]);
+        png.extend_from_slice(&[0, 0, 0, 0, b'I', b'E', b'N', b'D', 0, 0, 0, 0]);
+
+        let mut stored = StoredState::default();
+        stored.accounts.push(accounts::Account {
+            id: "ms-1".into(),
+            account_type: "microsoft".into(),
+            name: "StevePro".into(),
+            profile_id: "00000000000000000000000000000001".into(),
+            skin: Some("https://textures.minecraft.net/texture/abc123".into()),
+            skin_model: Some("slim".into()),
+            local_skin: None,
+            server: None,
+            secret: None,
+            client_id: None,
+        });
+
+        assert!(account_needs_microsoft_skin_sync(&stored.accounts[0], &stored.skin_library, &tmp).is_some());
+
+        let item = skins::save_skin_bytes(&tmp, &png, "StevePro", "slim", "microsoft").unwrap();
+        assert!(attach_synced_microsoft_skin(&mut stored, "ms-1", &item));
+        assert_eq!(stored.skin_library.len(), 1);
+        assert_eq!(stored.skin_library[0].source, "microsoft");
+        assert_eq!(stored.skin_library[0].name, "StevePro");
+        assert_eq!(
+            stored.accounts[0]
+                .local_skin
+                .as_ref()
+                .and_then(|v| v.get("id"))
+                .and_then(|v| v.as_str()),
+            Some(item.id.as_str())
+        );
+
+        // Once synced and file exists on disk, no redundant sync or duplicate entries
+        assert!(account_needs_microsoft_skin_sync(&stored.accounts[0], &stored.skin_library, &tmp).is_none());
+        assert!(!attach_synced_microsoft_skin(&mut stored, "ms-1", &item));
+        assert_eq!(stored.skin_library.len(), 1);
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

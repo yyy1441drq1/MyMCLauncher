@@ -1021,6 +1021,13 @@ pub async fn project_versions(params: &Value, prefer_mirror: bool) -> Result<Val
                     .collect()
             })
             .unwrap_or_default();
+        let changelog: String = row
+            .get("changelog")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .chars()
+            .take(4000)
+            .collect();
         out.push(json!({
             "id": row.get("id").and_then(|v| v.as_str()).unwrap_or(""),
             "name": row.get("name").and_then(|v| v.as_str()).unwrap_or(""),
@@ -1033,9 +1040,121 @@ pub async fn project_versions(params: &Value, prefer_mirror: bool) -> Result<Val
             "updated": row.get("date_published").and_then(|v| v.as_str()).unwrap_or(""),
             "source": "Modrinth",
             "dependencies": deps,
+            "changelog": changelog,
         }));
     }
     Ok(Value::Array(out))
+}
+
+fn clean_https_url(val: Option<&Value>) -> String {
+    let Some(s) = val.and_then(|v| v.as_str()).map(str::trim) else {
+        return String::new();
+    };
+    if s.starts_with("https://") || s.starts_with("http://") {
+        s.chars().take(500).collect()
+    } else {
+        String::new()
+    }
+}
+
+pub async fn project_detail(params: &Value, prefer_mirror: bool) -> Result<Value, String> {
+    let id = params
+        .get("id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("缺少项目 ID")?;
+    let platform = params
+        .get("platform")
+        .and_then(|v| v.as_str())
+        .unwrap_or("modrinth");
+    if platform != "modrinth" {
+        return Err("暂仅支持 Modrinth 项目详情".into());
+    }
+    let client = make_http_client();
+    let encoded_id = url_encode(id);
+    let proj = modrinth_json(&client, &format!("/project/{encoded_id}"), prefer_mirror).await?;
+    let members = modrinth_json(&client, &format!("/project/{encoded_id}/members"), prefer_mirror)
+        .await
+        .ok();
+
+    let author = members
+        .as_ref()
+        .and_then(|v| v.as_array())
+        .and_then(|arr| {
+            arr.iter()
+                .find(|m| {
+                    m.get("role")
+                        .and_then(|r| r.as_str())
+                        .map(|r| r.eq_ignore_ascii_case("owner"))
+                        .unwrap_or(false)
+                })
+                .or_else(|| arr.first())
+        })
+        .and_then(|m| m.get("user"))
+        .and_then(|u| u.get("username").or_else(|| u.get("name")))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let mut gallery = Vec::new();
+    if let Some(arr) = proj.get("gallery").and_then(|v| v.as_array()) {
+        for item in arr.iter().take(16) {
+            let url = item.get("url").and_then(|v| v.as_str()).unwrap_or("");
+            if !url.starts_with("https://cdn.modrinth.com/") {
+                continue;
+            }
+            gallery.push(json!({
+                "url": url,
+                "title": item.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+                "description": item.get("description").and_then(|v| v.as_str()).unwrap_or(""),
+                "featured": item.get("featured").and_then(|v| v.as_bool()).unwrap_or(false),
+            }));
+        }
+    }
+
+    let body: String = proj
+        .get("body")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .chars()
+        .take(60_000)
+        .collect();
+
+    let license = proj
+        .get("license")
+        .and_then(|l| {
+            l.get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty() && *s != "LicenseRef-All-Rights-Reserved")
+                .or_else(|| l.get("name").and_then(|v| v.as_str()))
+        })
+        .unwrap_or("")
+        .to_string();
+
+    Ok(json!({
+        "id": proj.get("id").and_then(|v| v.as_str()).unwrap_or(id),
+        "slug": proj.get("slug").and_then(|v| v.as_str()).unwrap_or(""),
+        "title": proj.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+        "description": proj.get("description").and_then(|v| v.as_str()).unwrap_or(""),
+        "body": body,
+        "downloads": proj.get("downloads").and_then(|v| v.as_u64()).unwrap_or(0),
+        "followers": proj.get("followers").and_then(|v| v.as_u64()).unwrap_or(0),
+        "published": proj.get("published").and_then(|v| v.as_str()).unwrap_or(""),
+        "updated": proj.get("updated").and_then(|v| v.as_str()).unwrap_or(""),
+        "clientSide": proj.get("client_side").and_then(|v| v.as_str()).unwrap_or(""),
+        "serverSide": proj.get("server_side").and_then(|v| v.as_str()).unwrap_or(""),
+        "license": license,
+        "loaders": proj.get("loaders").cloned().unwrap_or(json!([])),
+        "gameVersions": proj.get("game_versions").cloned().unwrap_or(json!([])),
+        "categories": proj.get("categories").cloned().unwrap_or(json!([])),
+        "sourceUrl": clean_https_url(proj.get("source_url")),
+        "issuesUrl": clean_https_url(proj.get("issues_url")),
+        "wikiUrl": clean_https_url(proj.get("wiki_url")),
+        "discordUrl": clean_https_url(proj.get("discord_url")),
+        "author": author,
+        "gallery": gallery,
+    }))
 }
 
 pub async fn project_dependencies(params: &Value, prefer_mirror: bool) -> Result<Value, String> {

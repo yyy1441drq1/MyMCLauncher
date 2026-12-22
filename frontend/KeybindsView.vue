@@ -284,7 +284,12 @@ watch(
 const activeTab = ref<'all' | 'conflicts' | 'modified' | 'vanilla' | 'mod'>('all')
 const activeGroupId = ref<string>('vanilla:movement')
 const search = ref('')
+const searchInput = ref<HTMLInputElement | null>(null)
 const selectedCap = ref<string | null>(null)
+
+function focusSearch() {
+  searchInput.value?.focus()
+}
 const recordingId = ref<string | null>(null)
 const healOpen = ref(true)
 const syncing = ref(false)
@@ -946,6 +951,7 @@ onBeforeUnmount(() => {
             >
               <span class="kb-cap-k">{{ cap.t }}</span>
               <span class="kb-cap-lbl">{{ shortCapLabel(bindingsForCap(cap.k)) }}</span>
+              <span v-if="capHasConflict(cap.k)" class="kb-cap-dot" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -962,6 +968,8 @@ onBeforeUnmount(() => {
               :class="{
                 'span-2': cap.span,
                 'has-custom': bindingsForCap(cap.k).some((h) => h.modified),
+                'has-default':
+                  bindingsForCap(cap.k).length > 0 && !bindingsForCap(cap.k).some((h) => h.modified),
                 'has-conflict': capHasConflict(cap.k),
                 'is-selected': selectedCap === cap.k,
               }"
@@ -970,6 +978,7 @@ onBeforeUnmount(() => {
             >
               <span class="kb-cap-k">{{ cap.t }}</span>
               <span class="kb-cap-lbl">{{ shortCapLabel(bindingsForCap(cap.k)) || '空闲' }}</span>
+              <span v-if="capHasConflict(cap.k)" class="kb-cap-dot" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -1029,6 +1038,7 @@ onBeforeUnmount(() => {
 
         <div class="search-box grow kb-search-box">
           <input
+            ref="searchInput"
             v-model="search"
             type="search"
             placeholder="搜索中文名、英文原名、Mod 或按键..."
@@ -1039,6 +1049,7 @@ onBeforeUnmount(() => {
             class="search-box-btn ghost"
             aria-label="搜索键位"
             tabindex="-1"
+            @click="focusSearch"
           >
             <PxIcon name="search" />
           </button>

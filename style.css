@@ -37,7 +37,8 @@
   --footer-height: 74px;
   --footer-bottom-padding: 14px;
   --header-gutter: 24px;
-  --page-gutter: max(24px, calc((100% - 1060px) / 2));
+  --page-max-width: 960px;
+  --page-gutter: max(var(--header-gutter), calc((100% - var(--page-max-width)) / 2));
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --spring: linear(0, 0.0653 5%, 0.2121 10%, 0.3862 15%, 0.5547 20%, 0.7 25%, 0.8153 30%,
     0.9006 35%, 0.9592 40%, 0.9962 45%, 1.0169 50%, 1.0263 55%, 1.0283 60%, 1.0261 65%,
@@ -821,7 +822,6 @@ h3 { font-size: 13px; }
 .group-title { padding-top: 12px; color: var(--muted); font-size: 13px; font-weight: 600; }
 .tabs { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 16px; }
 .tab { min-height: 39px; padding-inline: 15px; color: var(--muted); }
-#page:has(> :is(.subpage, .home-page)) { --page-gutter: var(--header-gutter); }
 #page:has(> .home-page) { scroll-padding-block-start: calc(var(--header-height) + 10px); }
 @media (prefers-reduced-motion: no-preference) {
   #page:has(> .home-page) { scroll-snap-type: y proximity; }

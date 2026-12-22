@@ -86,6 +86,7 @@ export interface NewsItem {
   link: string
   type?: 'release' | 'snapshot' | 'preview' | 'candidate'
   patch?: string
+  body?: string
 }
 
 export interface NewsSnapshot {
@@ -123,6 +124,7 @@ export interface LaunchSettings {
   bgMotion?: string
   navPosition?: 'top' | 'bottom'
   onboardingDone?: boolean
+  lastSeenVersion?: string
   homeTitle: string
   source: string
   threads: number
@@ -291,6 +293,7 @@ export interface LauncherState {
   account: string | null
   settings: LaunchSettings
   keybinds?: KeybindConfig
+  dailyPlaytime?: Record<string, number>
   jobs: Task[]
   paused: boolean
   sequence: number
@@ -339,6 +342,36 @@ export interface ResourceVersion extends ResourceMetrics {
   updated?: string
   loaders?: string[]
   dependencies?: string[]
+  changelog?: string
+}
+export interface ProjectGalleryItem {
+  url: string
+  title?: string
+  description?: string
+  featured?: boolean
+}
+export interface ProjectDetail {
+  id: string
+  slug: string
+  title: string
+  description: string
+  body: string
+  downloads: number
+  followers: number
+  published: string
+  updated: string
+  clientSide: string
+  serverSide: string
+  license: string
+  loaders: string[]
+  gameVersions: string[]
+  categories: string[]
+  sourceUrl: string
+  issuesUrl: string
+  wikiUrl: string
+  discordUrl: string
+  author: string
+  gallery: ProjectGalleryItem[]
 }
 
 export type PackRelease = Pick<ResourceVersion, 'id' | 'number' | 'games' | 'loaders' | 'updated'> & {
@@ -548,6 +581,8 @@ interface LauncherResults {
   loaderVersions: { id: string; stable: boolean }[]
   projectSearch: { results: ResourceProject[]; total: number; consumed: number }
   projectVersions: ResourceVersion[]
+  projectDetail: ProjectDetail
+  openExternalUrl: { ok: boolean }
   projectDependencies: ResourceProject[]
   checkInstalledDeps: Record<string, InstalledDepStatus>
   projectAlternate: ResourceProject | null
@@ -556,6 +591,7 @@ interface LauncherResults {
   cachedNews: NewsSnapshot
   refreshNews: NewsSnapshot
   newsPatchNotes: string
+  newsPatchNotesHtml: string
   fileArtwork: string
   instanceArtwork: string
   taskArtwork: string

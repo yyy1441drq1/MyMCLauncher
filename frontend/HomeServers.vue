@@ -298,7 +298,12 @@ onBeforeUnmount(() => { active = false; clearInterval(timer); clearInterval(skTi
           <span>好友联机</span>
         </button>
       </div>
-      <div class="row">
+      <div class="row home-servers-actions">
+        <button v-if="homeTab === 'servers'" type="button" class="ghost home-server-discover-btn" data-route="public-servers"
+          title="浏览公开服务器" aria-label="浏览公开服务器">
+          <span>公开服</span>
+          <PxIcon name="externalLink" />
+        </button>
         <button v-if="homeTab === 'servers'" type="button" class="ghost home-server-icon-button" aria-label="刷新服务器" title="刷新服务器"
           :disabled="loading" @click="loadServers({ refresh: true })">
           <PxIcon name="refresh" />
@@ -366,10 +371,6 @@ onBeforeUnmount(() => { active = false; clearInterval(timer); clearInterval(skTi
           </ul>
         </section>
       </div>
-      <button type="button" class="home-side-footer-link" data-route="public-servers">
-        <span>浏览公开服务器</span>
-        <PxIcon name="arrowRight" />
-      </button>
     </template>
 
     <div v-else class="home-coop-panel">

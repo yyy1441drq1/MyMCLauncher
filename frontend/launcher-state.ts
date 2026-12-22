@@ -149,6 +149,8 @@ export function addCatalogueProjects(entry: CatalogueEntry, projects: ResourcePr
 
 export const ui = {
   route: 'home',
+  homeExplore: false,
+  homeAccountOpen: false,
   instance: null as string | null,
   instanceBack: 'instances' as 'home' | 'instances',
   homeInstancesScroll: 0,

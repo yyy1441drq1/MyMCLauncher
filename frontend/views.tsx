@@ -2,9 +2,9 @@ import { brandLogo, iconPack, type IconName, type IconSpec } from './icons'
 import { h } from 'vue'
 import type { VNodeChild } from 'vue'
 import HomeServers from './HomeServers.vue'
+import HomeDiscover from './HomeDiscover.vue'
 import KeybindsView from './KeybindsView.vue'
 import NewsFeed from './NewsFeed.vue'
-import HomeModpacks from './HomeModpacks.vue'
 import InstalledMods from './InstalledMods.vue'
 import type {
   Account,
@@ -236,7 +236,7 @@ const downloadDate = new Intl.DateTimeFormat('zh-CN', {
   minute: '2-digit',
   hourCycle: 'h23',
 })
-const catalogueDate = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
+export const catalogueDate = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
 const compactNumber = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 })
 const fullNumber = new Intl.NumberFormat('zh-CN')
 const versionCollator = new Intl.Collator('en', { numeric: true })
@@ -310,104 +310,421 @@ function packUpdateButton(item: Instance, hero = false) {
   )
 }
 
-function viewHome(openModpack: (project: ResourceProject) => void) {
+function localDateKey(d: Date) {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function playHeatmap() {
+  const daily = state.dailyPlaytime || {}
+  const now = new Date()
+  const activeMs = state.instances.reduce(
+    (sum, inst) => sum + (inst.playStartedAt ? Math.max(0, Date.now() - inst.playStartedAt) : 0),
+    0,
+  )
+  const cells: number[] = []
+  let weekMs = 0
+  for (let offset = 29; offset >= 0; offset--) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset)
+    const key = localDateKey(d)
+    const ms = (daily[key] || 0) + (offset === 0 ? activeMs : 0)
+    if (offset < 7) weekMs += ms
+    const mins = ms / 60000
+    cells.push(mins <= 0 ? 0 : mins < 30 ? 1 : mins < 120 ? 2 : 3)
+  }
+  const weekMins = Math.floor(weekMs / 60000)
+  const weekText =
+    weekMins <= 0
+      ? '0h'
+      : weekMins < 60
+        ? `${weekMins}m`
+        : `${(weekMs / 3600000).toFixed(1)}h`
+  return (
+    <div class="pz-pixel-heatmap" title="过去 30 天游玩热力图">
+      <div class="pz-hm-grid" aria-hidden="true">
+        {cells.map((lv, idx) => (
+          <i key={idx} class={lv ? `pz-hm-cell l${lv}` : 'pz-hm-cell'} />
+        ))}
+      </div>
+      <span class="pz-hm-copy tabnums">
+        本周 <strong id="hero-week-playtime">{weekText}</strong>
+      </span>
+    </div>
+  )
+}
+
+function viewCompactAccountBar() {
+  const active = account()
+  const isOffline = active?.type === 'offline'
+  const totalCount = state.accounts.length
+  const subLabel = active
+    ? isOffline
+      ? `离线玩家${totalCount > 1 ? ` · 共 ${totalCount} 个账号` : ''}`
+      : `Microsoft 正版${totalCount > 1 ? ` · 共 ${totalCount} 个账号` : ''}`
+    : '登录正版或启用离线账号'
+  return (
+    <div class="pz-side-top-bar">
+      {active ? (
+        <>
+          <div class="pz-acc-identity">
+            {accountAvatar(active)}
+            <div class="pz-acc-compact-copy">
+              <div class="pz-acc-top-line">
+                <strong class="pz-acc-compact-name ellipsis" title={text(active.name)}>
+                  {text(active.name)}
+                </strong>
+                <span class={isOffline ? 'pz-acc-compact-badge is-offline' : 'pz-acc-compact-badge'}>
+                  {isOffline ? '离线' : '正版'}
+                </span>
+              </div>
+              <span class="pz-acc-compact-sub ellipsis">{subLabel}</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="ghost pz-inline-nav-btn is-right"
+            data-action="open-home-account"
+            aria-label="切换或管理账号"
+            title="切换或管理账号"
+          >
+            <span>切换</span>
+            {pxIcon('chevronRight')}
+          </button>
+        </>
+      ) : (
+        <>
+          <div class="pz-acc-compact-copy">
+            <strong class="pz-acc-compact-name muted">未登录账号</strong>
+            <span class="pz-acc-compact-sub ellipsis">{subLabel}</span>
+          </div>
+          <button
+            type="button"
+            class="ghost pz-inline-nav-btn is-right"
+            data-action="open-home-account"
+            aria-label="登录账号"
+          >
+            <span>登录</span>
+            {pxIcon('chevronRight')}
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
+
+function viewHomeAccountDrawer() {
+  const active = account()
+  const pending = microsoftPending()
+  const adding = !active || ui.addingAccount || pending
+  const mode = adding ? 'microsoft' : active?.type || 'microsoft'
+  const msAccounts = state.accounts.filter((item) => item.type === 'microsoft')
+  const offlineAccounts = state.accounts.filter((item) => item.type === 'offline')
+  return (
+    <div class="pz-side-acc-layer" aria-hidden={!ui.homeAccountOpen}>
+      <div class="pz-side-top-bar">
+        <button
+          type="button"
+          class="ghost pz-inline-nav-btn is-left pz-acc-back-btn"
+          data-action="close-home-account"
+          aria-label="返回服务器列表"
+        >
+          {pxIcon('chevronLeft')}
+          <span>返回</span>
+        </button>
+        <span class="pz-side-acc-title">切换账号</span>
+      </div>
+
+      <div class="account-line-tabs pz-acc-seg-full" data-mode={mode} role="group" aria-label="账号类型">
+        {[
+          ['microsoft', 'Microsoft 正版'],
+          ['offline', '离线模式'],
+        ].map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            class={id === mode ? 'account-line-tab is-active' : 'account-line-tab'}
+            data-action="account-mode"
+            data-id={id}
+            aria-pressed={id === mode}
+            disabled={pending}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {adding ? (
+        <div class="pz-acc-drawer-body">
+          {!pending && !state.login?.error ? (
+            <p class="pz-acc-guide">使用 Microsoft 账号登录以同步正版皮肤并进入正版服务器：</p>
+          ) : null}
+          {microsoftCard()}
+          {active && !pending ? (
+            <button type="button" class="ghost pz-acc-cancel-link" data-action="cancel-add-account">
+              返回账号列表
+            </button>
+          ) : null}
+        </div>
+      ) : mode === 'microsoft' ? (
+        <>
+          <p class="pz-acc-guide">点击下方已登录账号即可切换并返回主页：</p>
+          <div class="pz-acc-list">
+            {msAccounts.map((item) => {
+              const current = item.id === active?.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  class={current ? 'pz-acc-item is-cur' : 'pz-acc-item'}
+                  data-action="use-account"
+                  data-id={text(item.id)}
+                  data-close="1"
+                  aria-pressed={current}
+                >
+                  {accountAvatar(item)}
+                  <div class="pz-acc-item-copy">
+                    <strong class="ellipsis" title={text(item.name)}>{text(item.name)}</strong>
+                    <span>Microsoft 正版</span>
+                  </div>
+                  {current ? <span class="pz-acc-compact-badge">当前</span> : null}
+                </button>
+              )
+            })}
+          </div>
+          <div class="pz-acc-foot">
+            <button
+              type="button"
+              class="secondary pz-acc-foot-main"
+              data-action="add-account"
+              disabled={pending}
+            >
+              {pxIcon('plus')}
+              <span>添加正版账号</span>
+            </button>
+            <button type="button" class="ghost pz-acc-foot-ghost" data-action="manage-accounts">
+              管理
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p class="pz-acc-guide">本地离线模式无需联网验证，输入玩家名后自动保存：</p>
+          <div class="pz-acc-drawer-body">
+            <label class="pz-acc-field-lbl" for="home-offline-name">离线玩家名</label>
+            <input
+              class="offline-name pz-acc-off-input"
+              id="home-offline-name"
+              data-player-name={text(active?.id)}
+              aria-label="离线玩家名"
+              title="编辑离线玩家名，按 Enter 保存"
+              placeholder="输入 3–16 位玩家名..."
+              value={text(active?.name)}
+              maxlength="16"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <div class="pz-acc-list">
+              {offlineAccounts.map((item) => {
+                const current = item.id === active?.id
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    class={current ? 'pz-acc-item account-choice is-cur' : 'pz-acc-item account-choice'}
+                    data-action="use-account"
+                    data-id={text(item.id)}
+                    data-close="1"
+                    aria-pressed={current}
+                  >
+                    {accountAvatar(item)}
+                    <div class="pz-acc-item-copy">
+                      <strong class="ellipsis" data-account-name="" title={text(item.name)}>{text(item.name)}</strong>
+                      <span>离线角色 · 本地模式</span>
+                    </div>
+                    {current ? <span class="pz-acc-compact-badge is-offline">当前</span> : null}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+          <div class="pz-acc-foot">
+            <button type="button" class="secondary pz-acc-foot-main" data-action="close-home-account">
+              完成并返回
+            </button>
+            <button type="button" class="ghost pz-acc-foot-ghost" data-action="manage-accounts">
+              管理
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+function viewHome(
+  openModpack: (project: ResourceProject) => void,
+  setHomeExplore: (expanded: boolean) => void,
+) {
   const item = selected()
   const installed = state.instances
   const selectedId = visibleSelectedId()
-  return (
-    <div class="home-page pz-home">
-      <div class="pz-home-grid">
-        <div class="pz-home-main">
-          {installed.length ? (
-            <nav class="card home-instance-ticker" aria-label="已安装游戏">
-              <div class="home-instances-list">
-                <div class="home-instances-track">
-                  {installed.map((instance) => (
-                    <button
-                      key={instance.id}
-                      type="button"
-                      class="home-instance-option"
-                      data-action="select"
-                      data-id={instance.id}
-                      aria-pressed={instance.id === selectedId}
-                      aria-label={instance.name + (instance.packUpdate ? '，有更新' : '')}
-                      title={instance.name + ' · ' + [instance.version, loaderNames[instance.loader]].filter(Boolean).join(' · ')}
-                    >
-                      <span class="ticker-art-wrap">
-                        {instanceArt(instance)}
-                        {instance.packUpdate ? <i class="ticker-upd-dot" aria-hidden="true" /> : null}
-                      </span>
-                      <span class="ticker-copy">
-                        <strong class="ticker-name">{text(instance.name)}</strong>
-                        {instance.packUpdate ? (
-                          <span class="instance-update-mark" title={'更新到 ' + instance.packUpdate.number}>UPD</span>
-                        ) : (
-                          <i class="ticker-active-sq" aria-hidden="true" />
-                        )}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div class="ticker-controls">
-                <button
-                  type="button"
-                  class="ticker-scroll-btn"
-                  data-ticker-step="-220"
-                  aria-label="向左滑动实例"
-                  title="向左滑动"
-                >
-                  {pxIcon('chevronLeft')}
-                </button>
-                <button
-                  type="button"
-                  class="ticker-scroll-btn"
-                  data-ticker-step="220"
-                  aria-label="向右滑动实例"
-                  title="向右滑动"
-                >
-                  {pxIcon('chevronRight')}
-                </button>
-                {routeButton('全部', 'instances', 'ticker-manage')}
-              </div>
-            </nav>
-          ) : null}
+  const explore = ui.homeExplore
+  const stats = item ? ui.homeStats[item.id] : undefined
+  const memLabel = item
+    ? item.memory
+      ? `${item.memory} GB 内存`
+      : state.settings.memoryMode === 'manual'
+        ? `${state.settings.memory} GB 内存`
+        : '自动内存'
+    : ''
+  const modLabel = stats ? `${stats.enabledMods} / ${stats.mods} 个 Mod 已启用` : ''
 
-          <section class={'card hero pz-hero-card' + text(item ? ' hero-instance' : '')}>
-            {item ? (
-              <>
-                <div class="pz-hero-top">
-                  {playStats(item)}
-                  <span class="pz-hero-playtime">
-                    游玩时间 <strong id="hero-playtime">{playtimeText(item)}</strong>
-                  </span>
-                </div>
-                <div class="pz-hero-body">
-                  <div class="pz-hero-identity">
-                    <button
-                      type="button"
-                      class="hero-cover-button"
-                      data-action="open-instance"
-                      data-id={item.id}
-                      data-section="config"
-                      aria-label={'打开 ' + item.name + ' 的游戏设置'}
-                      title="打开游戏设置"
-                    >
-                      {instanceArt(item, true)}
-                    </button>
-                    <div class="pz-hero-copy">
-                      {heroTitle(item.name, true)}
-                      <div class="pz-hero-tags">
-                        <span class="pz-tag">{text(item.version)}</span>
-                        <span class="pz-tag">{text([loaderNames[item.loader], item.loaderVersion].filter(Boolean).join(' '))}</span>
-                        {item.javaMajor ? <span class="pz-tag">Java {item.javaMajor}</span> : null}
-                      </div>
+  return (
+    <div class={explore ? 'home-page pz-home pz-home-stage is-explore' : 'home-page pz-home pz-home-stage'}>
+      <div class="pz-stage-upper">
+        <div class="pz-home-twin">
+          <aside
+            class={ui.homeAccountOpen ? 'card pz-side-card is-acc-open' : 'card pz-side-card'}
+            aria-label="账号与服务器"
+          >
+            <div class="pz-side-normal" aria-hidden={ui.homeAccountOpen}>
+              <div class="pz-side-account">
+                {viewCompactAccountBar()}
+              </div>
+              <div class="pz-side-servers">
+                <HomeServers instances={installed} selectedId={selectedId} launching={state.launching} />
+              </div>
+            </div>
+            {viewHomeAccountDrawer()}
+          </aside>
+
+          <section class={'card hero pz-launch-card' + text(item ? ' hero-instance' : '')}>
+            <div class="pz-launch-top">
+              {installed.length ? (
+                <nav class="home-instance-ticker pz-inline-ticker" aria-label="已安装游戏">
+                  <div class="home-instances-list">
+                    <div class="home-instances-track">
+                      {installed.map((instance) => (
+                        <button
+                          key={instance.id}
+                          type="button"
+                          class="home-instance-option"
+                          data-action="select"
+                          data-id={instance.id}
+                          aria-pressed={instance.id === selectedId}
+                          aria-label={instance.name + (instance.packUpdate ? '，有更新' : '')}
+                          title={instance.name + ' · ' + [instance.version, loaderNames[instance.loader]].filter(Boolean).join(' · ')}
+                        >
+                          <span class="ticker-art-wrap">
+                            {instanceArt(instance)}
+                            {instance.packUpdate ? <i class="ticker-upd-dot" aria-hidden="true" /> : null}
+                          </span>
+                          <span class="ticker-copy">
+                            <strong class="ticker-name">{text(instance.name)}</strong>
+                            {instance.packUpdate ? (
+                              <span class="instance-update-mark" title={'更新到 ' + instance.packUpdate.number}>UPD</span>
+                            ) : (
+                              <i class="ticker-active-sq" aria-hidden="true" />
+                            )}
+                          </span>
+                        </button>
+                      ))}
                     </div>
                   </div>
-                  <div class="row wrap hero-actions">
+                </nav>
+              ) : (
+                <span class="muted small">尚未安装实例</span>
+              )}
+
+              <div class="pz-launch-top-right">
+                {installed.length ? (
+                  <div class="ticker-controls">
                     <button
                       type="button"
-                      class="secondary hero-instance-settings"
+                      class="ticker-scroll-btn"
+                      data-ticker-step="-220"
+                      aria-label="向左滑动实例"
+                      title="向左滑动"
+                    >
+                      {pxIcon('chevronLeft')}
+                    </button>
+                    <button
+                      type="button"
+                      class="ticker-scroll-btn"
+                      data-ticker-step="220"
+                      aria-label="向右滑动实例"
+                      title="向右滑动"
+                    >
+                      {pxIcon('chevronRight')}
+                    </button>
+                    {routeButton('全部', 'instances', 'ticker-manage')}
+                  </div>
+                ) : null}
+                {playHeatmap()}
+              </div>
+            </div>
+
+            {item ? (
+              <>
+                <div class="pz-launch-hero">
+                  <button
+                    type="button"
+                    class="hero-cover-button"
+                    data-action="open-instance"
+                    data-id={item.id}
+                    data-section="config"
+                    aria-label={'打开 ' + item.name + ' 的游戏设置'}
+                    title="打开游戏设置"
+                  >
+                    {instanceArt(item, true)}
+                  </button>
+                  <div class="pz-launch-copy">
+                    <div class="pz-hero-tags">
+                      <span class="pz-tag">{text(item.version)}</span>
+                      <span class="pz-tag">{text([loaderNames[item.loader], item.loaderVersion].filter(Boolean).join(' '))}</span>
+                      {item.javaMajor ? <span class="pz-tag">Java {item.javaMajor}</span> : null}
+                    </div>
+                    {heroTitle(item.name, true)}
+                    <p class="pz-launch-meta tabnums">
+                      {stats ? (
+                        <strong class="pz-stat-accent">{modLabel}</strong>
+                      ) : (
+                        pixelLoader('读取 Mod 中', true)
+                      )}
+                      <span> · 累计 </span>
+                      <strong id="hero-playtime">{playtimeText(item)}</strong>
+                      {memLabel ? <span> · {memLabel}</span> : null}
+                    </p>
+                  </div>
+                </div>
+
+                <div class="pz-launch-actions">
+                  <div class="pz-launch-primary-group">
+                    {item.running ? (
+                      <button
+                        type="button"
+                        class="primary stop-game pz-launch-cta"
+                        data-action="stop-game"
+                        data-id={item.id}
+                        disabled={item.stopping}
+                      >
+                        {item.stopping ? pixelLoader('正在结束', true) : '结束游戏'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        class="primary pz-launch-cta"
+                        data-action="launch"
+                        disabled={state.launching}
+                      >
+                        {state.launching ? pixelLoader('正在启动', true) : '启动游戏'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      class="secondary hero-instance-settings pz-launch-gear"
                       data-action="open-instance"
                       data-id={item.id}
                       data-section="config"
@@ -432,49 +749,29 @@ function viewHome(openModpack: (project: ResourceProject) => void) {
                       </svg>
                     </button>
                     {packUpdateButton(item, true)}
-                    {item.running ? (
-                      <button
-                        type="button"
-                        class="primary stop-game"
-                        data-action="stop-game"
-                        data-id={item.id}
-                        disabled={item.stopping}
-                      >
-                        {item.stopping ? pixelLoader('正在结束', true) : '结束游戏'}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        class="primary"
-                        data-action="launch"
-                        disabled={state.launching}
-                      >
-                        {state.launching ? pixelLoader('正在启动', true) : '启动游戏'}
-                      </button>
-                    )}
                   </div>
-                </div>
-                <div class="pz-hero-footer">
-                  {(() => {
-                    const stats = ui.homeStats[item.id]
-                    const memLabel = item.memory
-                      ? `${item.memory} GB 内存`
-                      : state.settings.memoryMode === 'manual'
-                        ? `${state.settings.memory} GB 内存`
-                        : '自动内存'
-                    const modLabel = stats ? `${stats.enabledMods} / ${stats.mods} 个 Mod 已启用` : ''
-                    const worldLabel = stats ? `${stats.worlds} 个存档` : ''
-                    const tail = [worldLabel, memLabel, dirNote(item)].filter(Boolean).join(' · ')
-                    return (
-                      <span class="muted pz-hero-meta">
-                        {stats ? <strong class="pz-stat-accent">{modLabel}</strong> : pixelLoader('读取 Mod 中', true)}
-                        {tail ? ` · ${tail}` : ''}
-                      </span>
-                    )
-                  })()}
-                  <div class="row pz-hero-quick">
-                    {btn('Mod 管理', 'open-instance', { 'data-id': item.id, 'data-section': 'mods' }, 'ghost')}
-                    {btn('打开目录', 'folder', { 'data-id': item.id, 'data-type': 'root' }, 'ghost')}
+
+                  <div class="pz-launch-quick">
+                    <button
+                      type="button"
+                      class="ghost pz-quick-link"
+                      data-action="open-instance"
+                      data-id={item.id}
+                      data-section="mods"
+                    >
+                      {pxIcon('mod')}
+                      <span>Mod</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="ghost pz-quick-link"
+                      data-action="folder"
+                      data-id={item.id}
+                      data-type="root"
+                    >
+                      {pxIcon('folder')}
+                      <span>目录</span>
+                    </button>
                   </div>
                 </div>
               </>
@@ -489,19 +786,17 @@ function viewHome(openModpack: (project: ResourceProject) => void) {
               </div>
             )}
           </section>
-
-          <div class="home-community">
-            <HomeModpacks openProject={openModpack} />
-            <NewsFeed home />
-          </div>
         </div>
+      </div>
 
-        <aside class="pz-home-side">
-          <section class="card home-account-card" aria-label="账号">
-            {viewAccountPanel(true)}
-          </section>
-          <HomeServers instances={installed} selectedId={selectedId} launching={state.launching} />
-        </aside>
+      <div class="pz-stage-lower">
+        <HomeDiscover
+          expanded={explore}
+          currentInstanceName={item?.name}
+          openProject={openModpack}
+          onExpand={() => setHomeExplore(true)}
+          onCollapse={() => setHomeExplore(false)}
+        />
       </div>
     </div>
   )
@@ -1336,7 +1631,7 @@ const categoryNames: Record<string, string> = {
   'path-tracing': '光追',
   pbr: 'PBR 材质',
 }
-const catalogueLoaders: Record<string, string> = {
+export const catalogueLoaders: Record<string, string> = {
   ...loaderNames,
   iris: 'Iris',
   canvas: 'Canvas',
@@ -1846,13 +2141,13 @@ function compatibilityVersions(games: string[], releaseOrder: Map<string, number
   return ranges.join(', ')
 }
 
-const versionTypeLabels: Record<string, [string, string]> = {
+export const versionTypeLabels: Record<string, [string, string]> = {
   release: ['正式', 'is-release'],
   beta: ['测试', 'is-beta'],
   alpha: ['预览', 'is-alpha'],
 }
 
-function effectiveResourceVersionType(item: ResourceVersion): 'release' | 'beta' | 'alpha' {
+export function effectiveResourceVersionType(item: ResourceVersion): 'release' | 'beta' | 'alpha' {
   const probe = `${item.number || ''} ${item.name || ''}`.toLowerCase()
   if (/(?:^|[-_.+\s])alpha(?:\d|[-_.+\s]|$)/.test(probe)) return 'alpha'
   if (/(?:^|[-_.+\s])(?:beta|rc|pre|snapshot|dev)(?:\d|[-_.+\s]|$)/.test(probe)) {
@@ -1861,7 +2156,7 @@ function effectiveResourceVersionType(item: ResourceVersion): 'release' | 'beta'
   return item.type === 'alpha' || item.type === 'beta' ? item.type : 'release'
 }
 
-function displayResourceVersionName(item: ResourceVersion): string {
+export function displayResourceVersionName(item: ResourceVersion): string {
   const rawName = (item.name || '').trim().replace(/\.(?:jar|zip|mrpack)$/i, '')
   const rawNum = (item.number || '').trim().replace(/\.(?:jar|zip|mrpack)$/i, '')
   if (rawName && rawName !== rawNum && rawName.length <= 52 && !/^[0-9a-f]{16,}$/i.test(rawName)) {
@@ -3312,6 +3607,7 @@ function viewSettingTools(page: string) {
           </span>,
         )}{' '}
         {row('版本与更新', versionSub, versionActions)}{' '}
+        {row('更新说明', '查看近期版本的新功能与体验优化', btn('查看', 'show-changelog'))}{' '}
         {status === 'downloading' || status === 'downloaded' ? (
           <div class="about-update-progress">
             <div class="ht-bar" aria-hidden="true">
@@ -3839,16 +4135,19 @@ function viewMultiplayer() {
   )
 }
 
-function view(openModpack: (project: ResourceProject) => void) {
+function view(
+  openModpack: (project: ResourceProject) => void,
+  setHomeExplore: (expanded: boolean) => void = () => {},
+) {
   const route = ui.route
-  if (route === 'home') return viewHome(openModpack)
+  if (route === 'home') return viewHome(openModpack, setHomeExplore)
   if (route === 'news') return <section class="news-page">{heading('社区新闻', 'home')}<NewsFeed /></section>
   if (route === 'instances') return viewInstances()
   if (route === 'accounts') return viewAccounts()
   if (route.startsWith('instance-')) return viewInstance(route.slice(9))
   if (route.startsWith('download-')) return viewDownload(route.slice(9))
   if (route.startsWith('settings-')) return viewSettings(route.slice(9))
-  return viewHome(openModpack)
+  return viewHome(openModpack, setHomeExplore)
 }
 
 export {

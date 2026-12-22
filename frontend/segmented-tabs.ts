@@ -17,6 +17,8 @@ const SEG_SELECTOR = [
   '.skin-sort',
   '.news-mode-switch',
   '.kb-filter-tabs',
+  '.discover-tabs',
+  '.mr-detail-tabs',
 ].join(', ')
 
 const ACTIVE_BTN_SELECTOR =

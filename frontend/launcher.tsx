@@ -33,7 +33,9 @@ import HeaderUpdate from './HeaderUpdate.vue'
 import PackInstallation from './PackInstallation.vue'
 import SkinPage from './SkinPage.vue'
 import PublicServers from './PublicServers.vue'
+import UpdateNotesModal from './UpdateNotesModal.vue'
 import BigScreenMode, { type BigScreenOverlay, type BigScreenStore } from './BigScreenMode.vue'
+import { getMissedReleases, RELEASE_NOTES, type ReleaseNote } from './changelog'
 import { bytes, taskActive } from './tasks'
 import { setInstancePress } from './instance-motion'
 import { bindHeroGlass, bindNavigationGlass } from './glass'
@@ -45,9 +47,13 @@ import {
   account,
   accountAvatar,
   btn,
+  catalogueDate,
+  catalogueLoaders,
   catalogueRows,
   currentInstance,
+  displayResourceVersionName,
   downloadMetrics,
+  effectiveResourceVersionType,
   instanceMeta,
   loaderNames,
   microsoftPending,
@@ -61,6 +67,7 @@ import {
   selected,
   text,
   textInput,
+  versionTypeLabels,
   view,
   viewAccountPanel,
 } from './views'
@@ -129,6 +136,12 @@ const bootExperience = createBootExperience({
   },
   onOverlayChange: (mode) => {
     if (!mode) {
+      if (state?.version && state.settings.onboardingDone && !state.settings.lastSeenVersion && onboardingWasPending) {
+        onboardingWasPending = false
+        void apiCall('settings', { key: 'lastSeenVersion', value: state.version }).catch(() => {})
+      } else {
+        maybeShowUpdateNotesOnStartup()
+      }
       if (ui.route !== 'home') {
         ui.route = 'home'
         render()
@@ -178,6 +191,63 @@ let javaListRequest: Promise<void> | null
 let launchInfoRead = 0
 let homeStatsRead = 0
 let lastHomeStatsKey = ''
+let homeWheelLockUntil = 0
+let updateNotesChecked = false
+let onboardingWasPending = false
+let updateNotesMount: HTMLDivElement | null = null
+
+function closeUpdateNotes(persistSeen: boolean) {
+  if (updateNotesMount) {
+    vueRender(null, updateNotesMount)
+  }
+  if (persistSeen && state?.version && state.settings.lastSeenVersion !== state.version) {
+    void apiCall('settings', { key: 'lastSeenVersion', value: state.version }).catch(() => {})
+  }
+}
+
+function showUpdateNotesModal(options: {
+  releases: ReleaseNote[]
+  previousVersion?: string
+  manual?: boolean
+}) {
+  if (!state || !options.releases.length) return
+  if (!updateNotesMount) {
+    updateNotesMount = document.createElement('div')
+    updateNotesMount.id = 'update-notes-root'
+    document.body.append(updateNotesMount)
+  }
+  const shouldPersist = !options.manual
+  vueRender(
+    h(UpdateNotesModal, {
+      releases: options.releases,
+      currentVersion: state.version,
+      previousVersion: options.previousVersion,
+      manual: options.manual,
+      onClose: () => closeUpdateNotes(shouldPersist),
+    }),
+    updateNotesMount,
+  )
+}
+
+function maybeShowUpdateNotesOnStartup() {
+  if (updateNotesChecked || !state || !state.settings.onboardingDone) return
+  updateNotesChecked = true
+  const missed = getMissedReleases(state.settings.lastSeenVersion, state.version)
+  if (!missed.length) return
+  showUpdateNotesModal({
+    releases: missed,
+    previousVersion: state.settings.lastSeenVersion || undefined,
+    manual: false,
+  })
+}
+
+function setHomeExplore(expanded: boolean) {
+  if (ui.route !== 'home' || ui.homeExplore === expanded) return
+  ui.homeExplore = expanded
+  homeWheelLockUntil = Date.now() + 420
+  render()
+  requestAnimationFrame(() => syncAllSegmentedControls())
+}
 
 async function refreshHomeStats(id: string | null | undefined, force = false) {
   if (!id || ui.route !== 'home') return
@@ -300,6 +370,7 @@ async function loadArtwork(target: HTMLElement) {
 }
 
 function watchArtwork(scope: HTMLElement) {
+  const eager = !page.contains(scope) || Boolean(scope.closest('.pz-discover-shell'))
   for (const target of scope.querySelectorAll<HTMLElement>(artworkTargets)) {
     const key = artworkKey(target)
     const image = target.querySelector<HTMLImageElement>(':scope > img[data-artwork-key]')
@@ -308,7 +379,10 @@ function watchArtwork(scope: HTMLElement) {
     if (entry?.image) {
       rememberArtwork(key, entry)
       showArtwork(target, entry.image)
-    } else if (!entry?.retryAt || Date.now() >= entry.retryAt) artworkObserver.observe(target)
+    } else if (!entry?.retryAt || Date.now() >= entry.retryAt) {
+      if (eager || target.closest('.pz-discover-shell')) void loadArtwork(target)
+      else artworkObserver.observe(target)
+    }
   }
 }
 const countTasks = () => state.jobs.filter(taskActive).length
@@ -783,7 +857,7 @@ function renderAccountPanel() {
 
 function syncOfflineName(input: HTMLInputElement) {
   const id = input.dataset.playerName
-  const container = input.closest<HTMLElement>('#account-panel, .home-account-card') || accountPanel
+  const container = input.closest<HTMLElement>('#account-panel, .home-account-card, .pz-side-card') || accountPanel
   const label = container.querySelector(
     `.account-choice[data-id="${CSS.escape(id ?? '')}"] [data-account-name]`,
   )
@@ -794,7 +868,11 @@ function syncOfflineName(input: HTMLInputElement) {
 }
 
 function refreshOfflineNames() {
-  for (const container of [accountPanel, page.querySelector<HTMLElement>('.home-account-card')].filter(Boolean) as HTMLElement[]) {
+  for (const container of [
+    accountPanel,
+    page.querySelector<HTMLElement>('.home-account-card'),
+    page.querySelector<HTMLElement>('.pz-side-card'),
+  ].filter(Boolean) as HTMLElement[]) {
     if (container === accountPanel && !accountPanel.matches(':popover-open')) continue
     const input = container.querySelector<HTMLInputElement>('[data-player-name]')
     if (!input) continue
@@ -811,11 +889,13 @@ function refreshOfflineNames() {
 }
 
 function showAccounts() {
+  ui.homeExplore = false
+  ui.homeAccountOpen = true
   if (ui.route !== 'home') go('home')
+  else render()
   requestAnimationFrame(() => {
-    const card = page.querySelector<HTMLElement>('.home-account-card')
-    card?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-    card?.querySelector<HTMLElement>('button, input')?.focus({ preventScroll: true })
+    const card = page.querySelector<HTMLElement>('.pz-side-card, .home-account-card')
+    card?.querySelector<HTMLElement>('.pz-side-acc-layer button, .pz-side-acc-layer input')?.focus({ preventScroll: true })
   })
 }
 
@@ -1058,7 +1138,7 @@ function render({
     paint(page, <PublicServers instances={state.instances} versions={ui.manifest?.versions ?? []} selected={visibleSelectedId()}
       launching={state.launching} join={joinPublicServer} install={installAndJoinPublic} />, ui.route)
   } else paint(page, ui.route === 'skins' ? <SkinPage account={account()} notify={notify} /> :
-    view((project) => currentProjectDialog(project, 'modpack')), ui.route)
+    view((project) => currentProjectDialog(project, 'modpack'), setHomeExplore), ui.route)
   if (ui.route === 'home') {
     const instances = page.querySelector('.home-instances-list')
     if (focus && instances) instances.scrollLeft = ui.homeInstancesScroll
@@ -1160,12 +1240,12 @@ function enterHomePage(dir: 1 | -1 = 1) {
   const home = page.querySelector('.pz-home')
   if (!home) return
   const blocks: Element[] = []
-  const hero = home.querySelector('.pz-hero-card')
-  if (hero) blocks.push(hero)
-  const ticker = home.querySelector('.home-instance-ticker')
-  if (ticker) blocks.push(ticker)
-  blocks.push(...home.querySelectorAll('.pz-home-side > *'))
-  blocks.push(...home.querySelectorAll('.home-community > *'))
+  const sideCard = home.querySelector('.pz-side-card')
+  if (sideCard) blocks.push(sideCard)
+  const launchCard = home.querySelector('.pz-launch-card')
+  if (launchCard) blocks.push(launchCard)
+  const discover = home.querySelector('.pz-discover-deck')
+  if (discover) blocks.push(discover)
   enterSubpageElements(blocks, false, dir)
 }
 
@@ -1618,6 +1698,7 @@ function go(route: string) {
         bsStore.overlay = ''
         renderBigScreenHeaderAction()
       }
+      if (ui.homeExplore) setHomeExplore(false)
       page.scrollTo({ top: 0, behavior: reducedMotion.matches ? 'instant' : 'smooth' })
     }
     return
@@ -1636,7 +1717,10 @@ function go(route: string) {
   if (ui.route === 'home' && route === 'news') newsReturnScroll = page.scrollTop
   const openingMenu = ui.route.split('-', 1)[0] !== route.split('-', 1)[0]
   const switchingDownloadTabs = ui.route.startsWith('download-') && route.startsWith('download-')
-  if (ui.route === 'home') ui.homeInstancesScroll = page.querySelector('.home-instances-list')?.scrollLeft ?? 0
+  if (ui.route === 'home') {
+    ui.homeInstancesScroll = page.querySelector('.home-instances-list')?.scrollLeft ?? 0
+    if (route !== 'home') ui.homeExplore = false
+  }
   if (ui.route === 'instances') {
     finishInstanceReturn?.(false)
     releaseInstancePress()
@@ -2171,10 +2255,395 @@ function managePack(item: Instance, preferredVersion?: string) {
   })
 }
 
-function currentProjectDialog(project: ResourceProject, type: ResourceType, alternate?: ResourceProject) {
+function openModpackInstallDialog(project: ResourceProject, alternate?: ResourceProject) {
   let versions: ResourceVersion[] = []
   let versionSource = project
-  const requiresInstance = type !== 'modpack'
+  let activePlatform: ResourceSite =
+    project.platform === 'modrinth'
+      ? 'modrinth'
+      : alternate?.platform === 'modrinth'
+        ? 'modrinth'
+        : project.platform
+  let mcFilter = 'all'
+  let loading = true
+  let errorText = ''
+  let loadSeq = 0
+
+  const mrProject = project.platform === 'modrinth' ? project : alternate?.platform === 'modrinth' ? alternate : null
+  const cfProject = project.platform === 'curseforge' ? project : alternate?.platform === 'curseforge' ? alternate : null
+  const dialogTags = (project.tags || []).filter(Boolean).slice(0, 4)
+  const descTooltip =
+    project.rawDescription && project.description
+      ? `${project.description}\n\n原文：${project.rawDescription}`
+      : project.description
+
+  openDialog(
+    project.title,
+    <>
+      <div class="pd-hero">
+        <span
+          class="download-thumb catalogue-thumb pd-icon"
+          aria-hidden="true"
+          data-art-url={project.icon || undefined}
+        >
+          {outlineIcon('modpack')}
+        </span>
+        <div class="pd-hero-copy">
+          <div class="pd-title-row">
+            <div class="pd-title-stack">
+              <h2
+                id="dialog-heading"
+                class="pd-title"
+                title={project.rawTitle ? `${project.title} (${project.rawTitle})` : project.title}
+              >
+                {project.title}
+              </h2>
+              {project.rawTitle ? <span class="pd-subtitle">{project.rawTitle}</span> : null}
+            </div>
+            <div class="cd-links">
+              {mrProject ? (
+                <button
+                  type="button"
+                  class="secondary cd-link-btn"
+                  data-action="open-project-page"
+                  data-platform="modrinth"
+                  data-type="modpack"
+                  data-slug={mrProject.slug || ''}
+                  data-id={mrProject.id}
+                  title="在浏览器打开 Modrinth 原页面"
+                >
+                  Modrinth ↗
+                </button>
+              ) : null}
+              {cfProject && cfProject.slug ? (
+                <button
+                  type="button"
+                  class="secondary cd-link-btn"
+                  data-action="open-project-page"
+                  data-platform="curseforge"
+                  data-type="modpack"
+                  data-slug={cfProject.slug}
+                  data-id={cfProject.id}
+                  title="在浏览器打开 CurseForge 原页面"
+                >
+                  CurseForge ↗
+                </button>
+              ) : null}
+              {project.wikiUrl ? (
+                <button
+                  type="button"
+                  class="secondary cd-link-btn is-wiki"
+                  data-action="open-wiki"
+                  data-url={project.wikiUrl}
+                  title="在浏览器打开 MC 百科词条"
+                >
+                  MC 百科 ↗
+                </button>
+              ) : null}
+            </div>
+          </div>
+          {dialogTags.length ? (
+            <div class="pd-tags">
+              {dialogTags.map((tag) => (
+                <span class="project-tag">{tag}</span>
+              ))}
+            </div>
+          ) : null}
+          {project.description ? (
+            <p class="pd-desc" title={descTooltip}>
+              {project.description}
+            </p>
+          ) : null}
+        </div>
+      </div>
+
+      <div id="mp-dialog-drawer" class="catalogue-drawer is-dialog-drawer" />
+    </>,
+    null,
+    null,
+    { tag: '下载 · 整合包', hideTitle: true, hideCancel: true, className: 'project-dialog is-modpack-drawer' },
+  )
+
+  const heroThumb = modal.querySelector<HTMLElement>('.pd-icon[data-art-url]')
+  if (heroThumb) void loadArtwork(heroThumb)
+  const drawerHost = modal.querySelector<HTMLElement>('#mp-dialog-drawer')
+  if (!drawerHost) return
+
+  const installVersion = async (item: ResourceVersion, button: HTMLButtonElement) => {
+    if (!item.downloadable) return
+    button.disabled = true
+    try {
+      const dir = await chooseInstallDir('加入下载')
+      if (!dir) return
+      await apiCall('downloadProject', {
+        name: project.title,
+        id: versionSource.id,
+        platform: versionSource.platform,
+        type: 'modpack',
+        versionId: item.id,
+        dirId: dir.dirId,
+      })
+      queued(`已将整合包「${project.title}」加入下载任务`)
+    } catch (error) {
+      fail(error)
+    } finally {
+      if (button.isConnected) button.disabled = false
+    }
+  }
+
+  const paintDrawer = () => {
+    if (!drawerHost.isConnected) return
+    const sorted = [...versions].sort(
+      (a, b) => (Date.parse(b.updated || '') || 0) - (Date.parse(a.updated || '') || 0),
+    )
+    const mcOptions: string[] = []
+    const seenMc = new Set<string>()
+    for (const v of sorted) {
+      for (const g of v.games || []) {
+        if (/^1\.\d+(?:\.\d+)?$/.test(g) && !seenMc.has(g)) {
+          seenMc.add(g)
+          mcOptions.push(g)
+          if (mcOptions.length >= 6) break
+        }
+      }
+      if (mcOptions.length >= 6) break
+    }
+    if (mcFilter !== 'all' && !seenMc.has(mcFilter)) mcFilter = 'all'
+    const visible = mcFilter === 'all' ? sorted : sorted.filter((v) => (v.games || []).includes(mcFilter))
+    const latestReleaseId = visible.find((v) => effectiveResourceVersionType(v) === 'release')?.id
+    const latestTestId = visible.find((v) => effectiveResourceVersionType(v) !== 'release')?.id
+
+    paint(
+      drawerHost,
+      <>
+        <div class="cd-top">
+          <div class="cd-controls">
+            <div class="cd-pack-summary">
+              <span class="cd-count">
+                {loading
+                  ? '正在查询版本…'
+                  : visible.length
+                    ? `共 ${visible.length} 个可用版本`
+                    : '暂无可用版本'}
+              </span>
+            </div>
+            {mrProject && cfProject ? (
+              <div class="cd-source-switch" role="group" aria-label="切换下载源">
+                <button
+                  type="button"
+                  class="cd-source-btn"
+                  aria-pressed={activePlatform === 'modrinth'}
+                  onClick={() => {
+                    if (activePlatform !== 'modrinth') {
+                      activePlatform = 'modrinth'
+                      void load(true)
+                    }
+                  }}
+                >
+                  Modrinth
+                </button>
+                <button
+                  type="button"
+                  class="cd-source-btn"
+                  aria-pressed={activePlatform === 'curseforge'}
+                  onClick={() => {
+                    if (activePlatform !== 'curseforge') {
+                      activePlatform = 'curseforge'
+                      void load(true)
+                    }
+                  }}
+                >
+                  CurseForge
+                </button>
+              </div>
+            ) : null}
+          </div>
+          {!loading && mcOptions.length > 1 ? (
+            <div class="pz-vf-bar mp-dialog-vf" role="group" aria-label="按 Minecraft 版本筛选">
+              <button
+                type="button"
+                class={`pz-vf-chip${mcFilter === 'all' ? ' is-active' : ''}`}
+                onClick={() => {
+                  mcFilter = 'all'
+                  paintDrawer()
+                }}
+              >
+                全部
+              </button>
+              {mcOptions.map((mc) => (
+                <button
+                  key={mc}
+                  type="button"
+                  class={`pz-vf-chip tabnums${mcFilter === mc ? ' is-active' : ''}`}
+                  onClick={() => {
+                    mcFilter = mc
+                    paintDrawer()
+                  }}
+                >
+                  {mc}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        <div class="cd-body mp-dialog-body">
+          {loading ? (
+            <div class="cd-state" role="status">
+              <span class="pixel-loader is-small" role="img" aria-label="正在查询兼容版本">
+                <span class="pixel-loader-grid" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                </span>
+              </span>
+              <span class="muted small">正在查询可用版本…</span>
+            </div>
+          ) : errorText ? (
+            <div class="cd-state is-error" role="alert">
+              <span class="notice-error small">版本查询失败：{text(errorText)}</span>
+              <button type="button" class="secondary cd-mini-btn" onClick={() => void load(true)}>
+                重试
+              </button>
+            </div>
+          ) : !visible.length ? (
+            <div class="cd-state" role="status">
+              <span class="muted small">暂无可直接下载的整合包版本。</span>
+            </div>
+          ) : (
+            <div class="cd-versions" role="list" aria-label="可用版本列表">
+              {visible.slice(0, 40).map((item) => {
+                const effType = effectiveResourceVersionType(item)
+                const isLatestRelease = item.id === latestReleaseId
+                const isLatestTest = !isLatestRelease && item.id === latestTestId
+                const [baseLabel, baseClass] = versionTypeLabels[effType] || ['正式', 'is-release']
+                const typeLabel = isLatestRelease ? '最新正式' : isLatestTest ? '最新测试' : baseLabel
+                const typeClass = isLatestRelease
+                  ? 'is-release is-latest-release'
+                  : isLatestTest
+                    ? 'is-beta is-latest-test'
+                    : baseClass
+                const versionDisplay = displayResourceVersionName(item)
+                const gamesText =
+                  item.games.slice(0, 4).join(' / ') + (item.games.length > 4 ? ` +${item.games.length - 4}` : '')
+                const loaderText = (item.loaders || [])
+                  .map((l) => catalogueLoaders[l] || l)
+                  .filter((v, i, a) => a.indexOf(v) === i)
+                  .slice(0, 3)
+                  .join(' / ')
+                const dateObj = new Date(item.updated || NaN)
+                const dateText =
+                  item.updated && Number.isFinite(dateObj.getTime()) ? catalogueDate.format(dateObj) : ''
+                return (
+                  <div key={item.id} class="cd-version-row" role="listitem">
+                    <div class="cd-version-main">
+                      <span class={'cd-type-badge ' + typeClass}>{typeLabel}</span>
+                      <strong class="cd-version-name" title={text(item.number || item.name)}>
+                        {text(versionDisplay)}
+                      </strong>
+                      <span class="cd-version-meta">
+                        {gamesText ? <span>{gamesText}</span> : null}
+                        {loaderText ? <span>{loaderText}</span> : null}
+                        {dateText ? <span>{dateText}</span> : null}
+                        <span>{text(item.source)}</span>
+                      </span>
+                    </div>
+                    <div class="cd-version-action">
+                      {item.downloadable ? (
+                        <button
+                          type="button"
+                          class="primary cd-dl-btn"
+                          onClick={(event: MouseEvent) =>
+                            void installVersion(item, event.currentTarget as HTMLButtonElement)
+                          }
+                        >
+                          安装
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          class="secondary cd-dl-btn"
+                          data-action="open-project-file"
+                          data-id={versionSource.id}
+                          data-file-id={item.id}
+                        >
+                          官网下载 ↗
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      </>,
+    )
+  }
+
+  const load = async (explicitPlatform = false) => {
+    const seq = ++loadSeq
+    loading = true
+    errorText = ''
+    paintDrawer()
+    const preferred =
+      activePlatform === 'modrinth' && mrProject
+        ? mrProject
+        : activePlatform === 'curseforge' && cfProject
+          ? cfProject
+          : project
+    const fallback = preferred === project ? alternate : project
+    const candidates = explicitPlatform || !fallback ? [preferred] : [preferred, fallback]
+    try {
+      let result: ResourceVersion[] | undefined
+      let failure: unknown
+      let source = preferred
+      for (const candidate of candidates) {
+        try {
+          const found = await apiCall('projectVersions', {
+            id: candidate.id,
+            platform: candidate.platform,
+            type: 'modpack',
+          })
+          if (seq !== loadSeq || !drawerHost.isConnected) return
+          if (!result?.length || found.length) {
+            result = found
+            source = candidate
+          }
+          if (found.some((item) => item.downloadable)) break
+        } catch (err) {
+          if (seq !== loadSeq || !drawerHost.isConnected) return
+          failure = err
+        }
+      }
+      if (!result || (!result.length && failure)) throw failure
+      versions = result
+      versionSource = source
+      activePlatform = source.platform
+    } catch (err) {
+      if (seq === loadSeq && drawerHost.isConnected) {
+        errorText = errorMessage(err)
+      }
+    } finally {
+      if (seq === loadSeq && drawerHost.isConnected) {
+        loading = false
+        paintDrawer()
+      }
+    }
+  }
+
+  void load()
+}
+
+function currentProjectDialog(project: ResourceProject, type: ResourceType, alternate?: ResourceProject) {
+  if (type === 'modpack') {
+    openModpackInstallDialog(project, alternate)
+    return
+  }
+  let versions: ResourceVersion[] = []
+  let versionSource = project
+  const requiresInstance = true
   const browsingVersion = catalogueTabs.get(ui.route)?.entry.version
   const instances =
     type === 'mod' ? state.instances.filter((row) => row.loader !== 'vanilla') : state.instances
@@ -2302,12 +2771,6 @@ function currentProjectDialog(project: ResourceProject, type: ResourceType, alte
     async (form) => {
       if (!versions.some((row) => row.id === form.versionId && row.downloadable))
         throw Error('请选择可直接下载的版本')
-      let dirId = ''
-      if (type === 'modpack') {
-        const dir = await chooseInstallDir('加入下载')
-        if (!dir) return
-        dirId = dir.dirId
-      }
       if (requiresInstance && form.instance) rememberResourceInstance(form.instance)
       await apiCall('downloadProject', {
         name: project.title,
@@ -2315,9 +2778,8 @@ function currentProjectDialog(project: ResourceProject, type: ResourceType, alte
         platform: versionSource.platform,
         type,
         ...form,
-        ...(dirId ? { dirId } : {}),
       })
-      queued(type === 'modpack' ? `已将整合包「${project.title}」加入下载任务` : '已加入下载任务')
+      queued('已加入下载任务')
     },
     { tag: `下载 · ${typeLabel}`, hideTitle: true, className: 'project-dialog' },
   )
@@ -2891,8 +3353,22 @@ const actions: Record<string, Action> = {
     )
       notify('实例已导出')
   },
-  'close-accounts': () => { if (accountPanel.matches(':popover-open')) accountPanel.hidePopover() },
+  'open-home-account': () => {
+    ui.homeAccountOpen = true
+    if (ui.route === 'home') render()
+  },
+  'close-home-account': () => {
+    ui.homeAccountOpen = false
+    ui.addingAccount = false
+    if (ui.route === 'home') render()
+  },
+  'close-accounts': () => {
+    ui.homeAccountOpen = false
+    if (accountPanel.matches(':popover-open')) accountPanel.hidePopover()
+    if (ui.route === 'home') render()
+  },
   'manage-accounts': () => {
+    ui.homeAccountOpen = false
     if (accountPanel.matches(':popover-open')) accountPanel.hidePopover()
     go('accounts')
   },
@@ -2929,10 +3405,11 @@ const actions: Record<string, Action> = {
       clientId: launchAfterSignIn ? account()?.clientId : undefined,
     }),
   'cancel-microsoft': ({ id }) => apiCall('cancelMicrosoft', { id }),
-  'use-account': async ({ id }) => {
+  'use-account': async ({ id, close }) => {
     launchAfterSignIn = null
     ui.addingAccount = false
     if (state.account !== id || microsoftPending()) await apiCall('selectAccount', { id })
+    if (close === '1') ui.homeAccountOpen = false
     renderAccountPanel()
     if (ui.route === 'home') render()
   },
@@ -3390,6 +3867,12 @@ const actions: Record<string, Action> = {
   },
   'update-install': async () => {
     await apiCall('updateInstall')
+  },
+  'show-changelog': () => {
+    showUpdateNotesModal({
+      releases: RELEASE_NOTES,
+      manual: true,
+    })
   },
   'update-notes': () => {
     const info = state.updateInfo
@@ -4006,9 +4489,25 @@ document.addEventListener('change', async (event) => {
 })
 
 accountPanel.addEventListener('beforetoggle', (event) => {
-  const trigger = document.querySelector('.account-button')
+  const trigger = document.querySelector<HTMLElement>('.pz-acc-switch-btn, .account-button')
   const open = event.newState === 'open'
-  if (open) paint(accountPanel, viewAccountPanel())
+  if (open) {
+    const anchor = document.querySelector<HTMLElement>('.pz-acc-compact')
+    if (anchor) {
+      const rect = anchor.getBoundingClientRect()
+      const left = Math.max(16, Math.round(rect.left))
+      const top = Math.max(60, Math.round(rect.bottom + 8))
+      accountPanel.style.left = `${left}px`
+      accountPanel.style.top = `${top}px`
+      accountPanel.style.right = 'auto'
+    } else {
+      accountPanel.style.left = ''
+      accountPanel.style.top = ''
+      accountPanel.style.right = ''
+    }
+    paint(accountPanel, viewAccountPanel())
+    requestAnimationFrame(() => syncAllSegmentedControls())
+  }
   trigger?.setAttribute('aria-expanded', String(open))
   trigger?.toggleAttribute('data-hover-dismissed', !open && !!trigger.querySelector('.skin-face:hover'))
   if (!open && !microsoftPending()) ui.addingAccount = false
@@ -4204,7 +4703,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (item?.playStartedAt) text.textContent = playtimeText(item)
   }, 1000)
   page.addEventListener('installed-mod-list-change', () => watchArtwork(page))
-  page.addEventListener('launcher-artwork-change', (event) => {
+  document.addEventListener('launcher-artwork-change', (event) => {
     if (event.target instanceof HTMLElement) watchArtwork(event.target)
   })
   page.addEventListener('scroll', updateBackToTop, { capture: true, passive: true })
@@ -4230,11 +4729,42 @@ document.addEventListener('DOMContentLoaded', async () => {
         return
       }
       const scroller = target?.closest<HTMLElement>('.home-instances-list')
-      if (!scroller || scroller.scrollWidth <= scroller.clientWidth) return
-      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
-      if (!delta) return
-      event.preventDefault()
-      scroller.scrollLeft += delta * 1.15
+      if (scroller && scroller.scrollWidth > scroller.clientWidth) {
+        const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+        if (delta) {
+          event.preventDefault()
+          scroller.scrollLeft += delta * 1.15
+          return
+        }
+      }
+      // Home Two-Layer 3D Perspective Hinge Wheel Switching
+      if (ui.route === 'home' && !bsStore.enabled) {
+        if (document.querySelector('.pz-as-backdrop, .pz-upd-backdrop')) return
+        const serverList = target?.closest<HTMLElement>('.home-servers-list')
+        if (serverList && serverList.scrollHeight > serverList.clientHeight + 2) {
+          const atSrvTop = serverList.scrollTop <= 0 && event.deltaY < 0
+          const atSrvBot = serverList.scrollTop + serverList.clientHeight >= serverList.scrollHeight - 1 && event.deltaY > 0
+          if (!atSrvTop && !atSrvBot) return
+        }
+        const discoverBody = target?.closest<HTMLElement>('.pz-discover-body')
+        if (ui.homeExplore && discoverBody) {
+          if (discoverBody.scrollTop > 0 || event.deltaY > 0) return
+        }
+        if (Date.now() < homeWheelLockUntil) {
+          event.preventDefault()
+          return
+        }
+        if (!ui.homeExplore && event.deltaY > 24) {
+          event.preventDefault()
+          setHomeExplore(true)
+          return
+        }
+        if (ui.homeExplore && event.deltaY < -24) {
+          event.preventDefault()
+          setHomeExplore(false)
+          return
+        }
+      }
     },
     { passive: false },
   )
@@ -4265,7 +4795,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       backgroundValue = await apiCall('background')
       applyTheme()
     }
-    bootExperience.markStateReady(!state.settings.onboardingDone)
+    onboardingWasPending = !state.settings.onboardingDone
+    bootExperience.markStateReady(onboardingWasPending)
   } catch (error) {
     bootExperience.forceFinishSplash()
     paint(

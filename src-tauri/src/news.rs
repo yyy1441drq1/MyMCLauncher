@@ -26,6 +26,8 @@ pub struct NewsItem {
     pub item_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub patch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -190,6 +192,7 @@ fn parse_mojang_news(raw: &str) -> Vec<NewsItem> {
             image: valid_news_image(img),
             item_type: None,
             patch: None,
+            body: None,
         });
     }
     out.sort_by(|a, b| b.time.cmp(&a.time));
@@ -254,6 +257,7 @@ fn parse_java_patches(raw: &str) -> Vec<NewsItem> {
             image: valid_news_image(img),
             item_type: Some(kind.into()),
             patch,
+            body: None,
         });
     }
     out.sort_by(|a, b| b.time.cmp(&a.time));
@@ -298,6 +302,18 @@ pub fn parse_modrinth_rss(raw: &str) -> Vec<NewsItem> {
             continue;
         }
         let summary = strip_html(&extract_xml_tag(block, "description"), 440);
+        let raw_content = extract_xml_tag(block, "content:encoded");
+        let trimmed_content = raw_content
+            .trim()
+            .strip_prefix("<![CDATA[")
+            .and_then(|s| s.strip_suffix("]]>"))
+            .unwrap_or(raw_content.trim())
+            .trim();
+        let body = if trimmed_content.is_empty() {
+            None
+        } else {
+            Some(trimmed_content.chars().take(40_000).collect())
+        };
         out.push(NewsItem {
             id: link.clone(),
             source: "modrinth".into(),
@@ -308,6 +324,7 @@ pub fn parse_modrinth_rss(raw: &str) -> Vec<NewsItem> {
             image: String::new(),
             item_type: None,
             patch: None,
+            body,
         });
     }
     out.sort_by(|a, b| b.time.cmp(&a.time));
@@ -437,6 +454,33 @@ pub async fn fetch_patch_notes(data_root: &Path, id: &str) -> Result<String, Str
     Ok(strip_html(raw, 20000))
 }
 
+pub async fn fetch_patch_notes_html(data_root: &Path, id: &str) -> Result<String, String> {
+    let cache = load_cache(data_root);
+    let patch_path = cache
+        .sources
+        .get("java")
+        .and_then(|b| b.items.iter().find(|it| it.id == id))
+        .and_then(|it| it.patch.as_deref())
+        .ok_or("找不到该版本的更新日志")?;
+
+    let client = make_http_client();
+    let val: Value = client
+        .get(format!("{MOJANG_BASE}/v2/{patch_path}"))
+        .send()
+        .await
+        .map_err(|e| format!("获取更新日志失败: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("解析更新日志失败: {e}"))?;
+
+    let raw = val
+        .get("body")
+        .or_else(|| val.get("text"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    Ok(raw.chars().take(60_000).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,10 +492,15 @@ mod tests {
             <link>https://modrinth.com/news/article/hello-world</link>
             <pubDate>Mon, 01 Jan 2024 12:00:00 +0000</pubDate>
             <description><![CDATA[<p>Hello <i>world</i>!</p>]]></description>
+            <content:encoded><![CDATA[<h2>Update</h2><p>Full article body.</p>]]></content:encoded>
         </item></channel></rss>"#;
         let items = parse_modrinth_rss(rss);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title, "Modrinth News & Updates");
         assert_eq!(items[0].summary, "Hello world !");
+        assert_eq!(
+            items[0].body.as_deref(),
+            Some("<h2>Update</h2><p>Full article body.</p>")
+        );
     }
 }
